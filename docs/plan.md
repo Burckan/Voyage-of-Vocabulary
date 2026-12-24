@@ -24,3 +24,5 @@
 - [x] 6. `js/music.js`, `js/voice.js`, recordings (479 clips, every one checked with the Mac's speech recognition)
 - [x] 7. `sw.js`, manifest, icons, `build/release.mjs`
 - [x] 8. Checks: blind solve of all gates, computer, iPhone simulator, returning visitor, offline
+- [x] 9. Published on 24 December 2026 at voyage.burckandereli.com (GitHub Pages + the Worker in `edge/`)
+- [ ] 10. The seven other islands, after their word lists are checked on 15 January 2027
