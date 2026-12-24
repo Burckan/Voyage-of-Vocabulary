@@ -10,11 +10,14 @@ const voice = dir('voice', f => f.endsWith('.mp3')).map(f => f.slice(6, -4));
 const next = { 'js/voice-index.js': `// Made by build/release.mjs: the recordings in voice/.\nexport const RECORDED = ${JSON.stringify(voice)};\n` };
 const shell = ['index.html', 'app.css', 'manifest.webmanifest', ...dir('js'), ...dir('fonts'), ...dir('icons')];
 const ID = /(APP_BUILD = ')[0-9a-f]+(')/, SW_ID = /(const BUILD = ')[0-9a-f]+(')/;
-let sw = swap(swap(read('sw.js'), /(const SHELL = )\[[^\]]*\](;)/, JSON.stringify(shell)), /(const VOICE = )\[[^\]]*\](;)/, JSON.stringify(voice));
-const hash = crypto.createHash('sha256').update(swap(sw, SW_ID, '0'));
-for (const f of [...shell, ...dir('voice')]) hash.update(f).update(f === 'js/install.js' ? swap(read(f), ID, '0') : next[f] || fs.readFileSync(at(f)));
-const id = hash.digest('hex').slice(0, 10);
-next['sw.js'] = swap(sw, SW_ID, id); next['js/install.js'] = swap(read('js/install.js'), ID, id);
+const sum = (data, n) => crypto.createHash('sha256').update(data).digest('hex').slice(0, n), bytes = f => next[f] || fs.readFileSync(at(f));
+const LIST = name => new RegExp(`(const ${name} = )[\\[{][^\\]}]*[\\]}](;)`), sw = read('sw.js');
+// The build id comes from the content of everything; the ids themselves count as 0. Then every file gets its own sum.
+const hash = crypto.createHash('sha256').update(swap(swap(swap(sw, LIST('SHELL'), '{}'), LIST('VOICE'), '{}'), SW_ID, '0'));
+for (const f of [...shell, ...dir('voice')]) hash.update(f).update(f === 'js/install.js' ? swap(read(f), ID, '0') : bytes(f));
+const id = hash.digest('hex').slice(0, 10); next['js/install.js'] = swap(read('js/install.js'), ID, id);
+const sums = (names, path, n) => JSON.stringify(Object.fromEntries(names.map(k => [k, sum(bytes(path(k)), n)])));
+next['sw.js'] = swap(swap(swap(sw, LIST('SHELL'), sums(shell, f => f, 12)), LIST('VOICE'), sums(voice, k => `voice/${k}.mp3`, 8)), SW_ID, id);
 const old = Object.keys(next).filter(f => read(f) !== next[f]);
 if (process.argv.includes('--check')) { console.log(old.length ? 'Out of date: run node build/release.mjs' : `Up to date: build ${id}, ${voice.length} recordings`); process.exit(old.length ? 1 : 0); }
 for (const f of old) fs.writeFileSync(at(f), next[f]);

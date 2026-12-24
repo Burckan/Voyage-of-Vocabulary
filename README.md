@@ -42,11 +42,11 @@ node build/voice.mjs --make
 node build/release.mjs
 ```
 
-Short phrases are recorded after a lead-in sentence and cut out, because on their own they end with a sound they do not have. A word that sounds wrong gets a line in `build/sounds.mjs`; then delete its recordings and record again. Also raise the number in `VOICE_CACHE` (`sw.js`), or installed copies keep the old recording.
+Short phrases are recorded after a lead-in sentence and cut out, because on their own they end with a sound they do not have. A word that sounds wrong gets a line in `build/sounds.mjs`; then delete its recordings and record again. Installed copies fetch a replaced recording by themselves, because `sw.js` lists every file with its sum.
 
 ## Publishing
 
-GitHub Pages serves `main`, and a small Cloudflare Worker (`edge/`) shows it at voyage.burckandereli.com. After a change: run the tests, `node build/release.mjs`, `node build/release.mjs --check`, then push `main`. Players get the new version the next time they open the game. The Worker only needs `npx wrangler deploy --config edge/wrangler.jsonc` when `edge/` itself changes.
+GitHub Pages serves `main`, and a small Cloudflare Worker (`edge/`) shows it at voyage.burckandereli.com. After a change: run the tests, `node build/release.mjs`, `node build/release.mjs --check`, then push `main`. Players get the new version the next time they open the game. An installed copy refuses files that do not match the sums in `sw.js`, so without `release.mjs` nobody gets the change. The Worker only needs `npx wrangler deploy --config edge/wrangler.jsonc` when `edge/` itself changes.
 
 Phrase ids (`education-1`) are in players' saves: edit phrases in place, never renumber them.
 
