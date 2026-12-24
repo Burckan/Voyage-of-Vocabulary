@@ -1,0 +1,10 @@
+{
+  // Shows the GitHub Pages copy of the game at voyage.burckandereli.com. Deploy only when this folder changes.
+  "name": "voyage-of-vocabulary",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "routes": [{ "pattern": "voyage.burckandereli.com", "custom_domain": true }]
+}

@@ -1,0 +1,82 @@
+// The chart, the island sheets and the settings. A voyage is in sail.js, the class race in race.js.
+import { ISLANDS, ITEMS } from './words.js';
+import { PER_VOYAGE, dayOf, dueItems, isLit, litOn, pickPhrases } from './rules.js';
+import { save, settings, keep, keepSettings, canKeep, refresh, onOtherPage } from './store.js';
+import { drawChart } from './chart.js';
+import { createVoice, hasVoice } from './voice.js';
+import { createSound } from './music.js';
+import { openVoyage, soundSwitches } from './sail.js';
+import { openRaceSetup } from './race.js';
+import { el, esc, plural, dayName, openSheet, note, SPEAKER, LANTERN } from './dom.js';
+import './install.js';
+
+const $ = id => document.getElementById(id), day = () => dayOf();
+let audio = null;
+const getContext = () => { if (!audio) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; audio = new C(); } if (audio.state === 'suspended' || audio.state === 'interrupted') audio.resume().catch(() => {}); return audio; };
+const sound = createSound(getContext), voice = createVoice(getContext, on => sound.duck(on));
+Object.assign(sound, { music: settings.music, effects: settings.effects }); voice.on = settings.voice;
+// The first tap wakes the sound: browsers do not allow it earlier.
+for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => getContext(), { capture: true, once: true });
+
+// If the device stops storing, the player hears about it once, and the notice goes as soon as saving works again.
+let lost = null;
+function keepProgress() { const ok = keep(); if (ok && lost) { lost(); lost = null; } else if (!ok && !lost && canKeep) lost = note('Your lanterns cannot be saved: this device is out of space. Keep this page open and free some space.', { time: 0, actions: [{ label: 'OK' }] }); host.stored = ok; return ok; }
+
+const host = {
+  save, settings, sound, voice, day, keep: keepProgress, stored: canKeep,
+  dueCount: () => dueItems(save, ITEMS, day()).length,
+  setSound(k, on) { settings[k] = on; keepSettings(); if (k === 'voice') { voice.on = on; if (!on) voice.hush(); } else { sound[k] = on; if (k === 'music' && !on) sound.stop(); } },
+  closed(next, { island, review }) { draw(); if (next === 'again') review ? sailReview() : sail(island); else $('log').querySelector('button')?.focus({ preventScroll: true }); },
+};
+
+function sail(island) { closeSheets(); openVoyage(host, island, pickPhrases(save, island.items, day())); }
+function sailReview() {
+  const due = dueItems(save, ITEMS, day()).slice(0, PER_VOYAGE); if (!due.length) return draw(); closeSheets();
+  const count = id => due.filter(i => i.island === id).length, island = ISLANDS.reduce((a, b) => (count(b.id) > count(a.id) ? b : a)); openVoyage(host, island, due, { review: true });
+}
+let sheet = null; const closeSheets = () => { if (sheet) { const s = sheet; sheet = null; s.close(); } };
+
+// ---------- what to do next ----------
+const nextIsland = () => { const here = ISLANDS.find(i => i.id === save.here) || ISLANDS[0]; if (litOn(save, here) < 20) return here; return ISLANDS.find(i => litOn(save, i) < 20) || here; };
+function drawLog() {
+  const due = host.dueCount(), lit = ITEMS.filter(i => isLit(save, i.id)).length, isle = nextIsland(), box = $('log'), fresh = !Object.keys(save.words).length;
+  const upcoming = ITEMS.map(i => save.words[i.id]?.due).filter(Boolean).sort()[0], when = upcoming && upcoming > day() ? dayName(upcoming, day()) : '';
+  box.innerHTML = `${due ? `<button type="button" class="main" data-review>Review ${plural(due, 'phrase')}</button><button type="button" class="plain" data-sail>Sail to ${esc(isle.name)}</button>` : `<button type="button" class="main" data-sail>${fresh ? 'Set sail for' : 'Sail to'} ${esc(isle.name)}</button>`}
+    <p class="count">${fresh ? 'A voyage is five phrases and takes about five minutes.' : `${plural(lit, 'lantern')} of 160 lit.${due ? '' : when ? ` Next review ${when}.` : ''}`}</p>`;
+  box.querySelector('[data-review]')?.addEventListener('click', sailReview); box.querySelector('[data-sail]').addEventListener('click', () => sail(isle));
+}
+const wide = matchMedia('(min-width: 900px)');
+function draw() { drawLog(); drawChart($('chart'), save, { wide: wide.matches, here: save.here || 'education', onOpen: openIsland }); }
+wide.addEventListener ? wide.addEventListener('change', draw) : wide.addListener(draw);
+
+// ---------- an island ----------
+function openIsland(island) {
+  const lit = litOn(save, island), five = pickPhrases(save, island.items, day()), fresh = five.filter(i => !save.words[i.id]).length;
+  const box = el(`<div class="island"><h2>${esc(island.name)}</h2><p class="means">${lit === 20 ? 'All 20 lanterns are lit. The island is yours.' : `${lit} of 20 lanterns ${lit === 1 ? 'is' : 'are'} lit.`}</p>
+    <button type="button" class="main" data-first data-go>${lit === 20 ? 'Sail here again' : `Set sail with ${plural(five.length, 'phrase')}`}</button>${fresh && fresh < five.length ? `<p class="count">${fresh} new, ${five.length - fresh} you have met before.</p>` : ''}
+    <h3>The phrases</h3><ul class="phrases">${island.items.map(i => `<li><details name="phrase"><summary>${LANTERN(isLit(save, i.id))}<span>${esc(i.p)}</span></summary><div class="inside"><p>${esc(i.def[0].toUpperCase() + i.def.slice(1))}.</p><p class="eg">${esc(i.s).replace('___', `<b>${esc(i.s.startsWith('___') ? i.p[0].toUpperCase() + i.p.slice(1) : i.p)}</b>`)}</p><div class="aids">${hasVoice(i.p) ? `<button type="button" class="quiet" data-say="${esc(i.p)}">${SPEAKER}Listen</button>` : ''}<button type="button" class="quiet" data-tr aria-expanded="false">Turkish</button><p class="tr" lang="tr" hidden>${esc(i.tr)}</p></div></div></details></li>`).join('')}</ul></div>`);
+  box.querySelector('[data-go]').addEventListener('click', () => sail(island));
+  box.querySelectorAll('[data-say]').forEach(b => b.addEventListener('click', () => voice.say(b.dataset.say, true)));
+  box.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', () => { const p = b.nextElementSibling; p.hidden = !p.hidden; b.setAttribute('aria-expanded', String(!p.hidden)); }));
+  sheet = openSheet(box, { label: island.name, onClose: () => { voice.hush(); sheet = null; } });
+}
+
+// ---------- help, sound and the class race ----------
+function openHelp() {
+  const box = el(`<div><h2>How to play</h2><ol class="steps">
+    <li><b>At sea, choose.</b> Read the sentence and tap a channel to try its phrase in the gap. Tap it again to sail through. Nobody hurries you: the boat waits until you decide.</li>
+    <li><b>Spot the correct form.</b> Each phrase comes back with two wrong forms, for example <i>apply <s>to</s> a scholarship</i>.</li>
+    <li><b>In the harbour, type it.</b> You see the meaning and a new sentence. A phrase typed without help lights its lantern.</li></ol>
+    <p>A wrong channel costs a lifebuoy, but the phrase comes back, and getting it right repairs the boat. With no lifebuoys left you go straight to the harbour.</p>
+    <p>Your phrases return for review after 1, 3, 7, 14 and 30 days. A phrase you miss returns the next day. The Turkish meaning is there whenever you tap <b>Turkish</b>.</p>
+    <p>On a computer, use 1, 2, 3 or the arrow keys, and Enter to sail. Your progress is kept on this device only.</p></div>`);
+  openSheet(box, { label: 'How to play' });
+}
+$('to-help').addEventListener('click', openHelp);
+$('to-sound').addEventListener('click', () => { const box = el('<div><h2>Sound</h2></div>'); box.append(soundSwitches(host)); openSheet(box, { label: 'Sound' }); });
+$('to-race').addEventListener('click', () => openRaceSetup(host));
+
+draw(); if (!canKeep) note('This browser does not store anything, so your lanterns will be gone when you close the page. Private windows do this.', { time: 0, actions: [{ label: 'OK' }] });
+if (document.fonts && document.fonts.load) document.fonts.load('40px "Young Serif"').catch(() => {});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && $('stage').hidden) { refresh(); draw(); } }); // a new day may have begun
+onOtherPage(() => { if ($('stage').hidden) draw(); });
