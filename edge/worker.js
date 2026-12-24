@@ -4,9 +4,10 @@ const DAY = 86400;
 const HIDE = ['x-github-request-id', 'x-fastly-request-id', 'x-served-by', 'x-cache', 'x-cache-hits', 'x-timer', 'via', 'x-proxy-cache', 'x-origin-cache', 'x-xss-protection', 'expires', 'access-control-allow-origin'];
 const plain = (text, status, extra = {}) => new Response(text, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', ...extra } });
 
-// How long a file may be kept, in seconds. The code is checked again each time. The app asks for files with their sum
-// (?1a2b3c4d5e6f), which is a new address for every new version, so it never gets an old copy from here.
-const keep = path => (/^\/(voice|icons|screenshots|fonts)\//.test(path) ? DAY : 0);
+// How long a file may be kept, in seconds. The app asks for files with their sum (?1a2b3c4d5e6f) and refuses one that does not
+// match. While GitHub is still publishing, an old file can arrive under a new sum; kept here, it would hold up the update. So with
+// a sum nothing is kept, except recordings for ten minutes. Without one, code is checked each time and the rest is kept for a day.
+const keep = (path, sum) => (path.startsWith('/voice/') ? (sum ? 600 : DAY) : !sum && /^\/(icons|screenshots|fonts)\//.test(path) ? DAY : 0);
 
 export default {
   async fetch(request) {
@@ -16,7 +17,7 @@ export default {
     if (/%2e|%5c|%25|\\|\.\./i.test(path)) return plain('Bad request', 400);
     if (path === '/') path = '/index.html';
     if (path === '/favicon.ico') path = '/icons/favicon-32.png';
-    const sum = /^\?[0-9a-f]{8,12}$/.test(url.search) ? url.search : '', age = keep(path);
+    const sum = /^\?[0-9a-f]{8,12}$/.test(url.search) ? url.search : '', age = keep(path, sum);
     const ask = new Headers(); for (const h of ['range', 'if-none-match', 'if-modified-since', 'accept']) if (request.headers.has(h)) ask.set(h, request.headers.get(h));
     let from;
     try {
