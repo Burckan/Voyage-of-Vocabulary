@@ -12,6 +12,7 @@ export default {
   async fetch(request) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return plain('Method not allowed', 405, { Allow: 'GET, HEAD' });
     const url = new URL(request.url); let path = url.pathname;
+    if (url.protocol === 'http:') { url.protocol = 'https:'; return new Response(null, { status: 301, headers: { Location: url.href } }); } // the app part of the game needs https
     if (/%2e|%5c|%25|\\|\.\./i.test(path)) return plain('Bad request', 400);
     if (path === '/') path = '/index.html';
     if (path === '/favicon.ico') path = '/icons/favicon-32.png';
