@@ -9,6 +9,14 @@ import { el, esc, openSheet, cover, SPEAKER } from './dom.js';
 const P1_KEYS = { a: 0, s: 1, d: 2 };
 const P2_KEYS = { j: 0, k: 1, l: 2 };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+let duelBgImg = null, duelBgReady = false;
+function ensureDuelBg() {
+  if (duelBgImg) return;
+  duelBgImg = new Image();
+  duelBgImg.decoding = 'async';
+  duelBgImg.onload = () => { duelBgReady = true; };
+  duelBgImg.src = 'art/reunion-beacon.jpg';
+}
 
 export function openDuelSetup(host) {
   const names = host.settings.duelNames || ['Captain 1', 'Captain 2'];
@@ -45,6 +53,7 @@ export function openDuelSetup(host) {
 }
 
 export function openDuelArena(host, items, names) {
+  ensureDuelBg();
   const { sound, voice } = host;
   const match = new DuelMatch(items, { names });
   const root = el(`<div class="duel-arena" lang="en">
@@ -97,20 +106,33 @@ export function openDuelArena(host, items, names) {
 
   if (sound && sound.start) { sound.start(); sound.energy(0.68); }
 
-  let done = false, raf = 0, last = 0, time = 0, pauseNext = 0, shake = 0, bannerTimer = 1.4;
+  let done = false, raf = 0, last = 0, time = 0, pauseNext = 0, shake = 0, hitStop = 0, bannerTimer = 1.4;
   const anim = [
-    { x: 250, baseX: 250, lunge: 0, hurt: 0, special: 0, ko: false },
-    { x: 650, baseX: 650, lunge: 0, hurt: 0, special: 0, ko: false },
+    { x: 230, baseX: 230, lunge: 0, hurt: 0, special: 0, ko: false },
+    { x: 670, baseX: 670, lunge: 0, hurt: 0, special: 0, ko: false },
   ];
-  const sparks = [], floats = [];
+  const sparks = [], floats = [], shots = [], rings = [], smokes = [];
 
   const addSparks = (x, y, color, count = 22) => {
     for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2, sp = 60 + Math.random() * 190;
-      sparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40, life: 0.65, max: 0.65, color });
+      const a = Math.random() * Math.PI * 2, sp = 60 + Math.random() * 210;
+      sparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 50, life: 0.65, max: 0.65, color });
     }
   };
   const addFloat = (x, y, text, color) => floats.push({ x, y, text, color, life: 1.05, max: 1.05 });
+  const addRing = (x, y, color, maxR = 72) => rings.push({ x, y, color, r: 10, maxR, life: 0.34, max: 0.34 });
+  const launchShot = (fromIdx, toIdx, { special, counter }) => {
+    const sx = anim[fromIdx].baseX + (fromIdx === 0 ? 34 : -34), ex = anim[toIdx].baseX;
+    const count = special ? 3 : 1;
+    for (let k = 0; k < count; k++) {
+      shots.push({
+        sx, sy: 196 - k * 10, ex, ey: 184, t: -k * 0.045, dur: 0.17,
+        arc: special ? 68 + k * 18 : 54,
+        color: special ? '#ffd86b' : counter ? '#6ee7b7' : fromIdx === 0 ? '#6ec6ff' : '#ff6b7a',
+        r: special ? 10 : 7.5,
+      });
+    }
+  };
 
   function showBanner(text, sec = 1.4) {
     const b = $('[data-banner]');
@@ -127,7 +149,9 @@ export function openDuelArena(host, items, names) {
       $(`[data-hp="${i}"]`).style.width = `${f.hp}%`;
       $(`[data-pips="${i}"]`).innerHTML = Array.from({ length: WINS_NEEDED }, (_, k) => `<b class="${k < f.wins ? 'is-won' : ''}"></b>`).join('');
       const comboEl = $(`[data-combo="${i}"]`);
-      comboEl.textContent = f.combo >= 2 ? `${f.combo} HITS — SPECIAL NEXT!` : f.combo === 1 ? '1 HIT' : '';
+      const charge = Array.from({ length: 3 }, (_, k) => `<i class="duel-cpip${k < f.combo ? ' is-on' : ''}"></i>`).join('');
+      const label = f.combo >= 2 ? 'SPECIAL NEXT!' : f.combo === 1 ? '1 HIT' : '';
+      comboEl.innerHTML = `<span class="duel-charge" aria-label="Special charge ${f.combo} of 3">${charge}</span>${label ? ` <b>${label}</b>` : ''}`;
       comboEl.className = f.combo >= 2 ? 'is-hot' : '';
     }
   }
@@ -160,9 +184,13 @@ export function openDuelArena(host, items, names) {
       att.lunge = 1;
       def.hurt = 1;
       if (res.special) att.special = 1;
-      shake = res.special ? 14 : 7;
-      const fx = def.baseX, fy = 172;
-      addSparks(fx, fy, res.special ? '#ffd86b' : res.attacker === 0 ? '#6ec6ff' : '#ff6b7a', res.special ? 42 : 24);
+      hitStop = res.special ? 0.085 : 0.055;
+      shake = res.special ? 16 : 8;
+      const fx = def.baseX, fy = 176;
+      launchShot(res.attacker, res.defender, res);
+      addRing(fx, fy, res.special ? '#ffd86b' : '#ffffff', res.special ? 105 : 64);
+      addSparks(fx, fy, res.special ? '#ffd86b' : res.attacker === 0 ? '#6ec6ff' : '#ff6b7a', res.special ? 46 : 26);
+      addSparks(fx, fy + 26, '#8b5e38', res.special ? 16 : 8); // flying timber splinters!
       addFloat(fx, fy - 48, `${res.special ? 'BAND 9 SPECIAL! ' : res.counter ? 'COUNTER! ' : ''}-${res.dmg}`, res.special ? '#ffd86b' : '#fff');
       if (res.special && sound.bell) sound.bell();
       else sound.right(res.combo);
@@ -212,36 +240,56 @@ export function openDuelArena(host, items, names) {
 
   function drawFighter(f, i) {
     const dir = i === 0 ? 1 : -1;
-    const x = f.baseX + dir * f.lunge * 115 - dir * f.hurt * 24;
-    const y = 212 + (f.ko ? 36 : Math.sin(time * 5 + i * 2) * 4);
+    const hp = match.fighters[i].hp;
+    const dmg = hp <= 35 ? 2 : hp <= 65 ? 1 : 0;
+    const x = f.baseX + dir * f.lunge * 84 - dir * f.hurt * 24;
+    const y = 204 + (f.ko ? 36 : Math.sin(time * 5 + i * 2) * 4) + dmg * 3;
     ctx.save();
     ctx.translate(x, y);
     if (f.ko) ctx.rotate(-dir * 1.25);
-    // Shadow
-    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.ellipse(0, 38, 30, 9, 0, 0, Math.PI * 2); ctx.fill();
+    else if (dmg) ctx.rotate(-dir * dmg * 0.055);
+    // Ship prow / deck platform under each captain with progressive naval battle scars!
+    ctx.fillStyle = '#5c3b20'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-58, 22); ctx.lineTo(58, 22); ctx.lineTo(44, 48); ctx.lineTo(-44, 48); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = i === 0 ? '#1c4d7a' : '#bc2130';
+    ctx.fillRect(-52, 22, 104, 8);
+    // Brass deck cannon pointing toward opponent
+    ctx.fillStyle = '#243247'; ctx.fillRect(dir > 0 ? 22 : -44, 8, 22, 11);
+    ctx.fillStyle = '#ffd86b'; ctx.fillRect(dir > 0 ? 40 : -44, 7, 4, 13);
+    if (dmg >= 1) {
+      // Jagged hull crack #1
+      ctx.fillStyle = '#141110';
+      ctx.beginPath(); ctx.moveTo(dir * 18, 26); ctx.lineTo(dir * 30, 34); ctx.lineTo(dir * 22, 42); ctx.lineTo(dir * 10, 35); ctx.closePath(); ctx.fill();
+    }
+    if (dmg >= 2) {
+      // Jagged hull crack #2 + splintered rail
+      ctx.fillStyle = '#141110';
+      ctx.beginPath(); ctx.moveTo(-dir * 24, 28); ctx.lineTo(-dir * 8, 36); ctx.lineTo(-dir * 18, 45); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#b98a56'; ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(-dir * 20, 26); ctx.lineTo(-dir * 28, 16); ctx.stroke();
+    }
     // Band-9 special energy wave
     if (f.special > 0) {
-      const w = (1 - f.special) * 340 + 40;
+      const w = (1 - f.special) * 410 + 48;
       const g = ctx.createLinearGradient(0, 0, dir * w, 0);
       g.addColorStop(0, 'rgba(255,216,107,.95)'); g.addColorStop(1, 'rgba(255,216,107,0)');
       ctx.fillStyle = g;
-      ctx.beginPath(); ctx.roundRect(dir > 0 ? 14 : -14 - w, -26, w, 40, 20); ctx.fill();
+      ctx.beginPath(); ctx.roundRect(dir > 0 ? 18 : -18 - w, -26, w, 40, 20); ctx.fill();
     }
     // Coat & body
     ctx.fillStyle = f.hurt > 0.5 ? '#fff' : i === 0 ? '#1c4d7a' : '#bc2130';
     ctx.strokeStyle = '#142238'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.roundRect(-20, -24, 40, 48, 12); ctx.fill(); ctx.stroke();
-    // Sash
     ctx.fillStyle = '#ffd86b'; ctx.fillRect(-18, -2, 36, 7);
     // Head & hat
     ctx.fillStyle = '#f5d2b0'; ctx.beginPath(); ctx.arc(0, -40, 17, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    // Expressive eyes facing opponent
     ctx.fillStyle = '#142238';
     ctx.beginPath(); ctx.arc(dir * 5, -41, 2.2, 0, Math.PI * 2); ctx.arc(dir * 11, -41, 2.2, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = i === 0 ? '#142238' : '#7a121d';
     ctx.beginPath(); ctx.roundRect(-21, -60, 42, 13, 5); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#ffd86b'; ctx.fillRect(-20, -51, 40, 4);
-    // Cutlass/lantern arc on lunge
     if (f.lunge > 0.15) {
       ctx.strokeStyle = f.special > 0 ? '#ffd86b' : '#ffffff';
       ctx.lineWidth = 6;
@@ -253,29 +301,69 @@ export function openDuelArena(host, items, names) {
   function drawArena() {
     ctx.save();
     if (shake > 0.2) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
-    // Starry moonlit harbor sky
+    // Starry moonlit harbor sky with subtle illustrated reunion beacon backdrop
     const sky = ctx.createLinearGradient(0, 0, 0, 320);
-    sky.addColorStop(0, '#0f1e38'); sky.addColorStop(0.62, '#24476e'); sky.addColorStop(1, '#12314d');
+    sky.addColorStop(0, '#0d1a33'); sky.addColorStop(0.62, '#1f3e63'); sky.addColorStop(1, '#102b46');
     ctx.fillStyle = sky; ctx.fillRect(0, 0, 900, 320);
-    ctx.fillStyle = 'rgba(255,246,214,.75)';
-    for (let i = 0; i < 24; i++) ctx.fillRect((i * 117) % 880 + 10, 14 + (i * 41) % 140, 2.2, 2.2);
-    // Moon glow
-    ctx.fillStyle = 'rgba(255,232,168,.18)'; ctx.beginPath(); ctx.arc(450, 74, 58, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#fff3cf'; ctx.beginPath(); ctx.arc(450, 74, 24, 0, Math.PI * 2); ctx.fill();
-    // Wooden ship deck
-    ctx.fillStyle = '#6f4b2b'; ctx.fillRect(0, 238, 900, 82);
-    ctx.fillStyle = '#8b5e38'; ctx.fillRect(0, 238, 900, 10);
-    ctx.strokeStyle = 'rgba(20,34,56,.45)'; ctx.lineWidth = 2;
-    for (let x = 30; x < 900; x += 72) { ctx.beginPath(); ctx.moveTo(x, 248); ctx.lineTo(x - 16, 320); ctx.stroke(); }
-    // Hanging ship lanterns
-    for (const lx of [140, 450, 760]) {
-      const g = ctx.createRadialGradient(lx, 128, 4, lx, 128, 66);
-      g.addColorStop(0, 'rgba(255,216,107,.42)'); g.addColorStop(1, 'rgba(255,216,107,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(lx, 128, 66, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(lx, 128, 7, 0, Math.PI * 2); ctx.fill();
+    if (duelBgReady) {
+      ctx.save(); ctx.globalAlpha = 0.28;
+      ctx.drawImage(duelBgImg, 0, -40, 900, 506);
+      ctx.restore();
+      const veil = ctx.createLinearGradient(0, 0, 0, 320);
+      veil.addColorStop(0, 'rgba(13,26,51,.55)'); veil.addColorStop(1, 'rgba(14,32,56,.45)');
+      ctx.fillStyle = veil; ctx.fillRect(0, 0, 900, 320);
     }
+    ctx.fillStyle = 'rgba(255,246,214,.75)';
+    for (let i = 0; i < 24; i++) ctx.fillRect((i * 117) % 880 + 10, 14 + (i * 41) % 130, 2.2, 2.2);
+    // Moon glow
+    ctx.fillStyle = 'rgba(255,232,168,.16)'; ctx.beginPath(); ctx.arc(450, 74, 58, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff3cf'; ctx.beginPath(); ctx.arc(450, 74, 22, 0, Math.PI * 2); ctx.fill();
+    // Rolling moonlit harbour swells between the two ships
+    ctx.fillStyle = '#0f3654'; ctx.fillRect(0, 246, 900, 74);
+    ctx.strokeStyle = 'rgba(160,220,245,.32)'; ctx.lineWidth = 2.5;
+    for (let row = 0; row < 3; row++) {
+      ctx.beginPath();
+      const wy = 256 + row * 22;
+      for (let x = 0; x <= 900; x += 30) {
+        const y = wy + Math.sin(x * 0.03 + time * (2.6 + row * 0.5) + row) * 4;
+        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    // Hanging harbour lanterns
+    for (const lx of [140, 450, 760]) {
+      const g = ctx.createRadialGradient(lx, 124, 4, lx, 124, 64);
+      g.addColorStop(0, 'rgba(255,216,107,.38)'); g.addColorStop(1, 'rgba(255,216,107,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(lx, 124, 64, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(lx, 124, 6, 0, Math.PI * 2); ctx.fill();
+    }
+    // Progressive battle smoke from damaged ships
+    for (const sm of smokes) {
+      ctx.globalAlpha = clamp(sm.life / sm.max, 0, 1) * 0.55;
+      ctx.fillStyle = '#8d99ae';
+      ctx.beginPath(); ctx.arc(sm.x, sm.y, sm.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
     drawFighter(anim[0], 0);
     drawFighter(anim[1], 1);
+    // Arcing broadside cannonballs
+    for (const sh of shots) {
+      if (sh.t < 0) continue;
+      const p = clamp(sh.t / sh.dur, 0, 1);
+      const px = sh.sx + (sh.ex - sh.sx) * p;
+      const py = sh.sy + (sh.ey - sh.sy) * p - Math.sin(p * Math.PI) * sh.arc;
+      ctx.fillStyle = sh.color;
+      ctx.beginPath(); ctx.arc(px, py, sh.r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(px - 2, py - 2, sh.r * 0.42, 0, Math.PI * 2); ctx.fill();
+    }
+    // Hit impact shockwave rings
+    for (const rg of rings) {
+      ctx.globalAlpha = clamp(rg.life / rg.max, 0, 1);
+      ctx.strokeStyle = rg.color; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(rg.x, rg.y, rg.r, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
     for (const s of sparks) {
       ctx.globalAlpha = clamp(s.life / s.max, 0, 1);
       ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(s.x, s.y, 4.5, 0, Math.PI * 2); ctx.fill();
@@ -292,6 +380,7 @@ export function openDuelArena(host, items, names) {
 
   function step(dt) {
     time += dt;
+    if (hitStop > 0) { hitStop = Math.max(0, hitStop - dt); drawArena(); return; }
     shake = Math.max(0, shake - dt * 28);
     if (bannerTimer > 0) { bannerTimer -= dt; if (bannerTimer <= 0) $('[data-banner]').hidden = true; }
     for (const a of anim) {
@@ -299,6 +388,15 @@ export function openDuelArena(host, items, names) {
       a.hurt = Math.max(0, a.hurt - dt * 2.8);
       a.special = Math.max(0, a.special - dt * 2.2);
     }
+    for (const i of [0, 1]) {
+      const hp = match.fighters[i].hp;
+      if (hp <= 65 && Math.random() < dt * (hp <= 35 ? 9 : 4.5)) {
+        smokes.push({ x: anim[i].baseX + (Math.random() - 0.5) * 44, y: 222, vy: -24 - Math.random() * 18, vx: (Math.random() - 0.5) * 14, r: 7 + Math.random() * 6, life: 1.0, max: 1.0 });
+      }
+    }
+    for (let i = smokes.length - 1; i >= 0; i--) { const sm = smokes[i]; sm.x += sm.vx * dt; sm.y += sm.vy * dt; sm.r += dt * 7; sm.life -= dt; if (sm.life <= 0) smokes.splice(i, 1); }
+    for (let i = shots.length - 1; i >= 0; i--) { const sh = shots[i]; sh.t += dt; if (sh.t >= sh.dur) shots.splice(i, 1); }
+    for (let i = rings.length - 1; i >= 0; i--) { const rg = rings[i]; rg.life -= dt; rg.r = 10 + (1 - rg.life / rg.max) * rg.maxR; if (rg.life <= 0) rings.splice(i, 1); }
     for (let i = sparks.length - 1; i >= 0; i--) { const s = sparks[i]; s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 260 * dt; s.life -= dt; if (s.life <= 0) sparks.splice(i, 1); }
     for (let i = floats.length - 1; i >= 0; i--) { const fl = floats[i]; fl.y -= 42 * dt; fl.life -= dt; if (fl.life <= 0) floats.splice(i, 1); }
 

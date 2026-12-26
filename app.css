@@ -230,6 +230,9 @@ s{text-decoration-color:var(--pen);text-decoration-thickness:2px}
 .duel-fighter.is-p2 .duel-hp i{margin-left:auto;background:linear-gradient(90deg,#ff6b7a,#c92435)}
 .duel-meta{display:flex;align-items:center;justify-content:space-between;gap:.5rem;font-size:.78rem;font-weight:700;min-height:1.25em;color:#b8cbe2}
 .duel-meta .is-hot{color:#ffd86b}
+.duel-charge{display:inline-flex;align-items:center;gap:4px;vertical-align:middle}
+.duel-cpip{display:inline-block;width:10px;height:6px;border-radius:3px;background:rgba(255,255,255,.22)}
+.duel-cpip.is-on{background:#ffd86b;box-shadow:0 0 8px rgba(255,216,107,.75)}
 .duel-keys-tag{background:rgba(255,255,255,.12);padding:.1rem .45rem;border-radius:6px;letter-spacing:.04em}
 .duel-clock-box{display:grid;justify-items:center;gap:.12rem;padding:.35rem .85rem;border-radius:14px;background:rgba(9,16,32,.82);border:1.5px solid rgba(255,216,107,.38);text-align:center;min-width:96px}
 .duel-clock-box span{font-size:.72rem;font-weight:800;letter-spacing:.08em;color:#ffd86b}

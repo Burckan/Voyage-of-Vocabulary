@@ -157,12 +157,27 @@ function tick(x, cx, cy, k, color = PEN) { // the teacher's red tick, which is a
   x.save(); x.translate(cx, cy); x.scale(k, k); x.strokeStyle = color; x.lineCap = 'round'; x.lineJoin = 'round'; x.lineWidth = 15;
   x.beginPath(); x.moveTo(-46, -6); x.quadraticCurveTo(-28, 14, -14, 46); x.quadraticCurveTo(10, -18, 56, -56); x.stroke(); x.restore();
 }
-function drawSail(tex, { color = '#f6f1e2', label = '' } = {}) {
+function drawSail(tex, { color = '#f6f1e2', label = '', damage = 0 } = {}) {
   const { c, x, t } = tex, W = c.width, H = c.height;
   x.fillStyle = color; x.fillRect(0, 0, W, H);
   x.strokeStyle = 'rgba(25,33,43,.10)'; x.lineWidth = 2; for (let i = 1; i < 6; i++) { x.beginPath(); x.moveTo((W * i) / 6, 0); x.lineTo((W * i) / 6, H); x.stroke(); }
   if (label) { x.fillStyle = '#fff'; x.font = `${H * 0.62}px "Young Serif", Georgia, serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(label, W / 2, H * 0.53); }
   else tick(x, W / 2 - 4, H / 2 + 4, 1.35);
+  // Progressive pirate-battle sail wear (mends cleanly when the hull is repaired)
+  if (damage >= 1) {
+    x.save();
+    x.fillStyle = 'rgba(42,35,30,.22)';
+    x.beginPath(); x.ellipse(W * 0.24, H * 0.72, 26, 18, -0.3, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = '#332820'; x.lineWidth = 4; x.lineCap = 'round';
+    x.beginPath(); x.moveTo(W * 0.16, H * 0.66); x.lineTo(W * 0.31, H * 0.78); x.moveTo(W * 0.28, H * 0.65); x.lineTo(W * 0.19, H * 0.78); x.stroke();
+    if (damage >= 2) {
+      x.fillStyle = 'rgba(30,24,22,.32)';
+      x.beginPath(); x.ellipse(W * 0.78, H * 0.28, 30, 22, 0.25, 0, Math.PI * 2); x.fill();
+      x.strokeStyle = '#241c17'; x.lineWidth = 5;
+      x.beginPath(); x.moveTo(W * 0.68, H * 0.22); x.lineTo(W * 0.86, H * 0.34); x.moveTo(W * 0.82, H * 0.19); x.lineTo(W * 0.72, H * 0.36); x.stroke();
+    }
+    x.restore();
+  }
   t.needsUpdate = true;
 }
 function drawBanner(tex, text, mark) { // mark: undefined, 'tick' or 'strike'
@@ -207,17 +222,36 @@ function sailorGeometry() {
   k.put('cyl', '#22406b', [0.26, 0.55, -0.12], [0.07, 0.46, 0.07], [-0.7, 0, 0.35]).put('cyl', '#22406b', [-0.26, 0.55, -0.12], [0.07, 0.46, 0.07], [-0.7, 0, -0.35]);
   return k.build();
 }
+function breachGeometry(side) {
+  const k = new Kit();
+  const s = side;
+  k.put('box', '#1c1816', [s * 0.94, 0.66, side > 0 ? -0.35 : 0.45], [0.14, 0.34, 0.72], [0.08, 0, s * 0.12]);
+  k.put('box', '#5c3c22', [s * 0.99, 0.78, side > 0 ? -0.58 : 0.68], [0.07, 0.08, 0.46], [0.22, s * 0.28, 0.18]);
+  k.put('box', '#4a2f1a', [s * 0.99, 0.52, side > 0 ? -0.14 : 0.24], [0.07, 0.08, 0.42], [-0.25, -s * 0.24, -0.15]);
+  return k.build();
+}
 const SU = 9, SV = 7;
 function buildBoat(mat, team) {
   const root = new T.Group(), body = new T.Group(); root.add(body);
   body.add(new T.Mesh(hullGeometry(team ? team.color : PEN), mat));
+  const scar1 = new T.Mesh(breachGeometry(1), mat), scar2 = new T.Mesh(breachGeometry(-1), mat);
+  scar1.visible = scar2.visible = false;
+  body.add(scar1, scar2);
   const man = new T.Mesh(sailorGeometry(), mat); man.position.set(-0.05, 0.72, 1.5); body.add(man);
   const g = new T.PlaneGeometry(1, 1, SU - 1, SV - 1), tex = canvasTexture(256, 256);
   drawSail(tex, team ? { color: team.color, label: team.label } : {});
   const sail = new T.Mesh(g, new T.MeshLambertMaterial({ map: tex.t, side: T.DoubleSide, emissive: '#ffffff', emissiveMap: tex.t, emissiveIntensity: 0.28 })); body.add(sail);
   const flagG = new T.PlaneGeometry(1.1, 0.34, 5, 1), flag = new T.Mesh(flagG, new T.MeshLambertMaterial({ color: team ? team.color : PEN, side: T.DoubleSide, emissive: team ? team.color : PEN, emissiveIntensity: 0.25 })); flag.position.set(0, 5.25, -0.55); body.add(flag);
   const glow = { x: 0.62, y: 1.98, z: 1.95 };
-  const b = { root, body, sail, tex, glow, x: 0, s: 0, h: 0, roll: 0, pitch: 0, belly: 0.4, wantBelly: 0.4, speed: 0, wake: 0, lean: 0, yaw: 0, lift: 0,
+  const b = { root, body, sail, tex, glow, x: 0, s: 0, h: 0, roll: 0, pitch: 0, belly: 0.4, wantBelly: 0.4, speed: 0, wake: 0, lean: 0, yaw: 0, lift: 0, damage: 0,
+    setDamage(lvl) {
+      const next = clamp(Math.round(lvl), 0, 3);
+      if (next === b.damage) return;
+      b.damage = next;
+      scar1.visible = next >= 1;
+      scar2.visible = next >= 2;
+      drawSail(tex, team ? { color: team.color, label: team.label, damage: next } : { damage: next });
+    },
     pose(dt, t) {
       b.belly += (b.wantBelly + Math.sin(t * 2.3) * 0.05 - b.belly) * Math.min(1, dt * 3.5);
       const p = g.attributes.position;
@@ -399,7 +433,7 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
   const dolphinG = (() => { const k = new Kit(); k.put('ball', '#5f7f9c', [0, 0, 0], [0.42, 0.45, 1.45]).put('ball', '#dbe5ea', [0, -0.12, -0.1], [0.34, 0.36, 1.2]).put('cone', '#5f7f9c', [0, 0.02, -1.6], [0.17, 0.7, 0.14], [-Math.PI / 2, 0, 0]).put('pyr', '#4d6c88', [0, 0.52, 0.15], [0.1, 0.55, 0.32], [-0.4, 0, 0]).put('box', '#4d6c88', [0, 0.05, 1.55], [1.05, 0.08, 0.42]); return k.build(); })();
   const dolphins = [0, 1, 2].map(i => { const m = new T.Mesh(dolphinG, mat); m.visible = false; scene.add(m); return { m, t: 9, side: i % 2 ? 1 : -1, wait: i * 0.35 }; });
   const gulls = (() => { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute([0, 0, -0.3, -1.3, 0.25, 0.2, 0, 0, 0.35, 0, 0, -0.3, 0, 0, 0.35, 1.3, 0.25, 0.2], 3)); g.computeVertexNormals(); const m = new T.InstancedMesh(g, new T.MeshBasicMaterial({ color: '#ffffff', side: T.DoubleSide }), 5); m.frustumCulled = false; scene.add(m); return m; })();
-  const sparks = new Glows(420), spray = new Glows(260, false), lampGlow = new Glows(HULLS), WHITE = new T.Color('#f4fbff'); scene.add(sparks.points, spray.points, lampGlow.points);
+  const sparks = new Glows(420), spray = new Glows(260, false), lampGlow = new Glows(HULLS), WHITE = new T.Color('#f4fbff'), SMOKE = new T.Color('#475262'), WOOD = new T.Color('#7a4e2a'); scene.add(sparks.points, spray.points, lampGlow.points);
 
   // ---------- state ----------
   const cur = {}, want = {}, COLORS = ['top', 'mid', 'low', 'fog', 'deep', 'shallow', 'sky', 'ground', 'sun'], NUMS = ['power', 'up', 'stars', 'night'];
@@ -429,6 +463,18 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
     lanternAt(i) { const [x, y, z] = isle.spots[i]; return v3.set(x, y + 2, z - harbour).project(camera).clone(); },
     sparkle(x, y, z, color, n, power = 5, size = 0.7, pull = 7) { const c = new T.Color(color); for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, e = Math.random() * 2 - 1, r = Math.sqrt(1 - e * e), k = power * (0.35 + Math.random() * 0.8); sparks.add(x, y, z, Math.cos(a) * r * k, e * k + power * 0.4, Math.sin(a) * r * k, c, size * (0.5 + Math.random()), 0.5 + Math.random() * 0.7, pull); } },
     splash(x, s, n, power) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, k = Math.random() * power * 0.5; spray.add(x + Math.cos(a) * 0.8, 0.2, -s + Math.sin(a) * 0.8, Math.cos(a) * k, power * (0.5 + Math.random() * 0.7), Math.sin(a) * k, WHITE, 0.2 + Math.random() * 0.3, 0.5 + Math.random() * 0.6, 14); } },
+    setDamage(lvl) { boats[0].setDamage(lvl); },
+    splinter(x, s) {
+      for (let i = 0; i < 24; i++) {
+        const a = Math.random() * 6.283, k = 2 + Math.random() * 5;
+        spray.add(x + Math.cos(a) * 0.7, 0.9, -s + Math.sin(a) * 0.8, Math.cos(a) * k, 3.2 + Math.random() * 4.5, Math.sin(a) * k, i % 3 === 0 ? SMOKE : WOOD, 0.26 + Math.random() * 0.26, 0.7 + Math.random() * 0.5, i % 3 === 0 ? -0.8 : 13);
+      }
+      this.sparkle(x, 1.4, -s, '#ff9f43', 18, 5.5, 0.65, 9);
+    },
+    repairBurst(x, s) {
+      this.sparkle(x, 1.8, -s, '#6ee7b7', 34, 6.2, 0.85, 4);
+      this.sparkle(x, 2.2, -s, '#ffd86b', 22, 4.8, 0.75, 2.5);
+    },
     shake(k) { if (!reducedMotion) shake = Math.max(shake, k); },
     setInset(top, bottom) { inset = { top, bottom }; },
     resize(w, h, dpr) { W = w; H = h; ratio = dpr; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); camera.aspect = w / h; },
@@ -447,11 +493,16 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
       // boats
       boats.forEach((b, i) => {
         const z = -b.s, y = wave(b.x, z, time), fore = wave(b.x, z - 2, time), aft = wave(b.x, z + 2, time), l = wave(b.x - 1.2, z, time), r = wave(b.x + 1.2, z, time), e = Math.min(1, dt * 6);
-        b.h += (y + b.lift - b.h) * Math.min(1, dt * 9); b.pitch += (Math.atan2(fore - aft, 4) * 0.9 + b.speed * 0.002 - b.pitch) * e; b.roll += (Math.atan2(r - l, 2.4) * 0.7 - b.lean * 0.16 - b.roll) * e;
-        b.root.position.set(b.x, b.h - 0.12, z); b.root.rotation.y = -b.lean * 0.22 + b.yaw; b.body.rotation.set(b.pitch, 0, b.roll); b.pose(dt, time);
+        const list = b.damage * 0.085; // progressive naval battle list when damaged
+        b.h += (y + b.lift - b.h) * Math.min(1, dt * 9); b.pitch += (Math.atan2(fore - aft, 4) * 0.9 + b.speed * 0.002 - b.pitch) * e; b.roll += (Math.atan2(r - l, 2.4) * 0.7 - b.lean * 0.16 + list - b.roll) * e;
+        b.root.position.set(b.x, b.h - 0.12 - b.damage * 0.06, z); b.root.rotation.y = -b.lean * 0.22 + b.yaw; b.body.rotation.set(b.pitch, 0, b.roll); b.pose(dt, time);
         b.wake += (clamp(b.speed / 17, 0, 1) - b.wake) * Math.min(1, dt * 2.5);
         wu.uHull.value[i].set(b.x, z, 1); wu.uWake.value[i] = b.wake;
         if (!teams && b.speed > 12 && Math.random() < dt * 26) for (const q of [-1, 1]) spray.add(b.x + q * 0.6, b.h + 0.2, z - 2, q * (1.5 + Math.random() * 2), 1.6 + Math.random() * 1.8, 1 + Math.random() * 2, WHITE, 0.16 + Math.random() * 0.2, 0.5, 9);
+        if (!teams && b.damage >= 1 && Math.random() < dt * (b.damage * 7)) {
+          const side = b.damage >= 2 && Math.random() < 0.5 ? -0.9 : 0.9;
+          spray.add(b.x + side, b.h + 0.85, z + (side > 0 ? -0.35 : 0.45), (Math.random() - 0.5) * 0.7, 1.8 + Math.random() * 1.2, 0.8 + Math.random() * 0.8, SMOKE, 0.34 + b.damage * 0.12, 0.95 + Math.random() * 0.45, -0.7);
+        }
         const g = v3.set(b.glow.x, b.glow.y, b.glow.z).applyMatrix4(b.body.matrixWorld); lampGlow.pos.set([g.x, g.y, g.z], i * 3); lampGlow.col.set([cur.night * 0.9, cur.night * 0.55, cur.night * 0.2], i * 3); lampGlow.size[i] = 2.6;
       });
       lampGlow.touch();

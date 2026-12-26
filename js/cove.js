@@ -28,6 +28,22 @@ const PAINTED_LAMPS = [
   { x: 348, y: 410, r: 44, color: '255,216,107' },
   { x: 612, y: 410, r: 44, color: '255,216,107' },
 ];
+const ISLAND_THEMES = {
+  education:   { tint: 'rgba(255,216,130,.08)', mote: '#ffe38f', leaf: false, tag: 'Library breeze' },
+  environment: { tint: 'rgba(84,196,120,.11)',  mote: '#86efac', leaf: true,  tag: 'Emerald grove' },
+  technology:  { tint: 'rgba(76,201,255,.11)',  mote: '#7dd3fc', leaf: false, tag: 'Signal glow' },
+  work:        { tint: 'rgba(245,168,66,.10)',  mote: '#fbbf24', leaf: false, tag: 'Harbour foundry' },
+  health:      { tint: 'rgba(94,230,168,.10)',  mote: '#a7f3d0', leaf: true,  tag: 'Sea mist' },
+  cities:      { tint: 'rgba(167,139,250,.10)', mote: '#fde68a', leaf: false, tag: 'Skyline dusk' },
+  travel:      { tint: 'rgba(251,146,114,.12)', mote: '#fed7aa', leaf: false, tag: 'Tradewind sunset' },
+  media:       { tint: 'rgba(250,204,21,.09)',  mote: '#f9a8d4', leaf: false, tag: 'Broadcast twilight' },
+};
+const BLOSSOM_CLUSTERS = [
+  { x: 332, y: 256, c: '#ffd86b' }, { x: 628, y: 256, c: '#f79aa1' },
+  { x: 332, y: 392, c: '#9be7c4' }, { x: 628, y: 392, c: '#ffd86b' },
+  { x: 422, y: 212, c: '#ffffff' }, { x: 538, y: 212, c: '#f79aa1' },
+  { x: 416, y: 432, c: '#ffd86b' }, { x: 544, y: 432, c: '#9be7c4' },
+];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -114,6 +130,7 @@ export function openCove(host, island) {
   const { save, sound, voice } = host;
   const state = new CoveState(island.id, save.cove);
   const islandLit = litOn(save, island);
+  const theme = ISLAND_THEMES[island.id] || ISLAND_THEMES.education;
   if (islandLit === 20) state.addReadiness(MAX_READINESS);
 
   const root = el(`<div class="cove" lang="en">
@@ -121,7 +138,7 @@ export function openCove(host, island) {
     <canvas aria-label="${esc(island.name)} Cove map"></canvas>
     <div class="cove-hud">
       <button type="button" class="round" data-leave aria-label="Back to the chart"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      <div class="cove-title"><b>${esc(island.name)} Cove</b><span>${islandLit}/20 lanterns</span></div>
+      <div class="cove-title"><b>${esc(island.name)} Cove</b><span>${islandLit}/20 lanterns · ${esc(theme.tag)}</span></div>
       <div class="cove-bars" aria-label="Cove status">
         <div class="cbar"><span>Energy</span><i><b data-bar="energy"></b></i><em data-val="energy"></em></div>
         <div class="cbar"><span>Readiness</span><i><b data-bar="ready"></b></i><em data-val="ready"></em></div>
@@ -179,6 +196,15 @@ export function openCove(host, island) {
   }).filter(f => tileAt(f.x, f.y) < 0 && !ZONES.some(z => dist(f.x, f.y, z.x, z.y) < 76));
 
   const sparks = [];
+  const motes = Array.from({ length: 18 }, (_, i) => ({
+    x: 90 + (i * 173) % (W - 180), y: 90 + (i * 97) % (H - 180),
+    vx: 7 + (i % 4) * 3.5, phase: i * 1.1, r: 2 + (i % 3) * 0.9,
+  }));
+  const gulls = [
+    { x: 140, y: 82, sp: 24, phase: 0 },
+    { x: 520, y: 54, sp: 19, phase: 2.1 },
+    { x: 780, y: 572, sp: 22, phase: 4.2 },
+  ];
   const addSparks = (x, y, color, count = 14) => {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2, sp = 28 + Math.random() * 68;
@@ -752,13 +778,29 @@ export function openCove(host, island) {
       ctx.save();
       ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
       ctx.drawImage(coveBgImg, 0, 0, W, H);
+      // Distinct per-island atmospheric glaze
+      ctx.fillStyle = theme.tint;
+      ctx.fillRect(0, 0, W, H);
       if (nf < 0.35) {
-        ctx.fillStyle = `rgba(255,214,132,${((1 - nf / 0.35) * 0.09).toFixed(3)})`;
+        ctx.fillStyle = `rgba(255,214,132,${((1 - nf / 0.35) * 0.08).toFixed(3)})`;
         ctx.fillRect(0, 0, W, H);
       }
       if (nf > 0.01) {
         ctx.fillStyle = `rgba(12,26,54,${(nf * 0.5).toFixed(3)})`;
         ctx.fillRect(0, 0, W, H);
+      }
+      // Sweeping Lighthouse searchlight cone at 75%+ readiness/mastery!
+      const diorama = Math.max(state.readiness, islandLit * 5);
+      if (diorama >= 75) {
+        ctx.save();
+        ctx.translate(728, 108);
+        ctx.rotate(Math.sin(time * 0.45) * 0.55 + 2.35);
+        const beam = ctx.createLinearGradient(0, 0, 340, 0);
+        beam.addColorStop(0, `rgba(255,226,130,${(0.28 + nf * 0.22).toFixed(2)})`);
+        beam.addColorStop(1, 'rgba(255,226,130,0)');
+        ctx.fillStyle = beam;
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(340, -64); ctx.lineTo(340, 64); ctx.closePath(); ctx.fill();
+        ctx.restore();
       }
       // Subtle animated sea glints in the perimeter water
       ctx.strokeStyle = nf > 0.5 ? 'rgba(255,232,168,.24)' : 'rgba(255,255,255,.32)'; ctx.lineWidth = 1.8;
@@ -884,6 +926,39 @@ export function openCove(host, island) {
         ctx.strokeStyle = '#28734a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy + 14); ctx.lineTo(cx, cy - 4); ctx.stroke();
         ctx.fillStyle = crop.bloom; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.arc(cx, cy - 6, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        // Fluttering garden butterfly hovering above ready blooms
+        const bx = cx + Math.cos(time * 3.1 + t.index * 1.7) * 14, by = cy - 12 + Math.sin(time * 5.2 + t.index) * 4;
+        const wing = 3 + Math.abs(Math.sin(time * 16 + t.index)) * 3;
+        ctx.fillStyle = '#fff5cc';
+        ctx.beginPath(); ctx.ellipse(bx - 2.5, by, wing, 2.5, -0.3, 0, Math.PI * 2); ctx.ellipse(bx + 2.5, by, wing, 2.5, 0.3, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // Progressive "Cloud Gardens" diorama growth tied to real cove readiness & mastery
+    const diorama = Math.max(state.readiness, islandLit * 5);
+    if (diorama >= 25) {
+      // Glowing warm lantern garlands strung along top & bottom edges of the garden
+      for (const gy of [GARDEN.y - 4, GARDEN.y + GARDEN.h + 4]) {
+        ctx.strokeStyle = 'rgba(20,34,56,.55)'; ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(GARDEN.x - 4, gy);
+        ctx.quadraticCurveTo(GARDEN.x + GARDEN.w / 2, gy + 7, GARDEN.x + GARDEN.w + 4, gy);
+        ctx.stroke();
+        for (let i = 1; i <= 7; i++) {
+          const u = i / 8, lx = GARDEN.x - 4 + (GARDEN.w + 8) * u, ly = gy + Math.sin(u * Math.PI) * 5.5;
+          ctx.fillStyle = i % 2 ? '#ffd86b' : '#f79aa1';
+          ctx.beginPath(); ctx.arc(lx, ly, 3.2 + Math.sin(time * 4 + i) * 0.5, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+    if (diorama >= 50) {
+      // Dynamic coastal blossom clusters blooming around the garden perimeter
+      for (let i = 0; i < BLOSSOM_CLUSTERS.length; i++) {
+        const b = BLOSSOM_CLUSTERS[i], sway = Math.sin(time * 2.4 + i) * 1.4;
+        ctx.fillStyle = '#2d7a4f';
+        ctx.beginPath(); ctx.arc(b.x, b.y + 3, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = b.c;
+        ctx.beginPath(); ctx.arc(b.x - 3 + sway, b.y - 1, 3.3, 0, Math.PI * 2); ctx.arc(b.x + 3 + sway, b.y + 1, 3.1, 0, Math.PI * 2); ctx.arc(b.x + sway, b.y - 4, 2.8, 0, Math.PI * 2); ctx.fill();
       }
     }
 
@@ -986,9 +1061,15 @@ export function openCove(host, island) {
       ctx.restore();
     }
 
-    // Player Sailor
+    // Player Sailor (+ Golden Star Crown aura when 12/12 stars collected)
     const pbob = (Math.abs(player.vx) + Math.abs(player.vy) > 5) ? Math.abs(Math.sin(player.step * 10)) * 3.5 : 0;
     ctx.save(); ctx.translate(player.x, player.y - pbob);
+    if (state.starCollector) {
+      ctx.strokeStyle = 'rgba(255,216,107,.65)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, -4, 24 + Math.sin(time * 4) * 2, 0, Math.PI * 2); ctx.stroke();
+      drawStarShape(ctx, 0, -34, 6.5, 3, time * 1.4);
+      ctx.fillStyle = '#ffd86b'; ctx.fill();
+    }
     ctx.fillStyle = 'rgba(20,34,56,.25)'; ctx.beginPath(); ctx.ellipse(0, 19 + pbob, 14, 5.5, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#1d4f7a'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
     ctx.beginPath(); ctx.roundRect(-12, -5, 24, 22, 7); ctx.fill(); ctx.stroke();
@@ -1002,6 +1083,32 @@ export function openCove(host, island) {
     for (const s of sparks) {
       ctx.globalAlpha = clamp(s.life / s.max, 0, 1);
       ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(s.x, s.y, 4, 0, Math.PI * 2); ctx.fill();
+    }
+    // Ambient per-island fireflies / drifting petals
+    for (const m of motes) {
+      const mx = ((m.x + time * m.vx) % (W - 80)) + 40;
+      const my = m.y + Math.sin(time * 1.6 + m.phase) * 14;
+      ctx.globalAlpha = 0.35 + (0.35 + nf * 0.25) * (0.5 + 0.5 * Math.sin(time * 3.4 + m.phase));
+      ctx.fillStyle = theme.mote;
+      if (theme.leaf) {
+        ctx.save(); ctx.translate(mx, my); ctx.rotate(time * 1.2 + m.phase);
+        ctx.beginPath(); ctx.ellipse(0, 0, m.r * 1.6, m.r * 0.85, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.beginPath(); ctx.arc(mx, my, m.r, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // Soaring coastal seagulls
+    ctx.globalAlpha = 0.78 - nf * 0.28;
+    ctx.strokeStyle = '#fffdf6'; ctx.lineWidth = 2.1; ctx.lineCap = 'round';
+    for (const g of gulls) {
+      const gx = ((g.x + time * g.sp) % (W + 100)) - 50;
+      const gy = g.y + Math.sin(time * 1.1 + g.phase) * 12;
+      const flap = Math.sin(time * 6.5 + g.phase) * 4;
+      ctx.beginPath();
+      ctx.moveTo(gx - 9, gy - flap); ctx.quadraticCurveTo(gx - 4, gy - 4, gx, gy);
+      ctx.quadraticCurveTo(gx + 4, gy - 4, gx + 9, gy - flap);
+      ctx.stroke();
     }
     ctx.globalAlpha = 1;
     drawRadar();

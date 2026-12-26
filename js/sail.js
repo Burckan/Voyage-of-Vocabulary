@@ -98,12 +98,14 @@ export function openVoyage(host, island, items, { review = false } = {}) {
     const whole = g.kind === 'sentence' ? fill(g.item.s, g.item.p) : g.item.p;
     if (res.right) {
       meet(save, g.item.id, day()); host.keep(); phase = 'open'; since = time; sound.right(voyage.streak); boat.wantBelly = 1.2; sound.energy(voyage.streak >= 3 ? 1 : 0.7); world.sparkle(boat.x, 3, -boat.s - 3, '#ffd76a', 26, 6);
-      card.classList.add('is-right'); const gap = $('.gap'); if (gap) gap.classList.add('is-ticked'); if (res.repaired) card.querySelector('.again')?.replaceChildren('The hull is repaired.'); else card.querySelector('.again')?.remove();
+      card.classList.add('is-right'); const gap = $('.gap'); if (gap) gap.classList.add('is-ticked');
+      if (res.repaired) { card.querySelector('.again')?.replaceChildren('The hull is repaired.'); world.setDamage(LIFEBUOYS - voyage.hull); world.repairBurst(boat.x, boat.s); }
+      else card.querySelector('.again')?.remove();
       if (res.streak >= 3 && res.streak % 3 === 0) world.leap();
       voice.say(whole); later.in(0.5, () => { if (phase === 'open') { channels.hidden = true; measure(); } });
       const list = []; let at = lane; for (let i = 0; i < 5; i++) { if (i === 1 || i === 3) at = clamp(at + (at === 1 ? (voyage.passed + i) % 2 ? 1 : -1 : at === 0 ? 1 : -1), 0, 2); list.push({ x: CHANNELS[at], s: gateS + 20 + i * 8 }); } world.setCoins(list);
     } else {
-      phase = 'aground'; since = time; world.raiseReef(chosen, gateS + 6.2); later.in(0.18, () => { sound.crash(); world.shake(0.9); world.splash(boat.x, boat.s + 2, 40, 6); }); sound.energy(0.04); boat.wantBelly = 0.1;
+      phase = 'aground'; since = time; world.raiseReef(chosen, gateS + 6.2); later.in(0.18, () => { sound.crash(); world.shake(1.1); world.splash(boat.x, boat.s + 2, 42, 6.5); world.setDamage(LIFEBUOYS - voyage.hull); world.splinter(boat.x, boat.s + 0.4); }); sound.energy(0.04); boat.wantBelly = 0.1;
       const known = meaningOf.get(bare(res.chosen)), pick = esc(res.chosen);
       const why = g.kind === 'form' ? `We do not say <s>${pick}</s>.` : known ? `<b>${pick[0].toUpperCase() + pick.slice(1)}</b> means “${esc(known)}”.` : `<s>${pick}</s> does not fit here.`;
       later.in(0.95, () => { channels.hidden = true;
