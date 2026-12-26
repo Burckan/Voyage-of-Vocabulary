@@ -228,6 +228,10 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       else sound.right(res.combo);
       const spoken = res.kind === 'sentence' ? fill(res.item.s, res.item.p) : res.item.p;
       if (hasVoice(spoken)) voice.say(spoken);
+      // Fill the blank in emerald green so players & classrooms see the winning IELTS phrase clearly!
+      const gapEl = $('.duel-gap');
+      if (gapEl) { gapEl.textContent = res.item.p; gapEl.classList.add('is-filled'); }
+      else if (res.kind === 'form') $('[data-sent]').innerHTML = `<span class="duel-filled-ans">✓ ${esc(res.item.p)}</span> — ${esc(res.item.def)}`;
       if (res.ko) {
         def.ko = true;
         if (sound.horn) sound.horn();
@@ -246,6 +250,8 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       syncPrompt();
     } else if (res.type === 'both-miss') {
       sound.miss();
+      const gapEl = $('.duel-gap');
+      if (gapEl) { gapEl.textContent = res.right; gapEl.classList.add('is-filled'); }
       showBanner(`Answer: ${res.right}`, 1.2);
       pauseNext = 1.25;
       syncPrompt();
@@ -261,7 +267,14 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     if (done) return;
     if (host.save) {
       host.save.cove = host.save.cove || {};
-      if (!isSolo || match.winner === 0) host.save.cove.duelWins = (host.save.cove.duelWins || 0) + 1;
+      if (!isSolo || match.winner === 0) {
+        host.save.cove.duelWins = (host.save.cove.duelWins || 0) + 1;
+        const d = new Date();
+        const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const cur = host.save.cove.daily && host.save.cove.daily.day === today ? host.save.cove.daily : { day: today, progress: { harvest: 0, chat: 0, zone: 0 }, claimed: false };
+        cur.progress = { harvest: 0, chat: 0, ...(cur.progress || {}), zone: 1 };
+        host.save.cove.daily = cur;
+      }
       if (host.keep) host.keep();
     }
     const win = match.fighters[match.winner] || match.fighters[0];

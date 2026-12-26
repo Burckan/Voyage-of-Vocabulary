@@ -32,10 +32,19 @@ export function openVoyage(host, island, items, { review = false } = {}) {
     <div class="cloud-veil" aria-hidden="true"><i class="cloud-l"></i><i class="cloud-r"></i></div>
     <canvas aria-hidden="true"></canvas>
     <div class="hud"><button type="button" class="round" data-pause aria-label="Pause"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button><div class="course" aria-hidden="true"></div><div class="hull" role="img"></div><output class="points" aria-label="Points">0</output></div>
+    <div class="sail-flash" data-sflash aria-live="polite" hidden></div>
     <section class="card" aria-live="polite"></section>
     <div class="channels" role="group" aria-label="Channels">${[0, 1, 2].map(i => `<button type="button" data-channel="${i}"><kbd>${i + 1}</kbd><span></span></button>`).join('')}</div>
   </div>`);
   const $ = q => root.querySelector(q), card = $('.card'), channels = $('.channels'), buttons = [...channels.children], stage = document.getElementById('stage');
+  const flashPop = (text, good = true) => {
+    const f = $('[data-sflash]');
+    if (!f) return;
+    f.textContent = text;
+    f.className = 'sail-flash' + (good ? ' is-good' : '');
+    f.hidden = false;
+    later.in(1.4, () => { if (f.textContent === text) f.hidden = true; });
+  };
   stage.hidden = false; stage.append(root); document.body.classList.add('at-sea'); cover();
   if (!still.matches) setTimeout(() => root.querySelector('.cloud-veil')?.classList.add('is-open'), 40);
   else root.querySelector('.cloud-veil')?.remove();
@@ -99,8 +108,8 @@ export function openVoyage(host, island, items, { review = false } = {}) {
     if (res.right) {
       meet(save, g.item.id, day()); host.keep(); phase = 'open'; since = time; sound.right(voyage.streak); boat.wantBelly = 1.2; sound.energy(voyage.streak >= 3 ? 1 : 0.7); world.sparkle(boat.x, 3, -boat.s - 3, '#ffd76a', 26, 6);
       card.classList.add('is-right'); const gap = $('.gap'); if (gap) gap.classList.add('is-ticked');
-      if (res.repaired) { card.querySelector('.again')?.replaceChildren('The hull is repaired.'); world.setDamage(LIFEBUOYS - voyage.hull); world.repairBurst(boat.x, boat.s); }
-      else card.querySelector('.again')?.remove();
+      if (res.repaired) { card.querySelector('.again')?.replaceChildren('The hull is repaired.'); world.setDamage(LIFEBUOYS - voyage.hull); world.repairBurst(boat.x, boat.s); flashPop('Hull repaired!'); }
+      else { card.querySelector('.again')?.remove(); if (res.streak >= 3 && res.streak % 3 === 0) flashPop(`${res.streak} in a row!`); }
       if (res.streak >= 3 && res.streak % 3 === 0) world.leap();
       voice.say(whole); later.in(0.5, () => { if (phase === 'open') { channels.hidden = true; measure(); } });
       const list = []; let at = lane; for (let i = 0; i < 5; i++) { if (i === 1 || i === 3) at = clamp(at + (at === 1 ? (voyage.passed + i) % 2 ? 1 : -1 : at === 0 ? 1 : -1), 0, 2); list.push({ x: CHANNELS[at], s: gateS + 20 + i * 8 }); } world.setCoins(list);

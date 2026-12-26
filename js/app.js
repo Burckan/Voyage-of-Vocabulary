@@ -74,7 +74,8 @@ function openHelp() {
     <li><b>At sea, choose.</b> Read the sentence and tap a channel to try its phrase in the gap. Tap it again to sail through. Nobody hurries you: the boat waits until you decide.</li>
     <li><b>Spot the correct form.</b> Each phrase comes back with two wrong forms, for example <i>apply <s>to</s> a scholarship</i>.</li>
     <li><b>In the harbour, type it.</b> You see the meaning and a new sentence. A phrase typed without help lights its lantern.</li>
-    <li><b>Explore each Island Cove.</b> Tend the Lantern Garden (Space), catch IELTS crates at the Pier, forge clean forms at the Workshop (E), talk to Barnaby and Captain Pip in live sentence challenges (T), and unlock the Lighthouse Beacon Flight!</li></ol>
+    <li><b>Explore each Island Cove.</b> Tend the Lantern Garden (Space), catch IELTS crates at the Pier, forge clean forms at the Workshop (E), talk to Barnaby and Captain Pip in live sentence challenges (T), track your 3 Daily Quests (Q), and unlock the Lighthouse Beacon Flight.</li>
+    <li><b>IELTS Duel &amp; Passport.</b> Battle Captain Pip, Barnaby, or Admiral Examiner solo (or challenge a friend 2-player on one keyboard: A/S/D vs J/K/L), and inspect all your island stamps in the <b>Passport</b>.</li></ol>
     <p>A wrong channel costs a lifebuoy, but the phrase comes back, and getting it right repairs the boat. With no lifebuoys left you go straight to the harbour.</p>
     <p>Your phrases return for review after 1, 3, 7, 14 and 30 days. A phrase you miss returns the next day. The Turkish meaning is there whenever you tap <b>Turkish</b>.</p>
     <p>On a computer, use 1, 2, 3 or the arrow keys, and Enter to sail. Your progress is kept on this device only.</p></div>`);

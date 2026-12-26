@@ -170,7 +170,7 @@ export function openCove(host, island) {
         <button type="button" class="cove-act is-primary" data-do="primary" hidden></button>
         <button type="button" class="cove-act is-talk" data-do="talk" hidden></button>
       </div>
-      <p class="cove-keys">Move: WASD / Arrows or tap map · Garden: Space · Zone: E · Talk: T</p>
+      <p class="cove-keys">Move: WASD / Arrows or tap map · Garden: Space · Zone: E · Talk: T · Quests: Q</p>
     </div>
   </div>`);
 
@@ -1128,16 +1128,17 @@ export function openCove(host, island) {
       ctx.beginPath(); ctx.roundRect(-40, -47, 80, 18, 9); ctx.fill();
       ctx.fillStyle = '#fff'; ctx.font = '700 10.5px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(isNear ? `${def.name} (T)` : def.name, 0, -38);
-      // Ambient dry-British IELTS quip bubble when strolling nearby
+      // Ambient dry-British IELTS quip bubble when strolling nearby (clamped inside map frame)
       if (closeEnough && !modal) {
         const list = AMBIENT_QUIPS[n.id] || [];
         const line = list[Math.floor(time / 6.5) % list.length];
         if (line) {
           ctx.font = '600 10.5px -apple-system, sans-serif';
-          const tw = Math.min(230, ctx.measureText(line).width + 18);
-          ctx.fillStyle = 'rgba(255,253,246,.95)'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.5;
-          ctx.beginPath(); ctx.roundRect(-tw / 2, -74, tw, 22, 9); ctx.fill(); ctx.stroke();
-          ctx.fillStyle = '#142238'; ctx.fillText(line, 0, -63, tw - 12);
+          const tw = Math.min(234, ctx.measureText(line).width + 18);
+          const bx = clamp(0, 14 + tw / 2 - n.x, W - 14 - tw / 2 - n.x);
+          ctx.fillStyle = 'rgba(255,253,246,.96)'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.roundRect(bx - tw / 2, -74, tw, 22, 9); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#142238'; ctx.fillText(line, bx, -63, tw - 12);
         }
       }
       ctx.restore();
@@ -1406,6 +1407,9 @@ export function openCove(host, island) {
       e.preventDefault();
       const { nearNpc } = nearby();
       openNpcChat(nearNpc ? nearNpc.id : 'barnaby');
+    } else if (e.key === 'q' || e.key === 'Q') {
+      e.preventDefault();
+      openQuestBoard();
     }
   }
   function onKeyUp(e) { held.delete(e.code); }

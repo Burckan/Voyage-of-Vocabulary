@@ -59,7 +59,7 @@ export function newCoveSave() {
 export const DAILY_QUESTS = [
   { id: 'harvest', label: 'Harvest 2 garden blooms', goal: 2 },
   { id: 'chat', label: 'Write 1 live sentence with Barnaby or Pip', goal: 1 },
-  { id: 'zone', label: 'Finish Cargo Catch or Lantern Forge', goal: 1 },
+  { id: 'zone', label: 'Finish Cargo Catch, Lantern Forge or a Duel', goal: 1 },
 ];
 
 const localToday = () => {
