@@ -79,11 +79,11 @@ const skyMaterial = () => new T.ShaderMaterial({
 const SHORES = 7, HULLS = 4;
 const waterMaterial = () => new T.ShaderMaterial({
   uniforms: { uTime: { value: 0 }, uDeep: { value: new T.Color() }, uShallow: { value: new T.Color() }, uFog: { value: new T.Color() }, uSkyLow: { value: new T.Color() }, uSkyTop: { value: new T.Color() }, uSun: { value: new T.Color() }, uDir: { value: new T.Vector3() },
-    uFar: { value: new T.Vector3(70, 260, 0) }, uShore: { value: Array.from({ length: SHORES }, () => new T.Vector3(0, 0, -1)) }, uHull: { value: Array.from({ length: HULLS }, () => new T.Vector3(0, 0, -1)) }, uWake: { value: new Float32Array(HULLS) } },
+    uFar: { value: new T.Vector3(70, 260, 0) }, uShore: { value: Array.from({ length: SHORES }, () => new T.Vector3(0, 0, -1)) }, uHull: { value: Array.from({ length: HULLS }, () => new T.Vector3(0, 0, -1)) }, uWake: { value: new Float32Array(HULLS) }, uSurge: { value: 0 } },
   vertexShader: `uniform float uTime; varying vec3 vW;
     float wave(vec2 p){ return 0.34*sin(p.x*0.22+p.y*0.13+uTime*0.9) + 0.2*sin(-p.x*0.16+p.y*0.31+uTime*1.25) + 0.11*sin(p.x*0.53-p.y*0.41+uTime*1.9); }
     void main(){ vec4 w = modelMatrix * vec4(position, 1.0); w.y += wave(w.xz); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-  fragmentShader: `precision highp float; varying vec3 vW; uniform float uTime; uniform vec3 uDeep, uShallow, uFog, uSkyLow, uSkyTop, uSun, uDir, uFar; uniform vec3 uShore[${SHORES}]; uniform vec3 uHull[${HULLS}]; uniform float uWake[${HULLS}];
+  fragmentShader: `precision highp float; varying vec3 vW; uniform float uTime, uSurge; uniform vec3 uDeep, uShallow, uFog, uSkyLow, uSkyTop, uSun, uDir, uFar; uniform vec3 uShore[${SHORES}]; uniform vec3 uHull[${HULLS}]; uniform float uWake[${HULLS}];
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
     void main(){
@@ -92,7 +92,7 @@ const waterMaterial = () => new T.ShaderMaterial({
       vec3 soft = normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.6));
       float fres = pow(1.0 - max(dot(soft, v), 0.0), 3.0);
       float lit = 0.5 + 0.5 * dot(n, normalize(vec3(uDir.x, uDir.y + 0.6, uDir.z)));
-      float shore = 0.0, foam = 0.0, shade = 0.0;
+      float shore = 0.0, foam = 0.0, wakeFoam = 0.0, shade = 0.0;
       for (int i = 0; i < ${SHORES}; i++) { if (uShore[i].z <= 0.0) continue;
         vec2 q = vW.xz - uShore[i].xy; float d = length(q) - uShore[i].z, a = atan(q.y, q.x);
         shore = max(shore, smoothstep(13.0, 0.0, d));
@@ -102,11 +102,13 @@ const waterMaterial = () => new T.ShaderMaterial({
       for (int i = 0; i < ${HULLS}; i++) { if (uHull[i].z <= 0.0) continue;
         vec2 q = vW.xz - uHull[i].xy; float back = q.y - 0.2, side = abs(q.x);
         shade = max(shade, smoothstep(1.7, 0.4, length(q * vec2(1.0, 0.5))));
-        if (back > -2.6 && back < 26.0) { float k = uWake[i] * (1.0 - max(back, 0.0) / 26.0);
+        if (back > -2.6 && back < 26.0) { float k = uWake[i] * (1.0 - max(back, 0.0) / 26.0) * (1.0 + (i == 0 ? uSurge * 0.42 : 0.0));
           vec2 p = vW.xz * 2.1; float lace = noise(p + vec2(0.0, uTime * 0.6)) * 0.65 + noise(p * 2.7) * 0.35;
           float arm = 0.8 + max(back, 0.0) * 0.27, wide = 0.22 + max(back, 0.0) * 0.045;
-          foam = max(foam, smoothstep(wide, 0.0, abs(side - arm)) * smoothstep(0.3, 0.62, lace + k * 0.35) * k);
-          if (back > 1.0) foam = max(foam, smoothstep(0.95 + back * 0.03, 0.0, side) * smoothstep(0.42, 0.7, lace + k * 0.22) * k * 0.8); } }
+          float wf = smoothstep(wide, 0.0, abs(side - arm)) * smoothstep(0.3, 0.62, lace + k * 0.35) * k;
+          if (back > 1.0) wf = max(wf, smoothstep(0.95 + back * 0.03, 0.0, side) * smoothstep(0.42, 0.7, lace + k * 0.22) * k * 0.8);
+          foam = max(foam, wf);
+          if (i == 0) wakeFoam = max(wakeFoam, wf); } }
       vec3 c = mix(uDeep, uShallow, clamp(shore * 0.85 + (vW.y + 0.3) * 0.16, 0.0, 1.0));
       c *= 0.72 + lit * 0.5;
       c = mix(c, mix(uSkyLow, uSkyTop, 0.45), fres * 0.62);
@@ -114,7 +116,9 @@ const waterMaterial = () => new T.ShaderMaterial({
       c += uSun * (pow(g, 90.0) * 0.6 + pow(g, 14.0) * 0.1);
       c *= 1.0 - shade * 0.35;
       foam = max(foam, smoothstep(0.52, 0.64, vW.y) * 0.35);
-      c = mix(c, mix(vec3(1.0), uSkyLow, 0.35), clamp(foam, 0.0, 1.0) * 0.85);
+      vec3 foamCol = mix(vec3(1.0), uSkyLow, 0.35);
+      foamCol = mix(foamCol, vec3(1.0, 0.87, 0.44), clamp(wakeFoam * uSurge * 1.45, 0.0, 0.92));
+      c = mix(c, foamCol, clamp(foam, 0.0, 1.0) * 0.85);
       c = mix(c, uFog, smoothstep(uFar.x, uFar.y, dist));
       gl_FragColor = vec4(c, 1.0);
       #include <colorspace_fragment>
@@ -433,12 +437,12 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
   const dolphinG = (() => { const k = new Kit(); k.put('ball', '#5f7f9c', [0, 0, 0], [0.42, 0.45, 1.45]).put('ball', '#dbe5ea', [0, -0.12, -0.1], [0.34, 0.36, 1.2]).put('cone', '#5f7f9c', [0, 0.02, -1.6], [0.17, 0.7, 0.14], [-Math.PI / 2, 0, 0]).put('pyr', '#4d6c88', [0, 0.52, 0.15], [0.1, 0.55, 0.32], [-0.4, 0, 0]).put('box', '#4d6c88', [0, 0.05, 1.55], [1.05, 0.08, 0.42]); return k.build(); })();
   const dolphins = [0, 1, 2].map(i => { const m = new T.Mesh(dolphinG, mat); m.visible = false; scene.add(m); return { m, t: 9, side: i % 2 ? 1 : -1, wait: i * 0.35 }; });
   const gulls = (() => { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute([0, 0, -0.3, -1.3, 0.25, 0.2, 0, 0, 0.35, 0, 0, -0.3, 0, 0, 0.35, 1.3, 0.25, 0.2], 3)); g.computeVertexNormals(); const m = new T.InstancedMesh(g, new T.MeshBasicMaterial({ color: '#ffffff', side: T.DoubleSide }), 5); m.frustumCulled = false; scene.add(m); return m; })();
-  const sparks = new Glows(420), spray = new Glows(260, false), lampGlow = new Glows(HULLS), WHITE = new T.Color('#f4fbff'), SMOKE = new T.Color('#475262'), WOOD = new T.Color('#7a4e2a'); scene.add(sparks.points, spray.points, lampGlow.points);
+  const sparks = new Glows(420), spray = new Glows(260, false), lampGlow = new Glows(HULLS), WHITE = new T.Color('#f4fbff'), SMOKE = new T.Color('#475262'), WOOD = new T.Color('#7a4e2a'), GOLD = new T.Color('#ffd76a'), GOLD_LIGHT = new T.Color('#fff4c4'); scene.add(sparks.points, spray.points, lampGlow.points);
 
   // ---------- state ----------
   const cur = {}, want = {}, COLORS = ['top', 'mid', 'low', 'fog', 'deep', 'shallow', 'sky', 'ground', 'sun'], NUMS = ['power', 'up', 'stars', 'night'];
   for (const k of COLORS) { cur[k] = new T.Color(); want[k] = new T.Color(); }
-  const glance = { x: 0, z: 0, t: 0 }; let time = 0, W = 1, H = 1, ratio = 1, inset = { top: 0, bottom: 0 }, shake = 0, fov = 56, harbour = 900, gateS = -99, first = true, orbit = 0;
+  const glance = { x: 0, z: 0, t: 0 }; let time = 0, W = 1, H = 1, ratio = 1, inset = { top: 0, bottom: 0 }, shake = 0, surge = 0, surgePeak = 0, goldWake = 0, fov = 56, harbour = 900, gateS = -99, first = true, orbit = 0;
   const eye = new T.Vector3(), look = new T.Vector3(), eyeTo = new T.Vector3(), lookTo = new T.Vector3(), m4 = new T.Matrix4(), q4 = new T.Quaternion(), v3 = new T.Vector3(), one = new T.Vector3(1, 1, 1), up = new T.Vector3(0, 1, 0), tmp = new T.Color(), dir = new T.Vector3();
 
   const world = {
@@ -475,6 +479,27 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
       this.sparkle(x, 1.8, -s, '#6ee7b7', 34, 6.2, 0.85, 4);
       this.sparkle(x, 2.2, -s, '#ffd86b', 22, 4.8, 0.75, 2.5);
     },
+    surge(strength = 1) {
+      const k = clamp(strength, 0.3, 1.4);
+      surge = Math.max(surge, k);
+      surgePeak = Math.max(surgePeak, k);
+      const me = boats[0];
+      if (k >= 0.75) {
+        goldWake = Math.max(goldWake, k);
+        for (const side of [-1, 1]) {
+          for (let i = 0; i < 11; i++) {
+            const spread = 1.4 + i * 0.32;
+            sparks.add(me.x + side * (0.7 + Math.random() * 0.7), me.h + 0.35 + Math.random() * 0.5, -me.s + 1.2 + Math.random() * 2.2, side * (spread + Math.random() * 1.8), 1.4 + Math.random() * 2.8, 3.5 + Math.random() * 4.5, i % 3 === 0 ? GOLD_LIGHT : GOLD, 0.65 + Math.random() * 0.55, 0.55 + Math.random() * 0.5, 5.5);
+          }
+        }
+        this.splash(me.x, me.s - 1.5, 22, 4.8);
+      }
+    },
+    coinGlint(x, s, fullWave = false) {
+      const y = wave(x, -s, time) + 1.35;
+      this.sparkle(x, y, -s, '#ffd76a', fullWave ? 18 : 13, fullWave ? 5.0 : 4.1, 0.72, 4.5);
+      this.sparkle(x, y + 0.25, -s, '#fff8d6', fullWave ? 12 : 8, fullWave ? 3.2 : 2.3, fullWave ? 1.08 : 0.92, 1.8);
+    },
     shake(k) { if (!reducedMotion) shake = Math.max(shake, k); },
     setInset(top, bottom) { inset = { top, bottom }; },
     resize(w, h, dpr) { W = w; H = h; ratio = dpr; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); camera.aspect = w / h; },
@@ -499,6 +524,7 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
         b.wake += (clamp(b.speed / 17, 0, 1) - b.wake) * Math.min(1, dt * 2.5);
         wu.uHull.value[i].set(b.x, z, 1); wu.uWake.value[i] = b.wake;
         if (!teams && b.speed > 12 && Math.random() < dt * 26) for (const q of [-1, 1]) spray.add(b.x + q * 0.6, b.h + 0.2, z - 2, q * (1.5 + Math.random() * 2), 1.6 + Math.random() * 1.8, 1 + Math.random() * 2, WHITE, 0.16 + Math.random() * 0.2, 0.5, 9);
+        if (!teams && i === 0 && goldWake > 0.15 && Math.random() < dt * 28 * Math.min(1, goldWake)) for (const q of [-1, 1]) sparks.add(b.x + q * (0.9 + Math.random() * 0.8), b.h + 0.25, z + 1.4 + Math.random() * 1.6, q * (1.2 + Math.random() * 1.6), 0.9 + Math.random() * 1.6, 2.4 + Math.random() * 2.5, Math.random() < 0.35 ? GOLD_LIGHT : GOLD, 0.52 + Math.random() * 0.35, 0.45 + Math.random() * 0.3, 4.2);
         if (!teams && b.damage >= 1 && Math.random() < dt * (b.damage * 7)) {
           const side = b.damage >= 2 && Math.random() < 0.5 ? -0.9 : 0.9;
           spray.add(b.x + side, b.h + 0.85, z + (side > 0 ? -0.35 : 0.45), (Math.random() - 0.5) * 0.7, 1.8 + Math.random() * 1.2, 0.8 + Math.random() * 0.8, SMOKE, 0.34 + b.damage * 0.12, 0.95 + Math.random() * 0.45, -0.7);
@@ -526,7 +552,7 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
       shores.push([reef.x, -reef.s, reef.up > 0.05 ? 2.3 * reef.up : -1]);
       shores.sort((a, b) => Math.hypot(a[0], a[1] + me.s) - Math.hypot(b[0], b[1] + me.s)); for (let i = 0; i < SHORES; i++) wu.uShore.value[i].set(...(shores[i] || [0, 0, -1]));
       // coins
-      let n = 0; for (const c of coins) if (!c.taken && c.s > me.s - 6 && c.s < me.s + 120 && n < 24) { m4.compose(v3.set(c.x, wave(c.x, -c.s, time) + 1.15 + Math.sin(time * 3 + c.s) * 0.1, -c.s), q4.setFromAxisAngle(up, time * 3 + c.s * 0.3), one); coinMesh.setMatrixAt(n++, m4); } coinMesh.count = n; coinMesh.instanceMatrix.needsUpdate = true;
+      let n = 0; for (const c of coins) if (!c.taken && c.s > me.s - 6 && c.s < me.s + 120 && n < 24) { m4.compose(v3.set(c.x, wave(c.x, -c.s, time) + 1.15 + Math.sin(time * 3 + c.s) * 0.1, -c.s), q4.setFromAxisAngle(up, time * 3 + c.s * 0.3), one); coinMesh.setMatrixAt(n++, m4); } coinMesh.count = n; coinMesh.instanceMatrix.needsUpdate = true; if (n > 0) coinMesh.material.emissiveIntensity = 0.9 + Math.sin(time * 6) * 0.22;
       // dolphins
       for (const d of dolphins) { if (d.t > 2.7) { d.m.visible = false; continue; } const was = d.t; d.t += dt; if (d.t < 0) continue; const hop = (d.t % 1.35) / 1.35, a = hop * Math.PI, x = me.x + d.side * (4 + d.wait * 2.4), s = me.s + 1.5 + d.t * 1.6; d.m.visible = true; d.m.position.set(x, Math.sin(a) * 2.3 - 0.7, -s); d.m.rotation.x = Math.cos(a) * 0.85; if (was < 0 || Math.floor(was / 1.35) !== Math.floor(d.t / 1.35)) this.splash(x, s, 12, 4); }
       // clouds and gulls
@@ -534,12 +560,20 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
       for (let i = 0; i < 5; i++) { const a = time * 0.35 + i * 1.3; m4.compose(v3.set(Math.cos(a) * (13 + i * 3), 13 + Math.sin(time * 0.7 + i) * 1.5 + i, -me.s - 34 + Math.sin(a) * 14), q4.setFromAxisAngle(up, -a), one); m4.elements[5] = 1 + Math.sin(time * 7 + i * 2) * 1.6; gulls.setMatrixAt(i, m4); } gulls.instanceMatrix.needsUpdate = true;
       sparks.update(dt); spray.update(dt);
 
+      if (surge > 0) { surge = Math.max(0, surge - dt * 1.15); if (surge === 0) surgePeak = 0; }
+      goldWake = Math.max(0, goldWake - dt * 0.9);
+      wu.uSurge.value = clamp(goldWake, 0, 1.2);
       // camera
       const tall = camera.aspect < 0.8, wide = camera.aspect > 1.6; let wantFov;
       if (view.mode === 'harbour') { const sway = reducedMotion ? 0 : Math.sin(orbit * 0.16) * 5; eyeTo.set(sway + (tall ? 0 : -3), tall ? 12 : 9.5, -harbour + R + (tall ? 36 : 24)); lookTo.set(0, tall ? 4.6 : 4.4, -harbour); if (glance.t > 0) { glance.t -= dt; const k = tall ? 1 : 0.45; lookTo.x += glance.x * 0.75 * k; lookTo.z += Math.max(0, glance.z) * 0.6 * k; } wantFov = tall ? 52 : 46; }
       else if (view.mode === 'finish') { const b = boats[view.focus || 0], sway = reducedMotion ? 0 : Math.sin(time * 0.25) * 2.5; eyeTo.set(b.x - 5 + sway, 4.6, -b.s + 15); lookTo.set(b.x + (W > 700 ? -3.5 : 0), 3.4, -b.s - 6); wantFov = 50; }
       else if (view.mode === 'race') { const mid = (lead + last) / 2, spread = lead - last; const back = 21 + spread * 0.3; eyeTo.set(-12 - spread * 0.14, 12 + spread * 0.2, -last + back); lookTo.set(1.5, 1.6, -(mid + 2)); wantFov = 48; }
-      else { eyeTo.set(me.x * 0.62, (tall ? 7.6 : 8) + b0(me), -me.s + (tall ? 13.5 : 17.5)); lookTo.set(me.x * 0.42, tall ? 1.7 : 2.2, -me.s - 12); wantFov = (tall ? 66 : wide ? 50 : 54) + (reducedMotion ? 0 : (view.fast || 0) * 9); }
+      else {
+        const sc = (!reducedMotion && surge > 0) ? Math.sin(clamp(surge / Math.max(0.4, surgePeak), 0, 1) * Math.PI) * Math.min(1.25, surgePeak) : 0;
+        eyeTo.set(me.x * 0.62, (tall ? 7.6 : 8) + b0(me) - sc * 0.55, -me.s + (tall ? 13.5 : 17.5) - sc * 1.65);
+        lookTo.set(me.x * 0.42, tall ? 1.7 : 2.2, -me.s - 12 - sc * 2.4);
+        wantFov = (tall ? 66 : wide ? 50 : 54) + (reducedMotion ? 0 : (view.fast || 0) * 9 + sc * 5.5);
+      }
       const glide = first ? 1 : Math.min(1, dt * (view.mode === 'sail' ? 7 : 1.6));
       if (view.mode === 'sail' && !first) { eye.z = eyeTo.z + (eye.z - eyeTo.z) * (1 - Math.min(1, dt * 14)); look.z = lookTo.z + (look.z - lookTo.z) * (1 - Math.min(1, dt * 14)); eye.x += (eyeTo.x - eye.x) * glide; eye.y += (eyeTo.y - eye.y) * glide; look.x += (lookTo.x - look.x) * glide; look.y += (lookTo.y - look.y) * glide; }
       else { eye.lerp(eyeTo, glide); look.lerp(lookTo, glide); }

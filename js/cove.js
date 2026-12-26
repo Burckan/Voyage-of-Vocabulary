@@ -196,7 +196,7 @@ export function openCove(host, island) {
   else root.querySelector('.cloud-veil')?.remove();
 
   // ---------- world actors ----------
-  const player = { x: 480, y: 455, vx: 0, vy: 0, face: 1, step: 0, target: null, pending: null };
+  const player = { x: 480, y: 455, vx: 0, vy: 0, face: 1, step: 0, dustDist: 0, target: null, pending: null };
   const npcs = [
     { id: 'barnaby', x: 644, y: 274, homeX: 644, homeY: 274, dir: 1, t: 0, bubble: 2.5, line: 0 },
     { id: 'pip', x: 295, y: 315, homeX: 285, homeY: 325, dir: -1, t: 1.8, bubble: 4.5, line: 0 },
@@ -209,6 +209,9 @@ export function openCove(host, island) {
   }).filter(f => tileAt(f.x, f.y) < 0 && !ZONES.some(z => dist(f.x, f.y, z.x, z.y) < 76));
 
   const sparks = [];
+  const MAX_DUST = 24, dustPuffs = [];
+  const MAX_RIPPLES = 8, tapRipples = [];
+  const MAX_FLOATERS = 20, floaters = [];
   const motes = Array.from({ length: 18 }, (_, i) => ({
     x: 90 + (i * 173) % (W - 180), y: 90 + (i * 97) % (H - 180),
     vx: 7 + (i % 4) * 3.5, phase: i * 1.1, r: 2 + (i % 3) * 0.9,
@@ -223,6 +226,27 @@ export function openCove(host, island) {
       const a = Math.random() * Math.PI * 2, sp = 28 + Math.random() * 68;
       sparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 24, life: 0.75, max: 0.75, color });
     }
+  };
+  const addDust = (x, y, vx, vy, onGrass) => {
+    if (dustPuffs.length >= MAX_DUST) dustPuffs.shift();
+    dustPuffs.push({ x, y, vx, vy, r: 2.2 + Math.random() * 1.5, life: 0.46, max: 0.46, onGrass });
+  };
+  const addTapRipple = (x, y) => {
+    if (tapRipples.length >= MAX_RIPPLES) tapRipples.shift();
+    tapRipples.push({ x, y, life: 0.72, max: 0.72 });
+  };
+  const addFloater = (x, y, text, { color = '#ffd86b', delay = 0, dy = 0 } = {}) => {
+    if (floaters.length >= MAX_FLOATERS) floaters.shift();
+    floaters.push({
+      x: clamp(x, 82, W - 82),
+      y: clamp(y + dy, 58, H - 46),
+      text,
+      color,
+      life: 1.38,
+      max: 1.38,
+      delay,
+      vy: -32,
+    });
   };
 
   let toastTimer = 0;
@@ -320,6 +344,8 @@ export function openCove(host, island) {
     if (q.completedAll) {
       if (sound.bell) sound.bell();
       setMood('proud', `★ Daily Seal (${q.streak}d)!`, 3.8);
+      addFloater(player.x, player.y - 34, '★ Daily seal!', { color: '#ffd86b' });
+      addFloater(player.x, player.y - 34, '+3 oil · +25% ready', { color: '#86efac', delay: 0.18, dy: -18 });
       toast(`★ All 3 Daily Quests complete! +3 Oil, +25% Readiness · Streak: ${q.streak}`);
     }
   }
@@ -353,11 +379,14 @@ export function openCove(host, island) {
       sound.tap();
       setMood('thinking', 'Growing…', 1.6);
       addSparks(cx, cy, res.crop.color, 10);
+      addFloater(cx, cy - 10, 'Planted!', { color: '#fff3d1' });
       toast(`Planted ${res.crop.name}. Watch it bloom!`);
     } else {
       sound.coin(1);
       setMood('happy', 'Fresh bloom!', 2.4);
       addSparks(cx, cy, res.crop.bloom, 20);
+      addFloater(cx, cy - 12, `+${res.oil} oil`, { color: '#ffd86b' });
+      addFloater(cx, cy - 12, '+6% ready', { color: '#86efac', delay: 0.16, dy: -17 });
       toast(`Harvested ${res.crop.name}: +${res.oil} oil, +1 bloom, +6% readiness!`);
       noteQuest('harvest');
     }
@@ -398,7 +427,7 @@ export function openCove(host, island) {
     const mc = box.querySelector('canvas'), mctx = mc.getContext('2d');
     const promptEl = box.querySelector('[data-prompt]'), statEl = box.querySelector('[data-stat]'), fbEl = box.querySelector('[data-fb]');
     const laneBtns = [...box.querySelectorAll('[data-lane]')];
-    let pauseTimer = 0, lastRes = null, finished = false;
+    let pauseTimer = 0, lastRes = null, finished = false, cargoReward = null;
 
     function syncWave() {
       const w = game.wave;
@@ -418,6 +447,7 @@ export function openCove(host, island) {
       finished = true;
       const gainReady = 12 + game.caught * 4;
       const gainOil = game.caught >= 3 ? 2 : 1;
+      cargoReward = { oil: gainOil, ready: gainReady };
       state.addReadiness(gainReady);
       state.oil += gainOil;
       noteQuest('zone');
@@ -502,6 +532,12 @@ export function openCove(host, island) {
     showModal(box, {
       label: 'Pier Cargo Catch',
       tick: drawCargo,
+      onClose: () => {
+        if (!cargoReward) return;
+        addSparks(226, 120, '#ffd86b', 18);
+        addFloater(226, 86, `+${cargoReward.oil} oil`, { color: '#ffd86b' });
+        addFloater(226, 86, `+${cargoReward.ready}% ready`, { color: '#86efac', delay: 0.16, dy: -17 });
+      },
       onKey: e => {
         if (pauseTimer > 0 || finished) return;
         if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { e.preventDefault(); game.steer(-1); sound.tap(); laneBtns.forEach((x, k) => x.classList.toggle('is-active', k === game.lane)); }
@@ -526,11 +562,13 @@ export function openCove(host, island) {
       <p class="mini-feedback" data-fb role="status"></p>
     </div>`);
     const statEl = box.querySelector('[data-stat]'), promptEl = box.querySelector('[data-prompt]'), stageEl = box.querySelector('[data-stage]'), fbEl = box.querySelector('[data-fb]');
+    let forgeReward = null;
 
     function renderForge() {
       const t = game.task;
       if (!t || game.over) {
         const gainReady = 16 + game.perfect * 4;
+        forgeReward = { ready: gainReady };
         state.addReadiness(gainReady);
         noteQuest('zone');
         persist({ forges: 1 });
@@ -589,6 +627,12 @@ export function openCove(host, island) {
     renderForge();
     showModal(box, {
       label: 'Lantern Workshop',
+      onClose: () => {
+        if (!forgeReward) return;
+        addSparks(718, 424, '#ffd86b', 18);
+        addFloater(718, 388, `+${forgeReward.ready}% ready`, { color: '#ffd86b' });
+        addFloater(718, 388, 'Lanterns forged!', { color: '#fff3d1', delay: 0.16, dy: -17 });
+      },
       onKey: e => {
         if (game.over || !game.task) return;
         if (game.task.step === 'inspect') {
@@ -629,7 +673,19 @@ export function openCove(host, island) {
       const p = box.querySelector('.tr'); p.hidden = !p.hidden; e.currentTarget.setAttribute('aria-expanded', String(!p.hidden));
     });
     box.querySelector('[data-close]').addEventListener('click', () => modal && modal.close());
-    showModal(box, { label: 'Harbour Kettle', wide: false });
+    showModal(box, {
+      label: 'Harbour Kettle',
+      wide: false,
+      onClose: () => {
+        addSparks(232, 412, '#9be7c4', 14);
+        if (res.brewed) {
+          addFloater(232, 376, 'Brewed tea!', { color: '#86efac' });
+          addFloater(232, 376, '100% energy', { color: '#ffd86b', delay: 0.16, dy: -17 });
+        } else {
+          addFloater(232, 376, '+35% energy', { color: '#86efac' });
+        }
+      },
+    });
   }
 
   // ---------- Zone 4: Grand Lighthouse Beacon Flight Finale ----------
@@ -646,13 +702,14 @@ export function openCove(host, island) {
       <div class="row"><button type="button" class="main" data-flap data-first>Soar up (Space)</button></div>
     </div>`);
     const fc = box.querySelector('canvas'), fctx = fc.getContext('2d'), statEl = box.querySelector('[data-stat]');
-    let ended = false;
+    let ended = false, beaconLitNow = false;
     const flap = () => { if (!ended) { flight.flap(); sound.tap(); } };
     box.querySelector('[data-flap]').addEventListener('click', flap);
     fc.addEventListener('pointerdown', flap);
 
     function showReunion() {
       ended = true;
+      beaconLitNow = true;
       state.completeBeacon();
       persist();
       sound.horn();
@@ -717,6 +774,12 @@ export function openCove(host, island) {
     showModal(box, {
       label: 'Grand Beacon Flight',
       tick: drawFlight,
+      onClose: () => {
+        if (!beaconLitNow || done) return;
+        addSparks(728, 112, '#ffd86b', 28);
+        addFloater(728, 98, 'Beacon lit!', { color: '#ffd86b' });
+        addFloater(728, 98, '+3 oil', { color: '#fff3d1', delay: 0.16, dy: -17 });
+      },
       onKey: e => { if ((e.key === ' ' || e.key === 'ArrowUp' || e.key === 'f' || e.key === 'F') && !e.repeat) { e.preventDefault(); flap(); } },
     });
   }
@@ -739,6 +802,7 @@ export function openCove(host, island) {
       </div>
     </div>`);
     const logEl = box.querySelector('.npc-log'), input = box.querySelector('#npc-input');
+    let chatOil = 0, chatReady = 0;
 
     function renderLog() {
       logEl.innerHTML = conv.messages.map(m => `<div class="npc-msg is-${m.who}${m.good ? ' is-good' : ''}">
@@ -757,6 +821,8 @@ export function openCove(host, island) {
       input.value = '';
       const res = await conv.send(val);
       if (res && res.rewarded) {
+        chatOil += 2;
+        chatReady += 18;
         state.oil += 2;
         state.addReadiness(18);
         noteQuest('chat');
@@ -773,7 +839,17 @@ export function openCove(host, island) {
     box.querySelector('[data-skip]').addEventListener('click', () => { conv.nextChallenge(); sound.tap(); renderLog(); input.focus({ preventScroll: true }); });
 
     renderLog();
-    showModal(box, { label: `Chat with ${npc.name}`, wide: false });
+    showModal(box, {
+      label: `Chat with ${npc.name}`,
+      wide: false,
+      onClose: () => {
+        if (chatOil <= 0) return;
+        const actor = npcs.find(n => n.id === npc.id) || player;
+        addSparks(actor.x, actor.y - 8, '#ffd86b', 16);
+        addFloater(actor.x, actor.y - 34, `+${chatOil} oil`, { color: '#ffd86b' });
+        addFloater(actor.x, actor.y - 34, `+${chatReady}% ready`, { color: '#86efac', delay: 0.16, dy: -17 });
+      },
+    });
     setTimeout(() => input.focus({ preventScroll: true }), 40);
   }
 
@@ -958,6 +1034,10 @@ export function openCove(host, island) {
       ctx.strokeStyle = nearTile === t.index ? '#ffd86b' : coveBgReady ? 'rgba(255,234,190,.42)' : '#5c4322';
       ctx.lineWidth = nearTile === t.index ? 3 : 1.5;
       ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 8); ctx.fill(); ctx.stroke();
+      if (nearTile === t.index) {
+        ctx.fillStyle = `rgba(255,222,126,${(0.11 + 0.06 * Math.sin(time * 4)).toFixed(3)})`;
+        ctx.beginPath(); ctx.roundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 7); ctx.fill();
+      }
       const crop = CROPS.find(c => c.id === t.crop);
       if (t.stage === 'planted' && crop) {
         ctx.fillStyle = crop.color; ctx.beginPath(); ctx.arc(cx, cy + 4, 5, 0, Math.PI * 2); ctx.fill();
@@ -1026,6 +1106,7 @@ export function openCove(host, island) {
     // 4 Corner Landmark Buildings (with warm glowing windows as night falls)
     for (const z of ZONES) {
       const active = nearZone && nearZone.id === z.id;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 3.6 + z.x * 0.01);
       ctx.save(); ctx.translate(z.x, z.y);
       if (z.id === activeGoal) {
         const beam = ctx.createLinearGradient(0, -110, 0, 12);
@@ -1033,10 +1114,30 @@ export function openCove(host, island) {
         beam.addColorStop(1, z.id === 'lighthouse' ? 'rgba(255,216,107,.36)' : 'rgba(158,231,255,.28)');
         ctx.fillStyle = beam;
         ctx.fillRect(-16, -110, 32, 122);
+        if (!active) {
+          const cueR = 48 + pulse * 8;
+          const cue = ctx.createRadialGradient(0, 0, 8, 0, 0, cueR);
+          cue.addColorStop(0, z.id === 'lighthouse' ? `rgba(255,216,107,${(0.16 + pulse * 0.1).toFixed(3)})` : `rgba(158,231,255,${(0.12 + pulse * 0.08).toFixed(3)})`);
+          cue.addColorStop(1, 'rgba(255,216,107,0)');
+          ctx.fillStyle = cue;
+          ctx.beginPath(); ctx.arc(0, 0, cueR, 0, Math.PI * 2); ctx.fill();
+        }
       }
       if (active) {
-        ctx.strokeStyle = '#ffd86b'; ctx.lineWidth = 3.5; ctx.setLineDash([7, 5]);
-        ctx.beginPath(); ctx.arc(0, 0, 58, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+        const haloR = 64 + pulse * 14;
+        const halo = ctx.createRadialGradient(0, -4, 14, 0, -4, haloR);
+        halo.addColorStop(0, `rgba(255,224,132,${(0.24 + pulse * 0.14).toFixed(3)})`);
+        halo.addColorStop(0.65, `rgba(255,216,107,${(0.1 + pulse * 0.07).toFixed(3)})`);
+        halo.addColorStop(1, 'rgba(255,216,107,0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath(); ctx.arc(0, -4, haloR, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = `rgba(255,216,107,${(0.62 + pulse * 0.34).toFixed(3)})`;
+        ctx.lineWidth = 2.8 + pulse * 0.8;
+        ctx.setLineDash([8, 6]);
+        ctx.lineDashOffset = -time * 14;
+        ctx.beginPath(); ctx.arc(0, 0, 56 + pulse * 4, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineDashOffset = 0;
       }
       if (!coveBgReady) {
         if (z.id === 'pier') {
@@ -1083,10 +1184,67 @@ export function openCove(host, island) {
       ctx.restore();
     }
 
-    // Walk target ripple
+    // Gentle rising warm hearth smoke curls from the Harbour Kettle cottage chimney around (226, 368)
+    ctx.save();
+    const hearthGlow = ctx.createRadialGradient(226, 368, 1, 226, 368, 13 + nf * 4);
+    hearthGlow.addColorStop(0, `rgba(255,204,128,${(0.24 + nf * 0.16).toFixed(3)})`);
+    hearthGlow.addColorStop(1, 'rgba(255,204,128,0)');
+    ctx.fillStyle = hearthGlow;
+    ctx.beginPath(); ctx.arc(226, 368, 13 + nf * 4, 0, Math.PI * 2); ctx.fill();
+    const smokeCol = lerpHex('#fff7ea', '#ffe2b8', nf);
+    ctx.strokeStyle = smokeCol;
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = 0.28 + nf * 0.08;
+    ctx.beginPath();
+    ctx.moveTo(226, 368);
+    ctx.bezierCurveTo(
+      226 - 5 + Math.sin(time * 1.4) * 3, 355,
+      226 + 9 + Math.cos(time * 1.2) * 4, 340,
+      226 + 8 + Math.sin(time * 0.9) * 5, 324
+    );
+    ctx.stroke();
+    for (let i = 0; i < 7; i++) {
+      const u = (time * 0.22 + i / 7) % 1;
+      const sx = 226 + Math.sin(u * Math.PI * 2.1 + time * 0.9 + i * 0.6) * (2.5 + u * 7.5) + u * 11;
+      const sy = 368 - u * 54;
+      const sr = 3 + u * 8.2;
+      const fadeIn = clamp(u / 0.16, 0, 1);
+      const fadeOut = clamp((1 - u) / 0.48, 0, 1);
+      ctx.globalAlpha = fadeIn * fadeOut * (0.34 + nf * 0.1);
+      ctx.fillStyle = smokeCol;
+      ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+
+    // Smooth fading golden tap-to-walk ripple rings + subtle active destination marker
+    for (const r of tapRipples) {
+      const u = 1 - clamp(r.life / r.max, 0, 1);
+      const ease = 1 - (1 - u) * (1 - u);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255,216,107,${((1 - u) * 0.88).toFixed(3)})`;
+      ctx.lineWidth = 2.6 * (1 - u * 0.45);
+      ctx.beginPath(); ctx.arc(r.x, r.y, 6 + ease * 25, 0, Math.PI * 2); ctx.stroke();
+      if (u > 0.14) {
+        const u2 = (u - 0.14) / 0.86;
+        const ease2 = 1 - (1 - u2) * (1 - u2);
+        ctx.strokeStyle = `rgba(255,244,204,${((1 - u2) * 0.52).toFixed(3)})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(r.x, r.y, 4 + ease2 * 16, 0, Math.PI * 2); ctx.stroke();
+      }
+      if (u < 0.42) {
+        ctx.fillStyle = `rgba(255,232,148,${((1 - u / 0.42) * 0.65).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(r.x, r.y, 3.2 * (1 - u), 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
     if (player.target) {
-      ctx.strokeStyle = 'rgba(188,33,48,.55)'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(player.target.x, player.target.y, 10 + Math.sin(time * 8) * 3, 0, Math.PI * 2); ctx.stroke();
+      const tPulse = 0.5 + 0.5 * Math.sin(time * 6.5);
+      ctx.strokeStyle = `rgba(255,216,107,${(0.42 + tPulse * 0.34).toFixed(3)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(player.target.x, player.target.y, 8 + tPulse * 4.5, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,216,107,.55)';
+      ctx.beginPath(); ctx.arc(player.target.x, player.target.y, 2.5, 0, Math.PI * 2); ctx.fill();
     }
 
     // Roaming NPCs (articulated storybook silhouettes, swinging lanterns & ambient IELTS quips)
@@ -1095,6 +1253,12 @@ export function openCove(host, island) {
       const isNear = nearNpc && nearNpc.id === n.id;
       const closeEnough = dist(player.x, player.y, n.x, n.y) < 165;
       ctx.save(); ctx.translate(n.x, n.y - bob);
+      if (isNear) {
+        const np = 0.5 + 0.5 * Math.sin(time * 4.2);
+        ctx.strokeStyle = `rgba(255,216,107,${(0.38 + np * 0.34).toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(0, 20 + bob, 20 + np * 3.5, 8 + np * 1.4, 0, 0, Math.PI * 2); ctx.stroke();
+      }
       // Warm handheld lantern aura on NPCs as dusk falls
       const lg = ctx.createRadialGradient(13, 4, 2, 13, 4, 26 + nf * 24);
       lg.addColorStop(0, `rgba(255,216,107,${(0.32 + nf * 0.42).toFixed(2)})`); lg.addColorStop(1, 'rgba(255,216,107,0)');
@@ -1143,6 +1307,16 @@ export function openCove(host, island) {
       }
       ctx.restore();
     }
+
+    // Subtle footstep sand/grass dust puffs behind the walking sailor
+    for (const d of dustPuffs) {
+      const p = clamp(d.life / d.max, 0, 1);
+      const grow = 1 - p;
+      ctx.globalAlpha = p * (0.42 - nf * 0.12);
+      ctx.fillStyle = d.onGrass ? lerpHex('#dbe7bd', '#6a877a', nf) : lerpHex('#f3e3b8', '#a59274', nf);
+      ctx.beginPath(); ctx.arc(d.x, d.y, d.r + grow * 4.2, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
 
     // Player Sailor (animated stride, peacoat, red neckerchief, personal dynamic brass lantern + Star Crown)
     const moving = Math.abs(player.vx) + Math.abs(player.vy) > 5;
@@ -1211,6 +1385,29 @@ export function openCove(host, island) {
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
+    // Rising world-space floating text popups (crisp arcade feedback)
+    for (const f of floaters) {
+      if (f.delay > 0) continue;
+      const p = clamp(f.life / f.max, 0, 1);
+      const elapsed = 1 - p;
+      const pop = elapsed < 0.14 ? 0.74 + (elapsed / 0.14) * 0.34 : elapsed < 0.24 ? 1.08 - ((elapsed - 0.14) / 0.1) * 0.08 : 1;
+      const alpha = p < 0.32 ? p / 0.32 : 1;
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.scale(pop, pop);
+      ctx.globalAlpha = alpha;
+      ctx.font = '800 13px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3.8;
+      ctx.strokeStyle = 'rgba(14,24,42,.92)';
+      ctx.strokeText(f.text, 0, 0);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, 0, 0);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
     drawRadar();
   }
 
@@ -1257,6 +1454,7 @@ export function openCove(host, island) {
     if (modalTick) { modalTick(dt); return; }
 
     // Movement (shares WORLD_BOUNDS and stepWalker with the autopilot reachability test)
+    const beforeX = player.x, beforeY = player.y;
     let dx = 0, dy = 0;
     if (held.has('ArrowLeft') || held.has('KeyA')) dx -= 1;
     if (held.has('ArrowRight') || held.has('KeyD')) dx += 1;
@@ -1272,17 +1470,42 @@ export function openCove(host, island) {
       player.y = clamp(player.y + player.vy * dt, WORLD_BOUNDS.minY, WORLD_BOUNDS.maxY);
       player.step += dt;
     } else if (player.target) {
-      const beforeX = player.x;
       const arrived = stepWalker(player, player.target, speed, dt);
-      if (Math.abs(player.x - beforeX) > 0.2) player.face = player.x > beforeX ? 1 : -1;
+      const stepDx = player.x - beforeX, stepDy = player.y - beforeY;
+      player.vx = dt > 0 ? stepDx / dt : 0;
+      player.vy = dt > 0 ? stepDy / dt : 0;
+      if (Math.abs(stepDx) > 0.2) player.face = stepDx > 0 ? 1 : -1;
       player.step += dt;
       if (arrived) {
         player.target = null;
+        player.vx = 0; player.vy = 0;
         const act = player.pending; player.pending = null;
         if (act) act();
       }
     } else {
       player.vx = 0; player.vy = 0;
+    }
+
+    // Spawn subtle footstep sand/grass dust puffs behind the walking sailor
+    const moved = Math.hypot(player.x - beforeX, player.y - beforeY);
+    if (moved > 0.4) {
+      player.dustDist += moved;
+      if (player.dustDist >= 20) {
+        player.dustDist = 0;
+        const bx = -(player.x - beforeX) / moved, by = -(player.y - beforeY) / moved;
+        const inGarden = player.x > GARDEN.x - 16 && player.x < GARDEN.x + GARDEN.w + 16 && player.y > GARDEN.y - 16 && player.y < GARDEN.y + GARDEN.h + 16;
+        const onPier = dist(player.x, player.y, 226, 120) < 68;
+        const onGrass = !inGarden && !onPier && player.x > 104 && player.x < W - 104 && player.y > 106 && player.y < H - 106;
+        addDust(
+          player.x + bx * 7 + (Math.random() - 0.5) * 6,
+          player.y + 18 + (Math.random() - 0.5) * 3,
+          bx * 15 + (Math.random() - 0.5) * 8,
+          by * 8 - 8,
+          onGrass
+        );
+      }
+    } else {
+      player.dustDist = Math.min(player.dustDist, 12);
     }
 
     // Check optional Golden Star pickups
@@ -1292,11 +1515,17 @@ export function openCove(host, island) {
       if (hitStar.allDone) {
         if (sound.bell) sound.bell();
         setMood('excited', '★ All 12 stars!', 4.2);
+        addFloater(hitStar.star.x, hitStar.star.y - 12, '★ All 12 stars!', { color: '#ffd86b' });
+        addFloater(hitStar.star.x, hitStar.star.y - 12, '+2 oil', { color: '#fff3d1', delay: 0.18, dy: -17 });
         toast('★ Star Collector! All 12 golden stars found (+2 oil)!');
       } else {
         sound.coin(hitStar.count % 6);
         if (hitStar.bonusOil && sound.bell) sound.bell();
         setMood('excited', `★ ${hitStar.count}/${hitStar.total}!`, 2.2);
+        addFloater(hitStar.star.x, hitStar.star.y - 12, '★ Star!', { color: '#ffd86b' });
+        if (hitStar.bonusOil) {
+          addFloater(hitStar.star.x, hitStar.star.y - 12, `+${hitStar.bonusOil} oil`, { color: '#86efac', delay: 0.18, dy: -17 });
+        }
         toast(hitStar.bonusOil
           ? `★ Golden star ${hitStar.count}/${hitStar.total}! Milestone bonus: +${hitStar.bonusOil} oil!`
           : `★ Golden star ${hitStar.count}/${hitStar.total}!`);
@@ -1315,6 +1544,30 @@ export function openCove(host, island) {
     for (let i = sparks.length - 1; i >= 0; i--) {
       const s = sparks[i]; s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 90 * dt; s.life -= dt;
       if (s.life <= 0) sparks.splice(i, 1);
+    }
+    // Footstep dust puffs
+    for (let i = dustPuffs.length - 1; i >= 0; i--) {
+      const d = dustPuffs[i];
+      d.x += d.vx * dt; d.y += d.vy * dt;
+      d.vx *= 0.92; d.vy *= 0.92;
+      d.life -= dt;
+      if (d.life <= 0) dustPuffs.splice(i, 1);
+    }
+    // Tap-to-walk golden ripples
+    for (let i = tapRipples.length - 1; i >= 0; i--) {
+      tapRipples[i].life -= dt;
+      if (tapRipples[i].life <= 0) tapRipples.splice(i, 1);
+    }
+    // Floating text popups (pause aging while a modal is covering the cove)
+    if (!modal) {
+      for (let i = floaters.length - 1; i >= 0; i--) {
+        const f = floaters[i];
+        if (f.delay > 0) { f.delay -= dt; continue; }
+        f.y += f.vy * dt;
+        f.vy *= 0.97;
+        f.life -= dt;
+        if (f.life <= 0) floaters.splice(i, 1);
+      }
     }
 
     drawWorld();
@@ -1345,22 +1598,23 @@ export function openCove(host, island) {
     const hitNpc = npcs.find(n => dist(p.x, p.y, n.x, n.y) < 38);
     if (hitNpc) {
       if (dist(player.x, player.y, hitNpc.x, hitNpc.y) < 96) openNpcChat(hitNpc.id);
-      else { player.target = { x: hitNpc.x, y: hitNpc.y + 30 }; player.pending = () => openNpcChat(hitNpc.id); }
+      else { addTapRipple(hitNpc.x, hitNpc.y + 30); player.target = { x: hitNpc.x, y: hitNpc.y + 30 }; player.pending = () => openNpcChat(hitNpc.id); }
       return;
     }
     const hitZone = ZONES.find(z => dist(p.x, p.y, z.x, z.y) < 62);
     if (hitZone) {
       if (dist(player.x, player.y, hitZone.x, hitZone.y) < hitZone.r) enterZone(hitZone.id);
-      else { player.target = { x: hitZone.x, y: hitZone.y + 38 }; player.pending = () => enterZone(hitZone.id); }
+      else { addTapRipple(hitZone.x, hitZone.y + 38); player.target = { x: hitZone.x, y: hitZone.y + 38 }; player.pending = () => enterZone(hitZone.id); }
       return;
     }
     const hitTile = tileAt(p.x, p.y);
     if (hitTile >= 0) {
       const r = tileRect(hitTile);
       if (dist(player.x, player.y, r.x + r.w / 2, r.y + r.h / 2) < 64) doGarden(hitTile);
-      else { player.target = { x: r.x + r.w / 2, y: r.y + r.h / 2 }; player.pending = () => doGarden(hitTile); }
+      else { addTapRipple(r.x + r.w / 2, r.y + r.h / 2); player.target = { x: r.x + r.w / 2, y: r.y + r.h / 2 }; player.pending = () => doGarden(hitTile); }
       return;
     }
+    addTapRipple(p.x, p.y);
     player.target = p;
     player.pending = null;
   });
@@ -1377,7 +1631,10 @@ export function openCove(host, island) {
     if (modal) return;
     const rect = radarCanvas.getBoundingClientRect();
     const rx = (e.clientX - rect.left) / rect.width, ry = (e.clientY - rect.top) / rect.height;
-    player.target = { x: clamp(rx * W, WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX), y: clamp(ry * H, WORLD_BOUNDS.minY, WORLD_BOUNDS.maxY) };
+    const tx = clamp(rx * W, WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX);
+    const ty = clamp(ry * H, WORLD_BOUNDS.minY, WORLD_BOUNDS.maxY);
+    addTapRipple(tx, ty);
+    player.target = { x: tx, y: ty };
     player.pending = null;
   });
   $('[data-do="talk"]').addEventListener('click', e => openNpcChat(e.currentTarget.dataset.npc));

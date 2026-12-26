@@ -142,9 +142,10 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
   if (sound && sound.start) { sound.start(); sound.energy(0.68); }
 
   let done = false, raf = 0, last = 0, time = 0, pauseNext = 0, shake = 0, hitStop = 0, bannerTimer = 1.4;
+  let seenPrompt = null, lastPrompt = null, wrongPicks = [new Set(), new Set()];
   const anim = [
-    { x: 230, baseX: 230, lunge: 0, hurt: 0, special: 0, ko: false },
-    { x: 670, baseX: 670, lunge: 0, hurt: 0, special: 0, ko: false },
+    { x: 230, baseX: 230, lunge: 0, hurt: 0, knock: 0, special: 0, flash: 0, flashSpecial: false, ko: false },
+    { x: 670, baseX: 670, lunge: 0, hurt: 0, knock: 0, special: 0, flash: 0, flashSpecial: false, ko: false },
   ];
   const sparks = [], floats = [], shots = [], rings = [], smokes = [];
 
@@ -157,11 +158,25 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
   const addFloat = (x, y, text, color) => floats.push({ x, y, text, color, life: 1.05, max: 1.05 });
   const addRing = (x, y, color, maxR = 72) => rings.push({ x, y, color, r: 10, maxR, life: 0.34, max: 0.34 });
   const launchShot = (fromIdx, toIdx, { special, counter }) => {
-    const sx = anim[fromIdx].baseX + (fromIdx === 0 ? 34 : -34), ex = anim[toIdx].baseX;
+    const dir = fromIdx === 0 ? 1 : -1;
+    const sx = anim[fromIdx].baseX + dir * 48, ex = anim[toIdx].baseX;
+    anim[fromIdx].flash = 1;
+    anim[fromIdx].flashSpecial = !!special;
+    for (let s = 0; s < (special ? 6 : 4); s++) {
+      smokes.push({
+        x: sx + dir * (4 + Math.random() * 10),
+        y: 214 + (Math.random() - 0.5) * 8,
+        vx: dir * (28 + Math.random() * 44),
+        vy: -18 - Math.random() * 24,
+        r: 6 + Math.random() * 5,
+        life: 0.42 + Math.random() * 0.25,
+        max: 0.67,
+      });
+    }
     const count = special ? 3 : 1;
     for (let k = 0; k < count; k++) {
       shots.push({
-        sx, sy: 196 - k * 10, ex, ey: 184, t: -k * 0.045, dur: 0.17,
+        sx, sy: 214 - k * 9, ex, ey: 184, t: -k * 0.045, dur: 0.17,
         arc: special ? 68 + k * 18 : 54,
         color: special ? '#ffd86b' : counter ? '#6ee7b7' : fromIdx === 0 ? '#6ec6ff' : '#ff6b7a',
         r: special ? 10 : 7.5,
@@ -195,6 +210,11 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     const p = match.prompt;
     const btns = root.querySelectorAll('.duel-pad button');
     if (!p) { btns.forEach(b => { b.disabled = true; }); return; }
+    if (p !== seenPrompt) {
+      seenPrompt = p;
+      wrongPicks = [new Set(), new Set()];
+      lastPrompt = { options: [...p.options], right: typeof p.right === 'number' ? p.right : -1 };
+    }
     $('[data-ask]').textContent = p.kind === 'form' ? 'Spot the correct IELTS form' : 'Complete the sentence';
     $('[data-sent]').innerHTML = p.kind === 'form'
       ? `Meaning: <b>${esc(p.text)}</b>`
@@ -203,18 +223,39 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     btns.forEach(b => {
       const pi = Number(b.dataset.p), ci = Number(b.dataset.c);
       b.disabled = match.fighters[pi].lock > 0 || match.promptTried[pi];
-      b.className = '';
+      b.className = wrongPicks[pi].has(ci) ? 'is-no' : '';
       b.querySelector('span').textContent = p.options[ci];
     });
   }
 
-  function applyOutcome(res) {
+  function resolveWinIndex(answerText, pickedChoice = -1) {
+    if (pickedChoice >= 0) return pickedChoice;
+    if (lastPrompt && lastPrompt.right >= 0) return lastPrompt.right;
+    if (lastPrompt && answerText) {
+      const exact = lastPrompt.options.indexOf(answerText);
+      if (exact >= 0) return exact;
+      const low = answerText.trim().toLowerCase();
+      return lastPrompt.options.findIndex(o => o.trim().toLowerCase() === low);
+    }
+    return -1;
+  }
+
+  function markChoiceButtons(winIdx) {
+    root.querySelectorAll('.duel-pad button').forEach(b => {
+      const pi = Number(b.dataset.p), ci = Number(b.dataset.c);
+      b.classList.toggle('is-yes', ci === winIdx);
+      b.classList.toggle('is-no', ci !== winIdx && wrongPicks[pi].has(ci));
+    });
+  }
+
+  function applyOutcome(res, pickPlayer = -1, pickChoice = -1) {
     if (!res) return;
     if (res.type === 'hit') {
       if (!res.ko) { $('[data-banner]').hidden = true; bannerTimer = 0; }
       const att = anim[res.attacker], def = anim[res.defender];
       att.lunge = 1;
       def.hurt = 1;
+      def.knock = res.special ? 1.35 : 1;
       if (res.special) att.special = 1;
       hitStop = res.special ? 0.085 : 0.055;
       shake = res.special ? 16 : 8;
@@ -240,27 +281,35 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       } else {
         pauseNext = 0.9;
       }
+      const winIdx = resolveWinIndex(res.item && res.item.p, pickPlayer === res.attacker ? pickChoice : -1);
       syncHud();
       syncPrompt();
+      markChoiceButtons(winIdx);
       if (res.matchWinner >= 0) setTimeout(showVictory, 1900);
     } else if (res.type === 'miss') {
+      if (pickPlayer === res.player && pickChoice >= 0) wrongPicks[res.player].add(pickChoice);
+      else if (typeof res.choice === 'number') wrongPicks[res.player].add(res.choice);
       anim[res.player].hurt = 0.45;
+      anim[res.player].knock = 0.45;
       sound.miss();
       addFloat(anim[res.player].baseX, 130, 'GUARD OPEN!', '#ff8596');
       syncPrompt();
     } else if (res.type === 'both-miss') {
+      if (pickPlayer >= 0 && pickChoice >= 0) wrongPicks[pickPlayer].add(pickChoice);
       sound.miss();
       const gapEl = $('.duel-gap');
       if (gapEl) { gapEl.textContent = res.right; gapEl.classList.add('is-filled'); }
       showBanner(`Answer: ${res.right}`, 1.2);
       pauseNext = 1.25;
+      const winIdx = resolveWinIndex(typeof res.right === 'string' ? res.right : '');
       syncPrompt();
+      markChoiceButtons(winIdx);
     }
   }
 
   function handlePick(player, choice) {
     if (done || pauseNext > 0) return;
-    applyOutcome(match.pick(player, choice));
+    applyOutcome(match.pick(player, choice), player, choice);
   }
 
   function showVictory() {
@@ -297,12 +346,41 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     const dir = i === 0 ? 1 : -1;
     const hp = match.fighters[i].hp;
     const dmg = hp <= 35 ? 2 : hp <= 65 ? 1 : 0;
-    const x = f.baseX + dir * f.lunge * 84 - dir * f.hurt * 24;
-    const y = 204 + (f.ko ? 36 : Math.sin(time * 5 + i * 2) * 4) + dmg * 3;
+    const armed = !f.ko && match.fighters[i].combo >= 2;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 7.5 + i);
+    const lungeEase = f.lunge * (2 - f.lunge);
+    const knockEase = Math.min(1.35, f.knock);
+    const knockHop = f.ko ? 0 : Math.sin(clamp(f.knock, 0, 1) * Math.PI) * 9;
+    const x = f.baseX + dir * lungeEase * 76 - dir * knockEase * 28;
+    const y = 204 + (f.ko ? 36 : Math.sin(time * 5 + i * 2) * 4) + dmg * 3 - knockHop;
     ctx.save();
     ctx.translate(x, y);
     if (f.ko) ctx.rotate(-dir * 1.25);
-    else if (dmg) ctx.rotate(-dir * dmg * 0.055);
+    else ctx.rotate(-dir * dmg * 0.055 + dir * f.lunge * 0.13 - dir * clamp(f.knock, 0, 1) * 0.2);
+    // Band-9 Special Armed golden aura (rear halo, back orbital ring & rear orbiting motes)
+    if (armed) {
+      const haloR = 72 + pulse * 10;
+      const halo = ctx.createRadialGradient(0, -14, 10, 0, -14, haloR);
+      halo.addColorStop(0, `rgba(255,232,138,${(0.36 + pulse * 0.14).toFixed(3)})`);
+      halo.addColorStop(0.55, `rgba(255,204,77,${(0.18 + pulse * 0.08).toFixed(3)})`);
+      halo.addColorStop(1, 'rgba(255,204,77,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath(); ctx.arc(0, -14, haloR, 0, Math.PI * 2); ctx.fill();
+      ctx.save();
+      ctx.translate(0, -12);
+      ctx.rotate(-dir * 0.22);
+      ctx.strokeStyle = `rgba(255,216,107,${(0.45 + pulse * 0.25).toFixed(3)})`;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.ellipse(0, 0, 50, 18, 0, Math.PI, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      for (let k = 0; k < 3; k++) {
+        const a = time * 3.8 + k * ((Math.PI * 2) / 3) + i * 1.4;
+        if (Math.sin(a) >= 0) continue;
+        const ox = Math.cos(a) * 50, oy = -14 + Math.sin(a) * 20 - Math.cos(a) * dir * 10;
+        ctx.fillStyle = 'rgba(255,216,107,.35)'; ctx.beginPath(); ctx.arc(ox, oy, 9.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(ox, oy, 4.2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
     // Ship prow / deck platform under each captain with progressive naval battle scars!
     ctx.fillStyle = '#5c3b20'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.6;
     ctx.beginPath();
@@ -310,9 +388,38 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     ctx.fill(); ctx.stroke();
     ctx.fillStyle = i === 0 ? '#1c4d7a' : '#bc2130';
     ctx.fillRect(-52, 22, 104, 8);
-    // Brass deck cannon pointing toward opponent
-    ctx.fillStyle = '#243247'; ctx.fillRect(dir > 0 ? 22 : -44, 8, 22, 11);
-    ctx.fillStyle = '#ffd86b'; ctx.fillRect(dir > 0 ? 40 : -44, 7, 4, 13);
+    // Brass deck cannon pointing toward opponent (with recoil & muzzle flash bloom)
+    const recoil = -dir * f.flash * 5.5;
+    ctx.fillStyle = '#243247'; ctx.fillRect((dir > 0 ? 22 : -44) + recoil, 8, 22, 11);
+    ctx.fillStyle = '#ffd86b'; ctx.fillRect((dir > 0 ? 40 : -44) + recoil, 7, 4, 13);
+    if (f.flash > 0) {
+      const fl = f.flash, sc = f.flashSpecial ? 1.45 : 1;
+      const mx = dir * 45 + recoil, my = 13.5;
+      ctx.save();
+      ctx.translate(mx, my);
+      const bloomR = (26 + (1 - fl) * 20) * sc;
+      const mg = ctx.createRadialGradient(dir * 4, 0, 2, dir * 4, 0, bloomR);
+      mg.addColorStop(0, `rgba(255,252,224,${(0.95 * fl).toFixed(3)})`);
+      mg.addColorStop(0.38, `rgba(255,214,96,${(0.72 * fl).toFixed(3)})`);
+      mg.addColorStop(0.75, `rgba(255,134,42,${(0.32 * fl).toFixed(3)})`);
+      mg.addColorStop(1, 'rgba(255,110,30,0)');
+      ctx.fillStyle = mg;
+      ctx.beginPath(); ctx.arc(dir * 4, 0, bloomR, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgba(255,244,184,${(0.92 * fl).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(0, -4 * sc);
+      ctx.lineTo(dir * 18 * sc, -11 * sc * fl);
+      ctx.lineTo(dir * 12 * sc, -3 * sc);
+      ctx.lineTo(dir * 28 * sc, 0);
+      ctx.lineTo(dir * 12 * sc, 3 * sc);
+      ctx.lineTo(dir * 18 * sc, 11 * sc * fl);
+      ctx.lineTo(0, 4 * sc);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = `rgba(255,255,255,${fl.toFixed(3)})`;
+      ctx.beginPath(); ctx.ellipse(dir * 5 * sc, 0, 7 * sc * fl, 4.5 * sc * fl, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
     if (dmg >= 1) {
       // Jagged hull crack #1
       ctx.fillStyle = '#141110';
@@ -327,17 +434,20 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     }
     // Band-9 special energy wave
     if (f.special > 0) {
+      ctx.save();
+      ctx.globalAlpha = clamp(f.special * 2.4, 0, 1);
       const w = (1 - f.special) * 410 + 48;
       const g = ctx.createLinearGradient(0, 0, dir * w, 0);
       g.addColorStop(0, 'rgba(255,216,107,.95)'); g.addColorStop(1, 'rgba(255,216,107,0)');
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.roundRect(dir > 0 ? 18 : -18 - w, -26, w, 40, 20); ctx.fill();
+      ctx.restore();
     }
     // Coat & flowing scarf + articulated cutlass arm
     const capeWave = Math.sin(time * 7 + i) * 5;
     ctx.fillStyle = i === 0 ? '#ffd86b' : '#2c4a6e';
     ctx.beginPath(); ctx.moveTo(-dir * 16, -20); ctx.quadraticCurveTo(-dir * 34, -14 + capeWave, -dir * 42, -2 + capeWave); ctx.lineTo(-dir * 18, -6); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = f.hurt > 0.5 ? '#fff' : i === 0 ? '#1c4d7a' : '#bc2130';
+    ctx.fillStyle = f.hurt > 0.55 ? '#fff' : i === 0 ? '#1c4d7a' : '#bc2130';
     ctx.strokeStyle = '#142238'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.roundRect(-20, -24, 40, 48, 12); ctx.fill(); ctx.stroke();
     // Brass buttons + belt sash
@@ -345,8 +455,8 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     ctx.beginPath(); ctx.arc(dir * 6, -13, 2.5, 0, Math.PI * 2); ctx.arc(dir * 6, 11, 2.5, 0, Math.PI * 2); ctx.fill();
     // Raised weapon/lantern arm
     ctx.strokeStyle = '#142238'; ctx.lineWidth = 5; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(dir * 16, -10); ctx.lineTo(dir * (28 + f.lunge * 12), -16 - f.lunge * 10); ctx.stroke();
-    ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(dir * (30 + f.lunge * 12), -17 - f.lunge * 10, 5.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(dir * 16, -10); ctx.lineTo(dir * (28 + lungeEase * 12), -16 - lungeEase * 10); ctx.stroke();
+    ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(dir * (30 + lungeEase * 12), -17 - lungeEase * 10, 5.5, 0, Math.PI * 2); ctx.fill();
     // Head, beard/portrait trait & hat
     ctx.fillStyle = '#f5d2b0'; ctx.beginPath(); ctx.arc(0, -40, 17, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     if (i === 1 && match.rival && match.rival.portrait === 'barnaby') {
@@ -357,10 +467,35 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     ctx.fillStyle = i === 0 ? '#142238' : '#7a121d';
     ctx.beginPath(); ctx.roundRect(-21, -60, 42, 13, 5); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#ffd86b'; ctx.fillRect(-20, -51, 40, 4);
-    if (f.lunge > 0.15) {
+    if (f.lunge > 0.12) {
+      ctx.save();
+      ctx.globalAlpha = clamp((f.lunge - 0.12) / 0.55, 0, 1);
       ctx.strokeStyle = f.special > 0 ? '#ffd86b' : '#ffffff';
       ctx.lineWidth = 6;
       ctx.beginPath(); ctx.arc(dir * 26, -12, 34, dir > 0 ? -1.1 : Math.PI - 1.1, dir > 0 ? 0.9 : Math.PI + 0.9); ctx.stroke();
+      ctx.restore();
+    }
+    // Band-9 Special Armed golden aura (front orbital arc & orbiting golden sparks)
+    if (armed) {
+      ctx.save();
+      ctx.translate(0, -12);
+      ctx.rotate(-dir * 0.22);
+      ctx.strokeStyle = `rgba(255,232,140,${(0.62 + pulse * 0.3).toFixed(3)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.ellipse(0, 0, 50, 18, 0, 0, Math.PI); ctx.stroke();
+      ctx.restore();
+      for (let k = 0; k < 3; k++) {
+        const a = time * 3.8 + k * ((Math.PI * 2) / 3) + i * 1.4;
+        if (Math.sin(a) < 0) continue;
+        const ox = Math.cos(a) * 50, oy = -14 + Math.sin(a) * 20 - Math.cos(a) * dir * 10;
+        const pa = a - 0.24;
+        const px = Math.cos(pa) * 50, py = -14 + Math.sin(pa) * 20 - Math.cos(pa) * dir * 10;
+        ctx.strokeStyle = 'rgba(255,226,120,.48)'; ctx.lineWidth = 3.2; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(ox, oy); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,216,107,.42)'; ctx.beginPath(); ctx.arc(ox, oy, 11, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(ox, oy, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff9df'; ctx.beginPath(); ctx.arc(ox, oy, 2.2, 0, Math.PI * 2); ctx.fill();
+      }
     }
     ctx.restore();
   }
@@ -451,9 +586,11 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     shake = Math.max(0, shake - dt * 28);
     if (bannerTimer > 0) { bannerTimer -= dt; if (bannerTimer <= 0) $('[data-banner]').hidden = true; }
     for (const a of anim) {
-      a.lunge = Math.max(0, a.lunge - dt * 3.4);
-      a.hurt = Math.max(0, a.hurt - dt * 2.8);
-      a.special = Math.max(0, a.special - dt * 2.2);
+      a.lunge = a.lunge > 0.004 ? a.lunge * Math.exp(-dt * 5.2) : 0;
+      a.hurt = a.hurt > 0.004 ? a.hurt * Math.exp(-dt * 5.4) : 0;
+      a.knock = a.knock > 0.004 ? a.knock * Math.exp(-dt * 4.5) : 0;
+      a.special = a.special > 0.004 ? a.special * Math.exp(-dt * 3.4) : 0;
+      a.flash = Math.max(0, a.flash - dt * 5.6);
     }
     for (const i of [0, 1]) {
       const hp = match.fighters[i].hp;
@@ -471,7 +608,7 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       pauseNext -= dt;
       if (pauseNext <= 0 && !match.over) {
         if (match.roundOver) {
-          anim[0].ko = false; anim[1].ko = false;
+          for (const a of anim) { a.ko = false; a.lunge = 0; a.hurt = 0; a.knock = 0; a.special = 0; a.flash = 0; }
           match.startNextRound();
           showBanner(`ROUND ${match.round} — FIGHT!`, 1.4);
         } else {

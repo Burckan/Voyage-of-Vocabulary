@@ -40,8 +40,10 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   const flashPop = (text, good = true) => {
     const f = $('[data-sflash]');
     if (!f) return;
+    f.hidden = true;
     f.textContent = text;
     f.className = 'sail-flash' + (good ? ' is-good' : '');
+    void f.offsetWidth;
     f.hidden = false;
     later.in(1.4, () => { if (f.textContent === text) f.hidden = true; });
   };
@@ -106,11 +108,24 @@ export function openVoyage(host, island, items, { review = false } = {}) {
     buttons.forEach((b, i) => { b.classList.toggle('is-right', i === g.right); b.classList.toggle('is-wrong', i === chosen && !res.right); });
     const whole = g.kind === 'sentence' ? fill(g.item.s, g.item.p) : g.item.p;
     if (res.right) {
-      meet(save, g.item.id, day()); host.keep(); phase = 'open'; since = time; sound.right(voyage.streak); boat.wantBelly = 1.2; sound.energy(voyage.streak >= 3 ? 1 : 0.7); world.sparkle(boat.x, 3, -boat.s - 3, '#ffd76a', 26, 6);
+      meet(save, g.item.id, day()); host.keep(); phase = 'open'; since = time; sound.right(voyage.streak); boat.wantBelly = 1.2; boat.speed = Math.max(boat.speed, voyage.streak >= 3 ? 31 : 28.5); sound.energy(voyage.streak >= 3 ? 1 : 0.7); world.sparkle(boat.x, 3, -boat.s - 3, '#ffd76a', voyage.streak >= 3 ? 34 : 26, voyage.streak >= 3 ? 6.8 : 6);
+      world.surge(voyage.streak >= 6 ? 1.3 : voyage.streak >= 3 ? 1.0 : 0.38);
       card.classList.add('is-right'); const gap = $('.gap'); if (gap) gap.classList.add('is-ticked');
-      if (res.repaired) { card.querySelector('.again')?.replaceChildren('The hull is repaired.'); world.setDamage(LIFEBUOYS - voyage.hull); world.repairBurst(boat.x, boat.s); flashPop('Hull repaired!'); }
-      else { card.querySelector('.again')?.remove(); if (res.streak >= 3 && res.streak % 3 === 0) flashPop(`${res.streak} in a row!`); }
-      if (res.streak >= 3 && res.streak % 3 === 0) world.leap();
+      const dolphinWave = res.streak >= 3 && res.streak % 3 === 0;
+      if (res.repaired) {
+        card.querySelector('.again')?.replaceChildren('The hull is repaired.');
+        world.setDamage(LIFEBUOYS - voyage.hull);
+        world.repairBurst(boat.x, boat.s);
+        if (sound.repair) later.in(0.32, () => sound.repair());
+        flashPop('Hull repaired!');
+      } else {
+        card.querySelector('.again')?.remove();
+        if (dolphinWave) flashPop(`${res.streak} in a row!`);
+      }
+      if (dolphinWave) {
+        world.leap();
+        later.in(1.15, () => { if (phase === 'open') flashPop('Dolphins!'); });
+      }
       voice.say(whole); later.in(0.5, () => { if (phase === 'open') { channels.hidden = true; measure(); } });
       const list = []; let at = lane; for (let i = 0; i < 5; i++) { if (i === 1 || i === 3) at = clamp(at + (at === 1 ? (voyage.passed + i) % 2 ? 1 : -1 : at === 0 ? 1 : -1), 0, 2); list.push({ x: CHANNELS[at], s: gateS + 20 + i * 8 }); } world.setCoins(list);
     } else {
@@ -190,7 +205,13 @@ export function openVoyage(host, island, items, { review = false } = {}) {
     else if (phase === 'arrive') { const d = world.harbour - 34 - boat.s; want = clamp(d * 0.62, 0, 27); if (d < 60) boat.wantBelly = 0.25; if (d < 1.2) harbour(); }
     boat.speed += (want - boat.speed) * Math.min(1, dt * (phase === 'go' ? 3.4 : phase === 'arrive' ? 5 : 2.2)); boat.s += boat.speed * dt;
     const x = phase === 'arrive' || phase === 'harbour' || phase === 'done' ? 3.5 : aim, dx = (x - boat.x) * Math.min(1, dt * (boat.speed > 14 ? 5 : 2.6)); boat.x += dx; boat.lean += (clamp(dx / Math.max(dt, 0.001) / 9, -1, 1) - boat.lean) * Math.min(1, dt * 6);
-    if (phase === 'open') for (const c of world.coins) if (!c.taken && Math.abs(c.s - boat.s - 0.6) < 1.8 && Math.abs(c.x - boat.x) < 1.9) { c.taken = true; coinsTaken++; voyage.points += 10; sound.coin(world.coins.filter(q => q.taken).length); world.sparkle(c.x, 1.6, -c.s, '#ffd76a', 9, 3.5, 0.5); $('.points').textContent = voyage.points; }
+    if (phase === 'open') for (const c of world.coins) if (!c.taken && Math.abs(c.s - boat.s - 0.6) < 1.8 && Math.abs(c.x - boat.x) < 1.9) {
+      c.taken = true; coinsTaken++; voyage.points += 10;
+      const takenNow = world.coins.filter(q => q.taken).length, fullWave = takenNow === world.coins.length && world.coins.length >= 5;
+      sound.coin(fullWave ? 5 : takenNow - 1);
+      world.coinGlint(c.x, c.s, fullWave);
+      $('.points').textContent = voyage.points;
+    }
     world.update(dt, { mode: phase === 'harbour' || phase === 'done' || (phase === 'arrive' && world.harbour - boat.s < 78) ? 'harbour' : 'sail', fast: clamp((boat.speed - 15) / 12, 0, 1) });
   }
   function loop(t) {
