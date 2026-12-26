@@ -13,11 +13,47 @@ export const MAX_ENERGY = 100;
 export const MAX_READINESS = 100;
 export const FORGE_OIL_COST = 2;
 export const REST_BLOOM_COST = 1;
+export const WORLD_BOUNDS = { minX: 78, maxX: 882, minY: 88, maxY: 562 };
+export const STAR_PICKUP_R = 32;
+
+// 12 optional golden stars placed across the cove: 8 along the main roads & garden edge, 4 at scenic overlooks.
+// Every coordinate stays strictly within WORLD_BOUNDS so an autopilot run can collect all 12/12 cleanly.
+export const COVE_STARS = [
+  { id: 0, x: 236, y: 206, kind: 'road' },
+  { id: 1, x: 356, y: 205, kind: 'road' },
+  { id: 2, x: 604, y: 205, kind: 'road' },
+  { id: 3, x: 724, y: 206, kind: 'road' },
+  { id: 4, x: 236, y: 444, kind: 'road' },
+  { id: 5, x: 356, y: 446, kind: 'road' },
+  { id: 6, x: 604, y: 446, kind: 'road' },
+  { id: 7, x: 724, y: 444, kind: 'road' },
+  { id: 8, x: 480, y: 126, kind: 'overlook' },
+  { id: 9, x: 480, y: 526, kind: 'overlook' },
+  { id: 10, x: 122, y: 324, kind: 'overlook' },
+  { id: 11, x: 838, y: 324, kind: 'overlook' },
+];
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
+// Shared deterministic movement step used by both live cove walking and the star-reachability autopilot test.
+export function stepWalker(pos, target, speed, dt) {
+  const tx = target.x - pos.x, ty = target.y - pos.y, d = Math.hypot(tx, ty);
+  const step = speed * Math.max(0, Math.min(0.1, dt));
+  if (d <= step || d < 4) {
+    pos.x = clamp(target.x, WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX);
+    pos.y = clamp(target.y, WORLD_BOUNDS.minY, WORLD_BOUNDS.maxY);
+    pos.vx = 0; pos.vy = 0;
+    return true;
+  }
+  pos.vx = (tx / d) * speed;
+  pos.vy = (ty / d) * speed;
+  pos.x = clamp(pos.x + pos.vx * Math.max(0, Math.min(0.1, dt)), WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX);
+  pos.y = clamp(pos.y + pos.vy * Math.max(0, Math.min(0.1, dt)), WORLD_BOUNDS.minY, WORLD_BOUNDS.maxY);
+  return false;
+}
+
 export function newCoveSave() {
-  return { oil: 2, blooms: 1, readiness: {}, beacons: {}, chats: 0, catches: 0, forges: 0 };
+  return { oil: 2, blooms: 1, readiness: {}, beacons: {}, stars: {}, chats: 0, catches: 0, forges: 0 };
 }
 
 // ---------- stateful garden + cove economy ----------
@@ -31,6 +67,8 @@ export class CoveState {
     this.energy = MAX_ENERGY;
     this.readiness = clamp(Number((base.readiness && base.readiness[islandId]) || 0), 0, MAX_READINESS);
     this.beaconLit = !!(base.beacons && base.beacons[islandId]);
+    const savedStars = Array.isArray(base.stars && base.stars[islandId]) ? base.stars[islandId] : [];
+    this.stars = new Set(savedStars.filter(id => Number.isInteger(id) && id >= 0 && id < COVE_STARS.length));
     this.selectedCrop = 0;
     this.tiles = Array.from({ length: GRID_COLS * GRID_ROWS }, (_, i) => ({
       index: i, stage: 'empty', crop: null, age: 0, grow: 0,
@@ -119,6 +157,38 @@ export class CoveState {
     return this.readiness >= MAX_READINESS || this.beaconLit;
   }
 
+  get starCount() {
+    return this.stars.size;
+  }
+
+  get starCollector() {
+    return this.stars.size >= COVE_STARS.length;
+  }
+
+  // Smooth 0..1 atmosphere progression: 0 = golden dusk, 1 = starry lantern-lit midnight.
+  get nightFactor() {
+    const r = this.readiness / MAX_READINESS;
+    const s = this.stars.size / COVE_STARS.length;
+    return clamp(r * 0.78 + s * 0.22, 0, 1);
+  }
+
+  // Collect any golden star within STAR_PICKUP_R of (x, y). Every 4th star awards +1 oil; 12/12 awards Star Collector +2 oil.
+  collectStarAt(x, y) {
+    for (const s of COVE_STARS) {
+      if (this.stars.has(s.id)) continue;
+      if (Math.hypot(x - s.x, y - s.y) <= STAR_PICKUP_R) {
+        this.stars.add(s.id);
+        const count = this.stars.size;
+        const allDone = count === COVE_STARS.length;
+        const bonusOil = allDone ? 2 : count % 4 === 0 ? 1 : 0;
+        if (bonusOil) this.oil += bonusOil;
+        this.addReadiness(2);
+        return { star: s, count, total: COVE_STARS.length, bonusOil, allDone };
+      }
+    }
+    return null;
+  }
+
   completeBeacon() {
     this.beaconLit = true;
     this.readiness = MAX_READINESS;
@@ -131,6 +201,7 @@ export class CoveState {
     out.blooms = Math.max(0, this.blooms);
     out.readiness = { ...(out.readiness || {}), [this.islandId]: this.readiness };
     out.beacons = { ...(out.beacons || {}), ...(this.beaconLit ? { [this.islandId]: true } : {}) };
+    out.stars = { ...(out.stars || {}), [this.islandId]: [...this.stars].sort((a, b) => a - b) };
     return out;
   }
 }

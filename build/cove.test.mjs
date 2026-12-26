@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { ISLANDS, ITEMS } from '../js/words.js';
 import { newSave } from '../js/rules.js';
 import {
-  CROPS, FORGE_OIL_COST, CoveState, CargoGame, ForgeGame, BeaconFlight, matchesPhraseLoose,
+  CROPS, FORGE_OIL_COST, WORLD_BOUNDS, COVE_STARS, stepWalker,
+  CoveState, CargoGame, ForgeGame, BeaconFlight, matchesPhraseLoose,
 } from '../js/cove-rules.js';
 import { NPCS, NpcConversation } from '../js/npc.js';
 
@@ -132,4 +133,35 @@ test('npc dialogue: evaluates exact phrases, inflections, wrong-form traps and b
     const all = [npc.name, npc.role, ...Object.values(npc.greetings), ...npc.idle];
     assert.ok(!all.some(t => /[İı]/.test(t)), npc.id);
   }
+});
+
+test('autopilot reachability: real walker collects all 12 golden stars in one run and unlocks Star Collector', () => {
+  assert.equal(COVE_STARS.length, 12);
+  const c = new CoveState(edu.id, { oil: 0 });
+  const duskStart = c.nightFactor;
+  const pos = { x: 480, y: 455, vx: 0, vy: 0 };
+  let bonusTotal = 0;
+
+  for (const star of COVE_STARS) {
+    assert.ok(star.x >= WORLD_BOUNDS.minX && star.x <= WORLD_BOUNDS.maxX, `star ${star.id} x in bounds`);
+    assert.ok(star.y >= WORLD_BOUNDS.minY && star.y <= WORLD_BOUNDS.maxY, `star ${star.id} y in bounds`);
+    let arrived = false, picked = false;
+    for (let tick = 0; tick < 200 && !picked; tick++) {
+      arrived = stepWalker(pos, star, 215, 0.05);
+      const hit = c.collectStarAt(pos.x, pos.y);
+      if (hit) { picked = true; bonusTotal += hit.bonusOil; }
+      if (arrived && !picked) break;
+    }
+    assert.equal(picked, true, `star ${star.id} must be reachable by the real walker`);
+  }
+
+  assert.equal(c.starCount, 12);
+  assert.equal(c.starCollector, true);
+  assert.equal(bonusTotal, 4); // +1 at 4, +1 at 8, +2 at 12
+  assert.equal(c.oil, 4);
+  assert.ok(c.nightFactor > duskStart);
+  const saved = c.exportTo();
+  assert.equal(saved.stars[edu.id].length, 12);
+  const reloaded = new CoveState(edu.id, saved);
+  assert.equal(reloaded.starCollector, true);
 });

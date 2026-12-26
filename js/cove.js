@@ -2,6 +2,7 @@
 import { fill, isLit, litOn } from './rules.js';
 import {
   CROPS, GRID_COLS, GRID_ROWS, MAX_ENERGY, MAX_READINESS, FORGE_OIL_COST,
+  WORLD_BOUNDS, COVE_STARS, stepWalker,
   CoveState, CargoGame, ForgeGame, BeaconFlight,
 } from './cove-rules.js';
 import { NPCS, NpcConversation } from './npc.js';
@@ -12,6 +13,55 @@ const W = 960, H = 640;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const mix = (a, b, t) => Math.round(a + (b - a) * clamp(t, 0, 1));
+const lerpHex = (c1, c2, t) => {
+  const a = [parseInt(c1.slice(1, 3), 16), parseInt(c1.slice(3, 5), 16), parseInt(c1.slice(5, 7), 16)];
+  const b = [parseInt(c2.slice(1, 3), 16), parseInt(c2.slice(3, 5), 16), parseInt(c2.slice(5, 7), 16)];
+  return `rgb(${mix(a[0], b[0], t)},${mix(a[1], b[1], t)},${mix(a[2], b[2], t)})`;
+};
+
+const LAMP_POSTS = [
+  { x: 280, y: 235 }, { x: 680, y: 235 },
+  { x: 280, y: 415 }, { x: 680, y: 415 },
+  { x: 480, y: 175 }, { x: 480, y: 468 },
+];
+
+const TREES = [
+  { x: 102, y: 256, s: 1.0 }, { x: 96, y: 388, s: 0.9 }, { x: 862, y: 262, s: 1.05 },
+  { x: 866, y: 392, s: 0.92 }, { x: 318, y: 112, s: 0.85 }, { x: 642, y: 112, s: 0.88 },
+  { x: 322, y: 534, s: 0.9 }, { x: 644, y: 534, s: 0.85 },
+];
+
+const MOOD_FACE = mood => {
+  const eyes = mood === 'excited'
+    ? `<path d="M16 24l2-3 2 3-3-2h4zM28 24l2-3 2 3-3-2h4z" fill="#ffd86b" stroke="#142238" stroke-width=".7"/>`
+    : mood === 'proud'
+      ? `<path d="M16.5 24q2.5-3 5 0M26.5 24q2.5-3 5 0" fill="none" stroke="#142238" stroke-width="2" stroke-linecap="round"/>`
+      : mood === 'oops'
+        ? `<circle cx="19" cy="24" r="2.3" fill="#142238"/><circle cx="29" cy="24" r="2.3" fill="#142238"/><path d="M16 20l4 1.5M32 20l-4 1.5" stroke="#142238" stroke-width="1.4" stroke-linecap="round"/>`
+        : `<circle cx="19" cy="24" r="1.9" fill="#142238"/><circle cx="29" cy="24" r="1.9" fill="#142238"/>`;
+  const mouth = mood === 'excited' || mood === 'proud'
+    ? `<path d="M18 29q6 6.5 12 0z" fill="#bc2130"/>`
+    : mood === 'happy'
+      ? `<path d="M19 29.5q5 4.5 10 0" fill="none" stroke="#142238" stroke-width="2" stroke-linecap="round"/>`
+      : mood === 'oops'
+        ? `<circle cx="24" cy="31.5" r="2.4" fill="#142238"/>`
+        : mood === 'thinking'
+          ? `<path d="M20 31h7" stroke="#142238" stroke-width="2" stroke-linecap="round"/>`
+          : `<path d="M20 30.5q4 2.2 8 0" fill="none" stroke="#142238" stroke-width="1.8" stroke-linecap="round"/>`;
+  return `<svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#142238"/><circle cx="24" cy="26" r="11.5" fill="#f6d5b4"/><path d="M12 18h24l-2-6H14z" fill="#fff"/><rect x="11" y="16" width="26" height="3.2" rx="1.5" fill="#bc2130"/>${eyes}${mouth}</svg>`;
+};
+
+function drawStarShape(ctx, x, y, outer, inner, rot = 0) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? outer : inner;
+    const a = rot - Math.PI / 2 + (i * Math.PI) / 5;
+    if (i === 0) ctx.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+    else ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+  }
+  ctx.closePath();
+}
 
 const ZONES = [
   { id: 'pier', name: 'Pier Dock', action: 'Cargo Catch', x: 165, y: 155, r: 95, color: '#2b6b84', badge: 'E' },
@@ -58,11 +108,13 @@ export function openCove(host, island) {
       <div class="cove-bars" aria-label="Cove status">
         <div class="cbar"><span>Energy</span><i><b data-bar="energy"></b></i><em data-val="energy"></em></div>
         <div class="cbar"><span>Readiness</span><i><b data-bar="ready"></b></i><em data-val="ready"></em></div>
-        <div class="cbar is-pill"><span>Oil</span><strong data-val="oil"></strong><span>Blooms</span><strong data-val="blooms"></strong></div>
+        <div class="cbar is-pill"><span>Oil</span><strong data-val="oil"></strong><span>Blooms</span><strong data-val="blooms"></strong><span class="cbar-star" aria-label="Golden stars">★</span><strong data-val="stars"></strong></div>
       </div>
       <button type="button" class="cove-sail-btn" data-sail>Set sail</button>
     </div>
     <div class="cove-toast" role="status" aria-live="polite" hidden></div>
+    <div class="cove-mood" aria-live="polite"><span data-face>${MOOD_FACE('neutral')}</span><small data-mood-text>Golden dusk</small></div>
+    <button type="button" class="cove-radar" data-radar aria-label="Cove minimap showing landmarks and stars"><canvas width="112" height="112"></canvas></button>
     <div class="cove-dock">
       <div class="cove-seeds" role="group" aria-label="Garden seeds">
         ${CROPS.map((c, i) => `<button type="button" data-crop="${i}" aria-pressed="${i === 0}"><kbd>${c.key}</kbd><i style="background:${c.bloom}"></i><span>${esc(c.name)}</span></button>`).join('')}
@@ -77,6 +129,7 @@ export function openCove(host, island) {
 
   const $ = q => root.querySelector(q);
   const canvas = $('canvas'), ctx = canvas.getContext('2d');
+  const radarCanvas = $('[data-radar] canvas'), rctx = radarCanvas.getContext('2d');
   const stage = document.getElementById('stage');
   stage.hidden = false;
   stage.append(root);
@@ -125,8 +178,16 @@ export function openCove(host, island) {
     toastTimer = setTimeout(() => { box.hidden = true; }, 3400);
   }
 
+  let moodName = 'neutral', moodHold = 0;
+  function setMood(next, caption = '', hold = 2.6) {
+    moodName = next;
+    moodHold = hold;
+    $('[data-face]').innerHTML = MOOD_FACE(next);
+    if (caption) $('[data-mood-text]').textContent = caption;
+  }
+
   let modal = null, modalTick = null, modalKey = null;
-  let done = false, raf = 0, last = 0, time = 0;
+  let done = false, raf = 0, last = 0, time = 0, visualNight = state.nightFactor;
   const held = new Set();
 
   function updateHud() {
@@ -136,6 +197,14 @@ export function openCove(host, island) {
     $('[data-val="ready"]').textContent = state.beaconLit ? 'Lit' : `${state.readiness}%`;
     $('[data-val="oil"]').textContent = state.oil;
     $('[data-val="blooms"]').textContent = state.blooms;
+    $('[data-val="stars"]').textContent = `${state.starCount}/${COVE_STARS.length}`;
+    if (moodHold <= 0) {
+      const skyLabel = state.starCollector ? '★ Star Collector' : state.nightFactor >= 0.72 ? 'Lantern night' : state.nightFactor >= 0.35 ? 'Twilight glow' : 'Golden dusk';
+      const baseMood = state.energy < 20 ? 'oops' : state.canFlyBeacon ? 'proud' : 'neutral';
+      if (baseMood !== moodName) { moodName = baseMood; $('[data-face]').innerHTML = MOOD_FACE(baseMood); }
+      $('[data-mood-text]').textContent = state.energy < 20 ? 'Need tea!' : skyLabel;
+    }
+    if (sound && sound.energy && !modal) sound.energy(0.22 + state.nightFactor * 0.28);
     root.querySelectorAll('[data-crop]').forEach((b, i) => b.setAttribute('aria-pressed', String(i === state.selectedCrop)));
   }
 
@@ -197,10 +266,12 @@ export function openCove(host, island) {
     }
     if (res.action === 'plant') {
       sound.tap();
+      setMood('thinking', 'Growing…', 1.6);
       addSparks(cx, cy, res.crop.color, 10);
       toast(`Planted ${res.crop.name}. Watch it bloom!`);
     } else {
       sound.coin(1);
+      setMood('happy', 'Fresh bloom!', 2.4);
       addSparks(cx, cy, res.crop.bloom, 20);
       toast(`Harvested ${res.crop.name}: +${res.oil} oil, +1 bloom, +6% readiness!`);
     }
@@ -497,9 +568,15 @@ export function openCove(host, island) {
       state.completeBeacon();
       persist();
       sound.horn();
+      if (sound.bell) sound.bell();
       sound.energy(0.85);
+      setMood('proud', 'Beacon lit!', 4);
+      const starBadge = state.starCollector
+        ? '<p class="star-badge">★ Gold Star Collector — All 12 cove stars found!</p>'
+        : `<p class="count">Cove stars found: ★ ${state.starCount}/${COVE_STARS.length} (collect all 12 for the Gold Star Collector badge)</p>`;
       box.innerHTML = `<div class="mini-done is-reunion">
         <h2>The ${esc(island.name)} Beacon shines!</h2>
+        ${starBadge}
         <div class="reunion-cast">${PORTRAIT('barnaby')}${PORTRAIT('pip')}</div>
         <p class="means"><b>Barnaby:</b> “Not a single gull dared interrupt that flight. The beam reaches all the way to the next island.”</p>
         <p class="means"><b>Captain Pip:</b> “MAGNIFICENT LANDING!! ${flight.sparks} golden thermals caught! You’ve earned +3 free lantern oil and lifelong VIP pier status!”</p>
@@ -641,29 +718,44 @@ export function openCove(host, island) {
     }
     // Reset transform explicitly every frame (resizing canvas clears the save stack).
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#9cc9da'; ctx.fillRect(0, 0, cw, ch);
+    const nf = visualNight; // 0 = golden dusk, 1 = starry lantern-lit midnight
+    const outerSea = lerpHex('#98c7d9', '#132844', nf);
+    const innerSea = lerpHex('#a8d3e3', '#193558', nf);
+    const shoalCol = lerpHex('#c4deea', '#244a72', nf);
+    const sandCol = lerpHex('#f1dfb1', '#bfa77a', nf);
+    const grassCol = lerpHex('#d8e4b6', '#425e57', nf);
+    const pathCol = lerpHex('#e6cfa0', '#8d7a5c', nf);
+
+    ctx.fillStyle = outerSea; ctx.fillRect(0, 0, cw, ch);
     ctx.translate(ox, oy); ctx.scale(scale, scale);
 
-    // Animated sea ripples
-    ctx.fillStyle = '#a9d4e3'; ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = 2;
+    // Animated sea + reflections
+    ctx.fillStyle = innerSea; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = nf > 0.5 ? 'rgba(255,228,160,.28)' : 'rgba(255,255,255,.45)'; ctx.lineWidth = 2;
     for (let i = 0; i < 18; i++) {
       const wx = ((i * 113 + time * 14) % (W + 80)) - 40, wy = 24 + (i * 37) % (H - 48);
       ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx + 16, wy - 4, wx + 32, wy); ctx.stroke();
     }
+    // Dusk/midnight stars twinkling in the surrounding water as night falls
+    if (nf > 0.15) {
+      ctx.fillStyle = `rgba(255,244,210,${(nf * 0.7).toFixed(2)})`;
+      for (let i = 0; i < 20; i++) {
+        const sx = 18 + (i * 139) % (W - 36), sy = 16 + (i * 71) % (H - 32);
+        if (sx > 60 && sx < W - 60 && sy > 60 && sy < H - 60) continue;
+        ctx.fillRect(sx, sy, 2.2, 2.2);
+      }
+    }
 
-    // Island shoreline + warm sandy land
-    ctx.fillStyle = '#c4deea';
+    // Island shoreline + warm sandy land + dusk-to-night meadow
+    ctx.fillStyle = shoalCol;
     ctx.beginPath(); ctx.roundRect(36, 40, W - 72, H - 80, 96); ctx.fill();
-    ctx.fillStyle = '#f0dfb0'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 3;
+    ctx.fillStyle = sandCol; ctx.strokeStyle = '#142238'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.roundRect(54, 58, W - 108, H - 116, 76); ctx.fill(); ctx.stroke();
-
-    // Inner meadow grass
-    ctx.fillStyle = '#d7e3b6';
+    ctx.fillStyle = grassCol;
     ctx.beginPath(); ctx.roundRect(84, 86, W - 168, H - 172, 56); ctx.fill();
 
     // Dirt paths connecting the 4 zones to the central garden
-    ctx.strokeStyle = '#e5cfa0'; ctx.lineWidth = 34; ctx.lineCap = 'round';
+    ctx.strokeStyle = pathCol; ctx.lineWidth = 34; ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(165, 165); ctx.lineTo(480, 325);
     ctx.moveTo(795, 165); ctx.lineTo(480, 325);
@@ -671,12 +763,37 @@ export function openCove(host, island) {
     ctx.moveTo(795, 485); ctx.lineTo(480, 325);
     ctx.stroke();
 
+    // Perimeter hand-crafted coastal pine trees
+    for (const tr of TREES) {
+      const sway = Math.sin(time * 1.8 + tr.x) * 1.4;
+      ctx.save(); ctx.translate(tr.x, tr.y); ctx.scale(tr.s, tr.s);
+      ctx.fillStyle = 'rgba(20,34,56,.18)'; ctx.beginPath(); ctx.ellipse(2, 16, 15, 6, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#6c4f33'; ctx.fillRect(-3, 5, 6, 11);
+      ctx.fillStyle = lerpHex('#3d7a54', '#1d473d', nf); ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(-16, 8); ctx.lineTo(sway, -18); ctx.lineTo(16, 8); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = lerpHex('#4f9164', '#265c4f', nf);
+      ctx.beginPath(); ctx.moveTo(-12, -2); ctx.lineTo(sway * 1.3, -24); ctx.lineTo(12, -2); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+
+    // 6 Wrought-iron path lantern posts that warm up and cast golden pools as dusk turns to night
+    const lampGlow = 0.25 + nf * 0.75;
+    for (const lp of LAMP_POSTS) {
+      const g = ctx.createRadialGradient(lp.x, lp.y - 6, 4, lp.x, lp.y - 6, 46 + nf * 26);
+      g.addColorStop(0, `rgba(255,209,102,${(0.42 * lampGlow).toFixed(2)})`);
+      g.addColorStop(1, 'rgba(255,209,102,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(lp.x, lp.y - 6, 46 + nf * 26, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#142238'; ctx.fillRect(lp.x - 2, lp.y - 12, 4, 16);
+      ctx.fillStyle = '#ffd86b'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(lp.x, lp.y - 14, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
     // 20 Shoreline Lanterns mirroring real island mastery!
     for (let i = 0; i < 20; i++) {
       const lx = 128 + i * 37, ly = 68, lit = isLit(save, island.items[i].id);
       if (lit) {
-        ctx.fillStyle = 'rgba(245,181,48,.35)';
-        ctx.beginPath(); ctx.arc(lx, ly, 10 + Math.sin(time * 3 + i) * 1.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(245,181,48,.42)';
+        ctx.beginPath(); ctx.arc(lx, ly, 11 + Math.sin(time * 3 + i) * 1.5, 0, Math.PI * 2); ctx.fill();
       }
       ctx.fillStyle = lit ? '#f5b530' : '#fff'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.4;
       ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -691,9 +808,9 @@ export function openCove(host, island) {
     }
 
     // Central stateful Lantern Garden
-    ctx.fillStyle = '#c8aa74'; ctx.strokeStyle = '#6c522d'; ctx.lineWidth = 2.5;
+    ctx.fillStyle = lerpHex('#c8aa74', '#866e48', nf); ctx.strokeStyle = '#5c4322'; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.roundRect(GARDEN.x - 8, GARDEN.y - 8, GARDEN.w + 16, GARDEN.h + 16, 14); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#142238'; ctx.font = '700 12px -apple-system, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillStyle = nf > 0.5 ? '#fff3d1' : '#142238'; ctx.font = '700 12px -apple-system, sans-serif'; ctx.textAlign = 'center';
     ctx.fillText('LANTERN GARDEN (SPACE)', GARDEN.x + GARDEN.w / 2, GARDEN.y - 16);
     const { nearZone, nearNpc, nearTile } = nearby();
 
@@ -720,10 +837,32 @@ export function openCove(host, island) {
       }
     }
 
-    // 4 Corner Landmark Buildings
+    // 12 Optional Collectible Golden Stars (pulsing rays & gentle bob)
+    for (const s of COVE_STARS) {
+      if (state.stars.has(s.id)) continue;
+      const bob = Math.sin(time * 3.2 + s.id) * 3;
+      const aura = 15 + Math.sin(time * 4.5 + s.id) * 3;
+      ctx.fillStyle = 'rgba(255,216,107,.35)';
+      ctx.beginPath(); ctx.arc(s.x, s.y + bob, aura, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffd86b'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.6;
+      drawStarShape(ctx, s.x, s.y + bob, 11, 5, Math.sin(time * 1.4 + s.id) * 0.25);
+      ctx.fill(); ctx.stroke();
+    }
+
+    // Determine recommended active landmark for a subtle vertical light-pillar cue
+    const activeGoal = state.canFlyBeacon ? 'lighthouse' : state.energy < 22 ? 'kettle' : state.oil >= FORGE_OIL_COST ? 'workshop' : 'pier';
+
+    // 4 Corner Landmark Buildings (with warm glowing windows as night falls)
     for (const z of ZONES) {
       const active = nearZone && nearZone.id === z.id;
       ctx.save(); ctx.translate(z.x, z.y);
+      if (z.id === activeGoal) {
+        const beam = ctx.createLinearGradient(0, -110, 0, 12);
+        beam.addColorStop(0, 'rgba(255,216,107,0)');
+        beam.addColorStop(1, z.id === 'lighthouse' ? 'rgba(255,216,107,.36)' : 'rgba(158,231,255,.28)');
+        ctx.fillStyle = beam;
+        ctx.fillRect(-16, -110, 32, 122);
+      }
       if (active) {
         ctx.strokeStyle = '#ffd86b'; ctx.lineWidth = 3.5; ctx.setLineDash([7, 5]);
         ctx.beginPath(); ctx.arc(0, 0, 58, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
@@ -734,26 +873,31 @@ export function openCove(host, island) {
         for (let i = -36; i <= 36; i += 18) { ctx.beginPath(); ctx.moveTo(i, -32); ctx.lineTo(i, 28); ctx.stroke(); }
         ctx.fillStyle = '#bc2130'; ctx.fillRect(-16, -14, 32, 22); ctx.strokeRect(-16, -14, 32, 22);
       } else if (z.id === 'lighthouse') {
-        if (state.canFlyBeacon) {
-          ctx.fillStyle = 'rgba(255,216,107,.32)';
-          ctx.beginPath(); ctx.arc(0, -18, 34 + Math.sin(time * 4) * 5, 0, Math.PI * 2); ctx.fill();
+        if (state.canFlyBeacon || nf > 0.4) {
+          ctx.fillStyle = `rgba(255,216,107,${(0.24 + (state.canFlyBeacon ? 0.2 : 0)).toFixed(2)})`;
+          ctx.beginPath(); ctx.arc(0, -34, 34 + Math.sin(time * 4) * 5, 0, Math.PI * 2); ctx.fill();
         }
         ctx.fillStyle = '#fff'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
         ctx.beginPath(); ctx.moveTo(-22, 30); ctx.lineTo(-14, -34); ctx.lineTo(14, -34); ctx.lineTo(22, 30); ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.fillStyle = '#bc2130'; ctx.fillRect(-18, -6, 36, 14);
         ctx.fillStyle = state.canFlyBeacon ? '#ffd86b' : '#c4deea'; ctx.beginPath(); ctx.arc(0, -38, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       } else if (z.id === 'kettle') {
-        ctx.fillStyle = '#fff7e8'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
+        ctx.fillStyle = lerpHex('#fff7e8', '#dfd0b8', nf); ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
         ctx.beginPath(); ctx.roundRect(-42, -20, 84, 50, 8); ctx.fill(); ctx.stroke();
         ctx.fillStyle = '#28734a'; ctx.beginPath(); ctx.moveTo(-50, -18); ctx.lineTo(0, -48); ctx.lineTo(50, -18); ctx.closePath(); ctx.fill(); ctx.stroke();
-        // Rising tea steam
+        // Glowing warm cottage windows
+        ctx.fillStyle = nf > 0.2 ? '#ffd86b' : '#9ed4e6';
+        ctx.fillRect(-28, -4, 16, 16); ctx.strokeRect(-28, -4, 16, 16);
+        ctx.fillRect(12, -4, 16, 16); ctx.strokeRect(12, -4, 16, 16);
         ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2.5;
         ctx.beginPath(); ctx.moveTo(18, -38); ctx.quadraticCurveTo(24 + Math.sin(time * 3) * 4, -52, 18, -64); ctx.stroke();
       } else {
-        ctx.fillStyle = '#f8efe0'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
+        ctx.fillStyle = lerpHex('#f8efe0', '#d9c8ae', nf); ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
         ctx.beginPath(); ctx.roundRect(-44, -22, 88, 52, 8); ctx.fill(); ctx.stroke();
         ctx.fillStyle = '#b87414'; ctx.beginPath(); ctx.moveTo(-52, -20); ctx.lineTo(0, -48); ctx.lineTo(52, -20); ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.fillStyle = '#ffd86b'; ctx.fillRect(-10, -4, 20, 22); ctx.strokeRect(-10, -4, 20, 22);
+        ctx.fillRect(-32, -2, 13, 13); ctx.strokeRect(-32, -2, 13, 13);
+        ctx.fillRect(19, -2, 13, 13); ctx.strokeRect(19, -2, 13, 13);
       }
       // Label pill
       ctx.fillStyle = '#142238';
@@ -805,15 +949,52 @@ export function openCove(host, island) {
       ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(s.x, s.y, 4, 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = 1;
+    drawRadar();
+  }
+
+  function drawRadar() {
+    const rw = radarCanvas.width, rh = radarCanvas.height;
+    rctx.clearRect(0, 0, rw, rh);
+    rctx.fillStyle = visualNight > 0.5 ? '#162f4f' : '#c6e2ec';
+    rctx.beginPath(); rctx.arc(rw / 2, rh / 2, rw / 2 - 2, 0, Math.PI * 2); rctx.fill();
+    const sx = (rw - 20) / W, sy = (rh - 20) / H, ox = 10, oy = 10;
+    // Island silhouette
+    rctx.fillStyle = visualNight > 0.5 ? '#48685c' : '#e5d9a8';
+    rctx.beginPath(); rctx.roundRect(ox + 54 * sx, oy + 58 * sy, (W - 108) * sx, (H - 116) * sy, 10); rctx.fill();
+    // Landmarks
+    for (const z of ZONES) {
+      rctx.fillStyle = z.color;
+      rctx.fillRect(ox + z.x * sx - 3.5, oy + z.y * sy - 3.5, 7, 7);
+    }
+    // Remaining golden stars (blinking dots)
+    const blink = 0.65 + 0.35 * Math.sin(time * 6);
+    rctx.fillStyle = `rgba(255,205,45,${blink.toFixed(2)})`;
+    for (const s of COVE_STARS) {
+      if (state.stars.has(s.id)) continue;
+      rctx.beginPath(); rctx.arc(ox + s.x * sx, oy + s.y * sy, 2.8, 0, Math.PI * 2); rctx.fill();
+    }
+    // Roaming NPCs
+    rctx.fillStyle = '#142238';
+    for (const n of npcs) {
+      rctx.beginPath(); rctx.arc(ox + n.x * sx, oy + n.y * sy, 2.5, 0, Math.PI * 2); rctx.fill();
+    }
+    // Player marker
+    rctx.fillStyle = '#bc2130'; rctx.strokeStyle = '#fff'; rctx.lineWidth = 1.6;
+    rctx.beginPath(); rctx.arc(ox + player.x * sx, oy + player.y * sy, 4.2, 0, Math.PI * 2); rctx.fill(); rctx.stroke();
   }
 
   // ---------- main loop ----------
   function step(dt) {
     time += dt;
     state.tick(dt);
+    visualNight += (state.nightFactor - visualNight) * Math.min(1, dt * 1.4);
+    if (moodHold > 0) {
+      moodHold -= dt;
+      if (moodHold <= 0) updateHud();
+    }
     if (modalTick) { modalTick(dt); return; }
 
-    // Movement
+    // Movement (shares WORLD_BOUNDS and stepWalker with the autopilot reachability test)
     let dx = 0, dy = 0;
     if (held.has('ArrowLeft') || held.has('KeyA')) dx -= 1;
     if (held.has('ArrowRight') || held.has('KeyD')) dx += 1;
@@ -825,23 +1006,42 @@ export function openCove(host, island) {
       const len = Math.hypot(dx, dy);
       player.vx = (dx / len) * speed; player.vy = (dy / len) * speed;
       if (dx) player.face = dx > 0 ? 1 : -1;
+      player.x = clamp(player.x + player.vx * dt, WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX);
+      player.y = clamp(player.y + player.vy * dt, WORLD_BOUNDS.minY, WORLD_BOUNDS.maxY);
       player.step += dt;
     } else if (player.target) {
-      const tx = player.target.x - player.x, ty = player.target.y - player.y, d = Math.hypot(tx, ty);
-      if (d < 8) {
-        player.target = null; player.vx = 0; player.vy = 0;
+      const beforeX = player.x;
+      const arrived = stepWalker(player, player.target, speed, dt);
+      if (Math.abs(player.x - beforeX) > 0.2) player.face = player.x > beforeX ? 1 : -1;
+      player.step += dt;
+      if (arrived) {
+        player.target = null;
         const act = player.pending; player.pending = null;
         if (act) act();
-      } else {
-        player.vx = (tx / d) * speed; player.vy = (ty / d) * speed;
-        if (Math.abs(tx) > 3) player.face = tx > 0 ? 1 : -1;
-        player.step += dt;
       }
     } else {
       player.vx = 0; player.vy = 0;
     }
-    player.x = clamp(player.x + player.vx * dt, 78, W - 78);
-    player.y = clamp(player.y + player.vy * dt, 88, H - 78);
+
+    // Check optional Golden Star pickups
+    const hitStar = state.collectStarAt(player.x, player.y);
+    if (hitStar) {
+      addSparks(hitStar.star.x, hitStar.star.y, '#ffd86b', hitStar.allDone ? 36 : 18);
+      if (hitStar.allDone) {
+        if (sound.bell) sound.bell();
+        setMood('excited', '★ All 12 stars!', 4.2);
+        toast('★ Star Collector! All 12 golden stars found (+2 oil)!');
+      } else {
+        sound.coin(hitStar.count % 6);
+        if (hitStar.bonusOil && sound.bell) sound.bell();
+        setMood('excited', `★ ${hitStar.count}/${hitStar.total}!`, 2.2);
+        toast(hitStar.bonusOil
+          ? `★ Golden star ${hitStar.count}/${hitStar.total}! Milestone bonus: +${hitStar.bonusOil} oil!`
+          : `★ Golden star ${hitStar.count}/${hitStar.total}!`);
+      }
+      persist();
+      updateHud();
+    }
 
     // Gentle NPC roaming
     for (const n of npcs) {
@@ -911,6 +1111,13 @@ export function openCove(host, island) {
     if (b.dataset.kind === 'zone') enterZone(b.dataset.id);
     else if (b.dataset.kind === 'tile') doGarden(Number(b.dataset.id));
   });
+  $('[data-radar]').addEventListener('click', e => {
+    if (modal) return;
+    const rect = radarCanvas.getBoundingClientRect();
+    const rx = (e.clientX - rect.left) / rect.width, ry = (e.clientY - rect.top) / rect.height;
+    player.target = { x: clamp(rx * W, WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX), y: clamp(ry * H, WORLD_BOUNDS.minY, WORLD_BOUNDS.maxY) };
+    player.pending = null;
+  });
   $('[data-do="talk"]').addEventListener('click', e => openNpcChat(e.currentTarget.dataset.npc));
   $('[data-leave]').addEventListener('click', () => leave('home'));
   $('[data-sail]').addEventListener('click', () => leave('sail'));
@@ -965,5 +1172,5 @@ export function openCove(host, island) {
   updateActionButtons();
   last = performance.now();
   raf = requestAnimationFrame(loop);
-  window.__cove = { state, openCargo, openForge, openKettle, openBeaconFinale, openNpcChat, doGarden, close: () => leave('home') };
+  window.__cove = { state, updateHud, openCargo, openForge, openKettle, openBeaconFinale, openNpcChat, doGarden, close: () => leave('home') };
 }

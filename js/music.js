@@ -104,5 +104,6 @@ export function createSound(getContext) {
     lantern: effect(n => { [0, 7, 12, 16].forEach((k, i) => ping(hz(67 + [0, 2, 4, 5, 7][n % 5] + k), i * 0.05, 1.1 - i * 0.12, 0.075, 'sine')); }),
     miss: effect(() => { ping(330, 0, 0.18, 0.07); ping(262, 0.12, 0.3, 0.07); }),
     horn: effect(() => { for (const f of [146.8, 220, 293.7]) ping(f, 0, 1.5, 0.05, 'sawtooth', 0.995); }),
+    bell: effect(() => { [[293.7, 0.08], [587.3, 0.055], [880, 0.032], [1174.7, 0.018]].forEach(([f, v]) => ping(f, 0, 1.85, v, 'sine', 0.998)); }),
   });
 }
