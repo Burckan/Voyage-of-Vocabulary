@@ -89,3 +89,18 @@ test('DuelMatch: timeout triggers sudden death on tie and awards higher HP other
   assert.equal(ev.winner, 1);
   assert.equal(m.fighters[1].wins, 1);
 });
+
+test('DuelMatch: solo Rival AI telegraphs charge and fires after delay', () => {
+  const m = new DuelMatch(ITEMS.slice(0, 20), { names: ['Ada'], rival: 'captain', rnd: () => 0.25 });
+  assert.ok(m.rival);
+  assert.equal(m.fighters[1].name, 'Barnaby (Band 7.5)');
+  assert.equal(m.aiProgress, 0);
+  let res = null;
+  for (let i = 0; i < 15 && !res; i++) res = m.stepAI(0.1);
+  assert.equal(res, null);
+  assert.ok(m.aiProgress > 0.3 && m.aiProgress < 1);
+  for (let i = 0; i < 60 && !res; i++) res = m.stepAI(0.1);
+  assert.ok(res && res.type === 'hit' && res.attacker === 1);
+  assert.equal(m.fighters[0].hp, MAX_HP - BASE_DMG);
+});
+

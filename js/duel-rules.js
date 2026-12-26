@@ -9,11 +9,20 @@ export const BASE_DMG = 18;
 export const SPECIAL_DMG = 32;
 export const COUNTER_BONUS = 6;
 export const LOCK_SECONDS = 0.85;
+export const RIVALS = {
+  cadet:   { id: 'cadet',   name: 'Captain Pip (Band 6.5)',  portrait: 'pip',     minSec: 4.8, maxSec: 7.2, accuracy: 0.72 },
+  captain: { id: 'captain', name: 'Barnaby (Band 7.5)',      portrait: 'barnaby', minSec: 3.0, maxSec: 5.0, accuracy: 0.85 },
+  master:  { id: 'master',  name: 'Admiral Examiner (Band 9)', portrait: 'barnaby', minSec: 2.0, maxSec: 3.4, accuracy: 0.94 },
+};
 
 export class DuelMatch {
-  constructor(items, { names = ['Captain 1', 'Captain 2'], rnd = Math.random } = {}) {
+  constructor(items, { names = ['Captain 1', 'Captain 2'], rival = null, rnd = Math.random } = {}) {
     this.pool = items.slice();
     this.rnd = rnd;
+    this.rival = rival && RIVALS[rival] ? RIVALS[rival] : null;
+    this.aiDelay = 0;
+    this.aiElapsed = 0;
+    this.aiChoice = 0;
     this.queue = [];
     this.lastRight = -1;
     this.round = 1;
@@ -25,9 +34,10 @@ export class DuelMatch {
     this.roundOver = false;
     this.winner = -1;
     this.missed = [];
+    const p2Name = this.rival ? this.rival.name : (names[1] || 'Captain 2');
     this.fighters = [0, 1].map(i => ({
       id: i,
-      name: names[i] || `Captain ${i + 1}`,
+      name: i === 1 ? p2Name : (names[0] || 'Captain 1'),
       hp: MAX_HP,
       wins: 0,
       combo: 0,
@@ -50,7 +60,26 @@ export class DuelMatch {
     this.promptTried = [false, false];
     this.fighters[0].lock = 0;
     this.fighters[1].lock = 0;
+    if (this.rival) {
+      this.aiElapsed = 0;
+      this.aiDelay = this.rival.minSec + this.rnd() * (this.rival.maxSec - this.rival.minSec);
+      const right = this.prompt.right;
+      this.aiChoice = this.rnd() < this.rival.accuracy ? right : (right + 1 + Math.floor(this.rnd() * 2)) % 3;
+    }
     return this.prompt;
+  }
+
+  get aiProgress() {
+    if (!this.rival || !this.prompt || this.over || this.roundOver || this.promptTried[1] || this.aiDelay <= 0) return 0;
+    return Math.max(0, Math.min(1, this.aiElapsed / this.aiDelay));
+  }
+
+  stepAI(dt) {
+    if (!this.rival || !this.prompt || this.over || this.roundOver || this.promptTried[1]) return null;
+    if (this.fighters[1].lock > 0) return null;
+    this.aiElapsed += Math.max(0, Math.min(0.1, dt));
+    if (this.aiElapsed >= this.aiDelay) return this.pick(1, this.aiChoice);
+    return null;
   }
 
   // Player (0 or 1) picks option (0, 1, or 2).

@@ -53,14 +53,26 @@ export function stepWalker(pos, target, speed, dt) {
 }
 
 export function newCoveSave() {
-  return { oil: 2, blooms: 1, readiness: {}, beacons: {}, stars: {}, chats: 0, catches: 0, forges: 0 };
+  return { oil: 2, blooms: 1, readiness: {}, beacons: {}, stars: {}, chats: 0, catches: 0, forges: 0, duelWins: 0, dailyStreak: 0, daily: null };
 }
+
+export const DAILY_QUESTS = [
+  { id: 'harvest', label: 'Harvest 2 garden blooms', goal: 2 },
+  { id: 'chat', label: 'Write 1 live sentence with Barnaby or Pip', goal: 1 },
+  { id: 'zone', label: 'Finish Cargo Catch or Lantern Forge', goal: 1 },
+];
+
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 // ---------- stateful garden + cove economy ----------
 // Every resource deduction is strictly clamped so rapid taps or key repeats can never underflow below zero.
 export class CoveState {
-  constructor(islandId, saved = null) {
+  constructor(islandId, saved = null, { today = localToday() } = {}) {
     this.islandId = islandId;
+    this.today = today;
     const base = { ...newCoveSave(), ...(saved || {}) };
     this.oil = Math.max(0, Number(base.oil) || 0);
     this.blooms = Math.max(0, Number(base.blooms) || 0);
@@ -69,6 +81,17 @@ export class CoveState {
     this.beaconLit = !!(base.beacons && base.beacons[islandId]);
     const savedStars = Array.isArray(base.stars && base.stars[islandId]) ? base.stars[islandId] : [];
     this.stars = new Set(savedStars.filter(id => Number.isInteger(id) && id >= 0 && id < COVE_STARS.length));
+    this.dailyStreak = Math.max(0, Number(base.dailyStreak) || 0);
+    const d = base.daily && base.daily.day === today ? base.daily : null;
+    this.daily = {
+      day: today,
+      progress: {
+        harvest: Math.min(2, Number(d && d.progress && d.progress.harvest) || 0),
+        chat: Math.min(1, Number(d && d.progress && d.progress.chat) || 0),
+        zone: Math.min(1, Number(d && d.progress && d.progress.zone) || 0),
+      },
+      claimed: !!(d && d.claimed),
+    };
     this.selectedCrop = 0;
     this.tiles = Array.from({ length: GRID_COLS * GRID_ROWS }, (_, i) => ({
       index: i, stage: 'empty', crop: null, age: 0, grow: 0,
@@ -189,6 +212,24 @@ export class CoveState {
     return null;
   }
 
+  get questsDone() {
+    return DAILY_QUESTS.filter(q => (this.daily.progress[q.id] || 0) >= q.goal).length;
+  }
+
+  recordQuest(id, amount = 1) {
+    const q = DAILY_QUESTS.find(x => x.id === id);
+    if (!q) return { completedAll: false };
+    this.daily.progress[id] = Math.min(q.goal, (this.daily.progress[id] || 0) + Math.max(1, amount));
+    if (!this.daily.claimed && this.questsDone === DAILY_QUESTS.length) {
+      this.daily.claimed = true;
+      this.dailyStreak += 1;
+      this.oil += 3;
+      this.addReadiness(25);
+      return { completedAll: true, streak: this.dailyStreak };
+    }
+    return { completedAll: false, done: this.questsDone, total: DAILY_QUESTS.length };
+  }
+
   completeBeacon() {
     this.beaconLit = true;
     this.readiness = MAX_READINESS;
@@ -202,6 +243,8 @@ export class CoveState {
     out.readiness = { ...(out.readiness || {}), [this.islandId]: this.readiness };
     out.beacons = { ...(out.beacons || {}), ...(this.beaconLit ? { [this.islandId]: true } : {}) };
     out.stars = { ...(out.stars || {}), [this.islandId]: [...this.stars].sort((a, b) => a - b) };
+    out.dailyStreak = this.dailyStreak;
+    out.daily = { day: this.daily.day, progress: { ...this.daily.progress }, claimed: this.daily.claimed };
     return out;
   }
 }

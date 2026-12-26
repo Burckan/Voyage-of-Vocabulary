@@ -165,3 +165,24 @@ test('autopilot reachability: real walker collects all 12 golden stars in one ru
   const reloaded = new CoveState(edu.id, saved);
   assert.equal(reloaded.starCollector, true);
 });
+
+test('daily quests: tracks 3 daily goals, awards seal once per day, resets next day', () => {
+  const c = new CoveState(edu.id, { oil: 1 }, { today: '2026-12-26' });
+  assert.equal(c.questsDone, 0);
+  assert.equal(c.recordQuest('harvest').completedAll, false);
+  assert.equal(c.recordQuest('harvest').completedAll, false);
+  assert.equal(c.recordQuest('chat').completedAll, false);
+  const done = c.recordQuest('zone');
+  assert.equal(done.completedAll, true);
+  assert.equal(c.dailyStreak, 1);
+  assert.equal(c.oil, 4); // +3 bonus oil
+  // Repeating same day does not double-claim
+  assert.equal(c.recordQuest('zone').completedAll, false);
+  assert.equal(c.dailyStreak, 1);
+
+  // Next day resets progress while preserving streak
+  const nextDay = new CoveState(edu.id, c.exportTo(), { today: '2026-12-27' });
+  assert.equal(nextDay.questsDone, 0);
+  assert.equal(nextDay.dailyStreak, 1);
+});
+

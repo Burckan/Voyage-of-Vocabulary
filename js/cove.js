@@ -2,7 +2,7 @@
 import { fill, isLit, litOn } from './rules.js';
 import {
   CROPS, GRID_COLS, GRID_ROWS, MAX_ENERGY, MAX_READINESS, FORGE_OIL_COST,
-  WORLD_BOUNDS, COVE_STARS, stepWalker,
+  WORLD_BOUNDS, COVE_STARS, DAILY_QUESTS, stepWalker,
   CoveState, CargoGame, ForgeGame, BeaconFlight,
 } from './cove-rules.js';
 import { NPCS, NpcConversation } from './npc.js';
@@ -44,6 +44,18 @@ const BLOSSOM_CLUSTERS = [
   { x: 422, y: 212, c: '#ffffff' }, { x: 538, y: 212, c: '#f79aa1' },
   { x: 416, y: 432, c: '#ffd86b' }, { x: 544, y: 432, c: '#9be7c4' },
 ];
+const AMBIENT_QUIPS = {
+  barnaby: [
+    '“Conduct research”, never “make a research”.',
+    'Light 20 lanterns and this beacon shines forever.',
+    'Keep an eye on prepositions — “apply for”, not “to”!',
+  ],
+  pip: [
+    'Trade secret: “pose a threat”, never “do a threat”!',
+    'Fresh Band 9 Orchids fetch triple lantern oil!',
+    'Fancy a Duel? Try the Arena on the chart!',
+  ],
+};
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -143,6 +155,7 @@ export function openCove(host, island) {
         <div class="cbar"><span>Energy</span><i><b data-bar="energy"></b></i><em data-val="energy"></em></div>
         <div class="cbar"><span>Readiness</span><i><b data-bar="ready"></b></i><em data-val="ready"></em></div>
         <div class="cbar is-pill"><span>Oil</span><strong data-val="oil"></strong><span>Blooms</span><strong data-val="blooms"></strong><span class="cbar-star" aria-label="Golden stars">★</span><strong data-val="stars"></strong></div>
+        <button type="button" class="cbar is-quest" data-quests aria-label="Daily quests">Quests <strong data-val="quests">0/3</strong></button>
       </div>
       <button type="button" class="cove-sail-btn" data-sail>Set sail</button>
     </div>
@@ -241,6 +254,11 @@ export function openCove(host, island) {
     $('[data-val="oil"]').textContent = state.oil;
     $('[data-val="blooms"]').textContent = state.blooms;
     $('[data-val="stars"]').textContent = `${state.starCount}/${COVE_STARS.length}`;
+    const qBtn = $('[data-quests]');
+    if (qBtn) {
+      $('[data-val="quests"]').textContent = `${state.questsDone}/${DAILY_QUESTS.length}`;
+      qBtn.classList.toggle('is-done', state.daily.claimed);
+    }
     if (moodHold <= 0) {
       const skyLabel = state.starCollector ? '★ Star Collector' : state.nightFactor >= 0.72 ? 'Lantern night' : state.nightFactor >= 0.35 ? 'Twilight glow' : 'Golden dusk';
       const baseMood = state.energy < 20 ? 'oops' : state.canFlyBeacon ? 'proud' : 'neutral';
@@ -297,6 +315,30 @@ export function openCove(host, island) {
     }
   }
 
+  function noteQuest(kind) {
+    const q = state.recordQuest(kind);
+    if (q.completedAll) {
+      if (sound.bell) sound.bell();
+      setMood('proud', `★ Daily Seal (${q.streak}d)!`, 3.8);
+      toast(`★ All 3 Daily Quests complete! +3 Oil, +25% Readiness · Streak: ${q.streak}`);
+    }
+  }
+
+  function openQuestBoard() {
+    const box = el(`<div class="quest-sheet">
+      <h2>Daily Cove Quests</h2>
+      <p class="means">Complete all 3 tasks today for a <b>Golden Seal</b> (+3 lantern oil, +25% readiness).${state.dailyStreak ? ` Current streak: <b>${state.dailyStreak} day${state.dailyStreak === 1 ? '' : 's'}</b>.` : ''}</p>
+      <ul class="quest-list">${DAILY_QUESTS.map(q => {
+        const cur = state.daily.progress[q.id] || 0, doneQ = cur >= q.goal;
+        return `<li class="${doneQ ? 'is-done' : ''}"><span>${doneQ ? '✓' : '○'} ${esc(q.label)}</span><b>${cur}/${q.goal}</b></li>`;
+      }).join('')}</ul>
+      ${state.daily.claimed ? '<p class="star-badge">★ Today’s Golden Seal claimed!</p>' : ''}
+      <div class="row"><button type="button" class="main" data-first data-close>Back to the cove</button></div>
+    </div>`);
+    box.querySelector('[data-close]').addEventListener('click', () => modal && modal.close());
+    showModal(box, { label: 'Daily Cove Quests', wide: false });
+  }
+
   // ---------- garden interaction (SPACE) ----------
   function doGarden(tileIndex = nearby().nearTile) {
     if (tileIndex < 0) { toast('Walk to the central Lantern Garden to plant or harvest.'); return; }
@@ -317,6 +359,7 @@ export function openCove(host, island) {
       setMood('happy', 'Fresh bloom!', 2.4);
       addSparks(cx, cy, res.crop.bloom, 20);
       toast(`Harvested ${res.crop.name}: +${res.oil} oil, +1 bloom, +6% readiness!`);
+      noteQuest('harvest');
     }
     persist();
     updateHud();
@@ -377,6 +420,7 @@ export function openCove(host, island) {
       const gainOil = game.caught >= 3 ? 2 : 1;
       state.addReadiness(gainReady);
       state.oil += gainOil;
+      noteQuest('zone');
       persist({ catches: 1 });
       sound.right(game.caught >= 4 ? 3 : 1);
       box.innerHTML = `<div class="mini-done"><h2>Cargo haul complete</h2>
@@ -488,6 +532,7 @@ export function openCove(host, island) {
       if (!t || game.over) {
         const gainReady = 16 + game.perfect * 4;
         state.addReadiness(gainReady);
+        noteQuest('zone');
         persist({ forges: 1 });
         sound.lantern(2);
         box.innerHTML = `<div class="mini-done"><h2>Lanterns forged</h2>
@@ -714,6 +759,7 @@ export function openCove(host, island) {
       if (res && res.rewarded) {
         state.oil += 2;
         state.addReadiness(18);
+        noteQuest('chat');
         persist({ chats: 1 });
         sound.right(2);
         if (res.model && hasVoice(res.model)) voice.say(res.model);
@@ -1043,40 +1089,93 @@ export function openCove(host, island) {
       ctx.beginPath(); ctx.arc(player.target.x, player.target.y, 10 + Math.sin(time * 8) * 3, 0, Math.PI * 2); ctx.stroke();
     }
 
-    // Roaming NPCs
+    // Roaming NPCs (articulated storybook silhouettes, swinging lanterns & ambient IELTS quips)
     for (const n of npcs) {
-      const def = NPCS[n.id], bob = Math.abs(Math.sin(time * 5 + n.t)) * 3;
+      const def = NPCS[n.id], walkSwing = Math.sin(time * 5 + n.t), bob = Math.abs(walkSwing) * 2.8;
       const isNear = nearNpc && nearNpc.id === n.id;
+      const closeEnough = dist(player.x, player.y, n.x, n.y) < 165;
       ctx.save(); ctx.translate(n.x, n.y - bob);
-      ctx.fillStyle = 'rgba(20,34,56,.2)'; ctx.beginPath(); ctx.ellipse(0, 18 + bob, 13, 5, 0, 0, Math.PI * 2); ctx.fill();
+      // Warm handheld lantern aura on NPCs as dusk falls
+      const lg = ctx.createRadialGradient(13, 4, 2, 13, 4, 26 + nf * 24);
+      lg.addColorStop(0, `rgba(255,216,107,${(0.32 + nf * 0.42).toFixed(2)})`); lg.addColorStop(1, 'rgba(255,216,107,0)');
+      ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(13, 4, 26 + nf * 24, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(20,34,56,.26)'; ctx.beginPath(); ctx.ellipse(0, 20 + bob, 14, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+      // Animated legs
+      ctx.fillStyle = '#142238';
+      ctx.fillRect(-6, 13, 4.5, 6 + walkSwing * 2); ctx.fillRect(1.5, 13, 4.5, 6 - walkSwing * 2);
+      // Coat + gold anchor buttons
       ctx.fillStyle = def.color; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.roundRect(-11, -4, 22, 20, 6); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#f4cfa8'; ctx.beginPath(); ctx.arc(0, -13, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = def.hat; ctx.beginPath(); ctx.roundRect(-12, -24, 24, 7, 3); ctx.fill();
+      ctx.beginPath(); ctx.roundRect(-12, -5, 24, 21, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(-4, 2, 1.8, 0, Math.PI * 2); ctx.arc(4, 2, 1.8, 0, Math.PI * 2); ctx.arc(-4, 9, 1.8, 0, Math.PI * 2); ctx.arc(4, 9, 1.8, 0, Math.PI * 2); ctx.fill();
+      // Handheld brass lantern
+      ctx.strokeStyle = '#142238'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(11, -1); ctx.lineTo(14, 4); ctx.stroke();
+      ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(14, 7, 3.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      // Head & facial traits
+      ctx.fillStyle = '#f4cfa8'; ctx.beginPath(); ctx.arc(0, -14, 10.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      if (n.id === 'barnaby') {
+        ctx.fillStyle = '#e7edf4'; ctx.beginPath(); ctx.arc(0, -8, 8.5, 0.1, Math.PI - 0.1); ctx.fill();
+        ctx.fillStyle = '#1f3b5c'; ctx.beginPath(); ctx.roundRect(-13, -25, 26, 8, 3); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffd86b'; ctx.fillRect(-12, -19, 24, 2.5);
+      } else {
+        // Captain Pip tricorn hat
+        ctx.fillStyle = '#142238';
+        ctx.beginPath(); ctx.moveTo(-15, -19); ctx.lineTo(0, -30); ctx.lineTo(15, -19); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(0, -23, 2.5, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = '#142238'; ctx.beginPath(); ctx.arc(-3.5, -15, 1.5, 0, Math.PI * 2); ctx.arc(3.5, -15, 1.5, 0, Math.PI * 2); ctx.fill();
       // Name + talk badge
-      ctx.fillStyle = isNear ? '#bc2130' : '#142238';
-      ctx.beginPath(); ctx.roundRect(-36, -44, 72, 18, 9); ctx.fill();
+      ctx.fillStyle = isNear ? '#bc2130' : 'rgba(20,34,56,.92)';
+      ctx.beginPath(); ctx.roundRect(-40, -47, 80, 18, 9); ctx.fill();
       ctx.fillStyle = '#fff'; ctx.font = '700 10.5px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(isNear ? `${def.name} (T)` : def.name, 0, -35);
+      ctx.fillText(isNear ? `${def.name} (T)` : def.name, 0, -38);
+      // Ambient dry-British IELTS quip bubble when strolling nearby
+      if (closeEnough && !modal) {
+        const list = AMBIENT_QUIPS[n.id] || [];
+        const line = list[Math.floor(time / 6.5) % list.length];
+        if (line) {
+          ctx.font = '600 10.5px -apple-system, sans-serif';
+          const tw = Math.min(230, ctx.measureText(line).width + 18);
+          ctx.fillStyle = 'rgba(255,253,246,.95)'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.roundRect(-tw / 2, -74, tw, 22, 9); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#142238'; ctx.fillText(line, 0, -63, tw - 12);
+        }
+      }
       ctx.restore();
     }
 
-    // Player Sailor (+ Golden Star Crown aura when 12/12 stars collected)
-    const pbob = (Math.abs(player.vx) + Math.abs(player.vy) > 5) ? Math.abs(Math.sin(player.step * 10)) * 3.5 : 0;
+    // Player Sailor (animated stride, peacoat, red neckerchief, personal dynamic brass lantern + Star Crown)
+    const moving = Math.abs(player.vx) + Math.abs(player.vy) > 5;
+    const stride = moving ? Math.sin(player.step * 12) : 0;
+    const pbob = moving ? Math.abs(stride) * 3.5 : 0;
     ctx.save(); ctx.translate(player.x, player.y - pbob);
+    // Live personal lantern light pool illuminating the painted map around the sailor!
+    const plx = player.face * 15, ply = 5 + stride * 1.5;
+    const pg = ctx.createRadialGradient(plx, ply, 4, plx, ply, 46 + nf * 42);
+    pg.addColorStop(0, `rgba(255,216,107,${(0.28 + nf * 0.44).toFixed(2)})`); pg.addColorStop(1, 'rgba(255,216,107,0)');
+    ctx.fillStyle = pg; ctx.beginPath(); ctx.arc(plx, ply, 46 + nf * 42, 0, Math.PI * 2); ctx.fill();
     if (state.starCollector) {
-      ctx.strokeStyle = 'rgba(255,216,107,.65)'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(0, -4, 24 + Math.sin(time * 4) * 2, 0, Math.PI * 2); ctx.stroke();
-      drawStarShape(ctx, 0, -34, 6.5, 3, time * 1.4);
+      ctx.strokeStyle = 'rgba(255,216,107,.7)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, -4, 25 + Math.sin(time * 4) * 2, 0, Math.PI * 2); ctx.stroke();
+      drawStarShape(ctx, 0, -35, 6.5, 3, time * 1.4);
       ctx.fillStyle = '#ffd86b'; ctx.fill();
     }
-    ctx.fillStyle = 'rgba(20,34,56,.25)'; ctx.beginPath(); ctx.ellipse(0, 19 + pbob, 14, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(20,34,56,.28)'; ctx.beginPath(); ctx.ellipse(0, 21 + pbob, 15, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+    // Animated walking legs
+    ctx.fillStyle = '#142238';
+    ctx.fillRect(-6.5, 14, 5, 6.5 + stride * 3); ctx.fillRect(1.5, 14, 5, 6.5 - stride * 3);
+    // Peacoat & crimson scarf
     ctx.fillStyle = '#1d4f7a'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
-    ctx.beginPath(); ctx.roundRect(-12, -5, 24, 22, 7); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#f6d5b4'; ctx.beginPath(); ctx.arc(0, -14, 10.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(-11, -25, 22, 7, 3); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#bc2130'; ctx.fillRect(-11, -20, 22, 3);
-    ctx.fillStyle = '#142238'; ctx.beginPath(); ctx.arc(-3.5 + player.face * 1.5, -14, 1.6, 0, Math.PI * 2); ctx.arc(3.5 + player.face * 1.5, -14, 1.6, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(-13, -5, 26, 22, 8); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#bc2130'; ctx.beginPath(); ctx.roundRect(-9, -6, 18, 5, 2.5); ctx.fill();
+    ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(-4, 4, 1.7, 0, Math.PI * 2); ctx.arc(4, 4, 1.7, 0, Math.PI * 2); ctx.fill();
+    // Swinging handheld brass lantern
+    ctx.strokeStyle = '#142238'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(player.face * 12, -1); ctx.lineTo(plx, ply - 2); ctx.stroke();
+    ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(plx, ply + 1, 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Head & sailor cap
+    ctx.fillStyle = '#f6d5b4'; ctx.beginPath(); ctx.arc(0, -14, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(-11.5, -26, 23, 7.5, 3.5); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#bc2130'; ctx.fillRect(-11.5, -20.5, 23, 3);
+    ctx.fillStyle = '#142238'; ctx.beginPath(); ctx.arc(-3.5 + player.face * 1.5, -14, 1.7, 0, Math.PI * 2); ctx.arc(3.5 + player.face * 1.5, -14, 1.7, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
 
     // Sparks
@@ -1281,6 +1380,7 @@ export function openCove(host, island) {
     player.pending = null;
   });
   $('[data-do="talk"]').addEventListener('click', e => openNpcChat(e.currentTarget.dataset.npc));
+  $('[data-quests]').addEventListener('click', openQuestBoard);
   $('[data-leave]').addEventListener('click', () => leave('home'));
   $('[data-sail]').addEventListener('click', () => leave('sail'));
 
@@ -1335,5 +1435,5 @@ export function openCove(host, island) {
   updateActionButtons();
   last = performance.now();
   raf = requestAnimationFrame(loop);
-  window.__cove = { state, updateHud, openCargo, openForge, openKettle, openBeaconFinale, openNpcChat, doGarden, close: () => leave('home') };
+  window.__cove = { state, updateHud, openCargo, openForge, openKettle, openBeaconFinale, openNpcChat, openQuestBoard, doGarden, close: () => leave('home') };
 }

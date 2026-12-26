@@ -2,11 +2,12 @@
 // Player 1: A / S / D (or left touch pad) · Player 2: J / K / L (or right touch pad).
 import { ISLANDS, ITEMS } from './words.js';
 import { fill } from './rules.js';
-import { DuelMatch, MAX_HP, WINS_NEEDED } from './duel-rules.js';
+import { DuelMatch, RIVALS, MAX_HP, WINS_NEEDED } from './duel-rules.js';
 import { hasVoice } from './voice.js';
 import { el, esc, openSheet, cover, SPEAKER } from './dom.js';
 
 const P1_KEYS = { a: 0, s: 1, d: 2 };
+const P1_SOLO_KEYS = { a: 0, s: 1, d: 2, 1: 0, 2: 1, 3: 2 };
 const P2_KEYS = { j: 0, k: 1, l: 2 };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 let duelBgImg = null, duelBgReady = false;
@@ -20,9 +21,22 @@ function ensureDuelBg() {
 
 export function openDuelSetup(host) {
   const names = host.settings.duelNames || ['Captain 1', 'Captain 2'];
+  const lastMode = host.settings.duelMode || 'solo';
+  const lastRival = host.settings.duelRival || 'captain';
   const box = el(`<form class="setup">
-    <h2>IELTS Duel (2 Players)</h2>
-    <p class="means">Head-to-head vocabulary clash on one keyboard or smartboard. First to pick the right IELTS phrase strikes — 3 in a row unleashes a Band 9 Special!</p>
+    <h2>IELTS Duel Arena</h2>
+    <p class="means">Head-to-head vocabulary broadsides. Battle a Rival Captain solo or challenge a friend on one keyboard or smartboard — 3 hits in a row unleashes a Band 9 Special!</p>
+    <fieldset><legend>Mode</legend>
+      <div class="duel-mode-row">
+        <button type="button" class="plain" data-mode="solo" aria-pressed="${lastMode === 'solo'}">Solo vs Rival AI</button>
+        <button type="button" class="plain" data-mode="2p" aria-pressed="${lastMode === '2p'}">2 Players (Same Keyboard)</button>
+      </div>
+    </fieldset>
+    <fieldset data-solo-only ${lastMode === '2p' ? 'hidden' : ''}><legend>Choose your rival</legend>
+      <select id="duel-rival">
+        ${Object.values(RIVALS).map(r => `<option value="${r.id}" ${r.id === lastRival ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}
+      </select>
+    </fieldset>
     <fieldset><legend>Island</legend>
       <select id="duel-island">
         <option value="all">All eight islands (160 phrases)</option>
@@ -32,12 +46,23 @@ export function openDuelSetup(host) {
     <fieldset><legend>Captains</legend>
       <div class="names">
         <input id="duel-p1" value="${esc(names[0])}" maxlength="18" style="--team:#1c4d7a" aria-label="Player 1 name">
-        <input id="duel-p2" value="${esc(names[1])}" maxlength="18" style="--team:#bc2130" aria-label="Player 2 name">
+        <input id="duel-p2" value="${esc(names[1])}" maxlength="18" style="--team:#bc2130" aria-label="Player 2 name" ${lastMode === 'solo' ? 'hidden' : ''}>
       </div>
     </fieldset>
-    <p class="count" style="margin-top:.75rem">Keyboard: Player 1 uses <b>A / S / D</b> · Player 2 uses <b>J / K / L</b>. Touch/smartboard buttons work side by side.</p>
+    <p class="count" style="margin-top:.75rem" data-key-hint>${lastMode === 'solo' ? 'Keys: A / S / D or 1 / 2 / 3 (or tap cards). Beat the rival’s aiming bar!' : 'Keyboard: Player 1 uses A / S / D · Player 2 uses J / K / L.'}</p>
     <div class="row"><button type="submit" class="main" data-first>Start Duel</button></div>
   </form>`);
+  let mode = lastMode;
+  const setMode = m => {
+    mode = m;
+    box.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+    box.querySelector('[data-solo-only]').hidden = m !== 'solo';
+    box.querySelector('#duel-p2').hidden = m === 'solo';
+    box.querySelector('[data-key-hint]').textContent = m === 'solo'
+      ? 'Keys: A / S / D or 1 / 2 / 3 (or tap cards). Beat the rival’s aiming bar!'
+      : 'Keyboard: Player 1 uses A / S / D · Player 2 uses J / K / L.';
+  };
+  box.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
   const sheet = openSheet(box, { label: 'IELTS Duel setup' });
   box.addEventListener('submit', e => {
     e.preventDefault();
@@ -45,23 +70,27 @@ export function openDuelSetup(host) {
     const items = id === 'all' ? ITEMS : (ISLANDS.find(i => i.id === id) || ISLANDS[0]).items;
     const p1 = box.querySelector('#duel-p1').value.trim() || 'Captain 1';
     const p2 = box.querySelector('#duel-p2').value.trim() || 'Captain 2';
+    const rival = mode === 'solo' ? box.querySelector('#duel-rival').value : null;
     host.settings.duelNames = [p1, p2];
+    host.settings.duelMode = mode;
+    if (rival) host.settings.duelRival = rival;
     if (host.keepSettings) host.keepSettings();
     sheet.close();
-    openDuelArena(host, items, [p1, p2]);
+    openDuelArena(host, items, [p1, p2], { rival });
   });
 }
 
-export function openDuelArena(host, items, names) {
+export function openDuelArena(host, items, names, { rival = null } = {}) {
   ensureDuelBg();
   const { sound, voice } = host;
-  const match = new DuelMatch(items, { names });
-  const root = el(`<div class="duel-arena" lang="en">
+  const match = new DuelMatch(items, { names, rival });
+  const isSolo = !!match.rival;
+  const root = el(`<div class="duel-arena${isSolo ? ' is-solo' : ''}" lang="en">
     <div class="duel-top">
       <div class="duel-fighter is-p1">
         <div class="duel-fname"><b>${esc(match.fighters[0].name)}</b><span class="duel-pips" data-pips="0"></span></div>
         <div class="duel-hp"><i data-hp="0"></i></div>
-        <div class="duel-meta"><span data-combo="0"></span><span class="duel-keys-tag">A · S · D</span></div>
+        <div class="duel-meta"><span data-combo="0"></span><span class="duel-keys-tag">${isSolo ? 'A·S·D / 1·2·3' : 'A · S · D'}</span></div>
       </div>
       <div class="duel-clock-box">
         <span data-round>ROUND 1</span>
@@ -71,7 +100,7 @@ export function openDuelArena(host, items, names) {
       <div class="duel-fighter is-p2">
         <div class="duel-fname"><span class="duel-pips" data-pips="1"></span><b>${esc(match.fighters[1].name)}</b></div>
         <div class="duel-hp"><i data-hp="1"></i></div>
-        <div class="duel-meta"><span class="duel-keys-tag">J · K · L</span><span data-combo="1"></span></div>
+        <div class="duel-meta"><span class="duel-keys-tag">${isSolo ? 'RIVAL AI' : 'J · K · L'}</span><span data-combo="1"></span></div>
       </div>
     </div>
 
@@ -90,9 +119,15 @@ export function openDuelArena(host, items, names) {
       <div class="duel-pad is-p1" role="group" aria-label="${esc(match.fighters[0].name)} choices">
         ${['A', 'S', 'D'].map((k, i) => `<button type="button" data-p="0" data-c="${i}"><kbd>${k}</kbd><span></span></button>`).join('')}
       </div>
-      <div class="duel-pad is-p2" role="group" aria-label="${esc(match.fighters[1].name)} choices">
+      ${isSolo ? `<div class="duel-ai-box" aria-live="polite">
+        <img class="duel-ai-face" src="art/npc-${match.rival.portrait}.jpg" alt="" width="48" height="48">
+        <div class="duel-ai-info">
+          <div class="duel-ai-head"><b>${esc(match.rival.name)}</b><span data-ai-state>Aiming broadside…</span></div>
+          <div class="duel-ai-meter"><i data-ai-bar></i></div>
+        </div>
+      </div>` : `<div class="duel-pad is-p2" role="group" aria-label="${esc(match.fighters[1].name)} choices">
         ${['J', 'K', 'L'].map((k, i) => `<button type="button" data-p="1" data-c="${i}"><kbd>${k}</kbd><span></span></button>`).join('')}
-      </div>
+      </div>`}
     </div>
   </div>`);
 
@@ -173,11 +208,8 @@ export function openDuelArena(host, items, names) {
     });
   }
 
-  function handlePick(player, choice) {
-    if (done || pauseNext > 0) return;
-    const res = match.pick(player, choice);
+  function applyOutcome(res) {
     if (!res) return;
-
     if (res.type === 'hit') {
       if (!res.ko) { $('[data-banner]').hidden = true; bannerTimer = 0; }
       const att = anim[res.attacker], def = anim[res.defender];
@@ -190,7 +222,7 @@ export function openDuelArena(host, items, names) {
       launchShot(res.attacker, res.defender, res);
       addRing(fx, fy, res.special ? '#ffd86b' : '#ffffff', res.special ? 105 : 64);
       addSparks(fx, fy, res.special ? '#ffd86b' : res.attacker === 0 ? '#6ec6ff' : '#ff6b7a', res.special ? 46 : 26);
-      addSparks(fx, fy + 26, '#8b5e38', res.special ? 16 : 8); // flying timber splinters!
+      addSparks(fx, fy + 26, '#8b5e38', res.special ? 16 : 8);
       addFloat(fx, fy - 48, `${res.special ? 'BAND 9 SPECIAL! ' : res.counter ? 'COUNTER! ' : ''}-${res.dmg}`, res.special ? '#ffd86b' : '#fff');
       if (res.special && sound.bell) sound.bell();
       else sound.right(res.combo);
@@ -220,8 +252,18 @@ export function openDuelArena(host, items, names) {
     }
   }
 
+  function handlePick(player, choice) {
+    if (done || pauseNext > 0) return;
+    applyOutcome(match.pick(player, choice));
+  }
+
   function showVictory() {
     if (done) return;
+    if (host.save) {
+      host.save.cove = host.save.cove || {};
+      if (!isSolo || match.winner === 0) host.save.cove.duelWins = (host.save.cove.duelWins || 0) + 1;
+      if (host.keep) host.keep();
+    }
     const win = match.fighters[match.winner] || match.fighters[0];
     const [a, b] = match.fighters;
     const box = el(`<div class="mini-done">
@@ -234,7 +276,7 @@ export function openDuelArena(host, items, names) {
     box.querySelectorAll('[data-say]').forEach(btn => btn.addEventListener('click', () => voice.say(btn.dataset.say, true)));
     const sheet = openSheet(box, { label: 'Duel results', onClose: () => { if (!restarting) leave(); } });
     let restarting = false;
-    box.querySelector('[data-again]').addEventListener('click', () => { restarting = true; sheet.close(); leave(); openDuelArena(host, items, names); });
+    box.querySelector('[data-again]').addEventListener('click', () => { restarting = true; sheet.close(); leave(); openDuelArena(host, items, names, { rival }); });
     box.querySelector('[data-back]').addEventListener('click', () => sheet.close());
   }
 
@@ -278,13 +320,25 @@ export function openDuelArena(host, items, names) {
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.roundRect(dir > 0 ? 18 : -18 - w, -26, w, 40, 20); ctx.fill();
     }
-    // Coat & body
+    // Coat & flowing scarf + articulated cutlass arm
+    const capeWave = Math.sin(time * 7 + i) * 5;
+    ctx.fillStyle = i === 0 ? '#ffd86b' : '#2c4a6e';
+    ctx.beginPath(); ctx.moveTo(-dir * 16, -20); ctx.quadraticCurveTo(-dir * 34, -14 + capeWave, -dir * 42, -2 + capeWave); ctx.lineTo(-dir * 18, -6); ctx.closePath(); ctx.fill();
     ctx.fillStyle = f.hurt > 0.5 ? '#fff' : i === 0 ? '#1c4d7a' : '#bc2130';
     ctx.strokeStyle = '#142238'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.roundRect(-20, -24, 40, 48, 12); ctx.fill(); ctx.stroke();
+    // Brass buttons + belt sash
     ctx.fillStyle = '#ffd86b'; ctx.fillRect(-18, -2, 36, 7);
-    // Head & hat
+    ctx.beginPath(); ctx.arc(dir * 6, -13, 2.5, 0, Math.PI * 2); ctx.arc(dir * 6, 11, 2.5, 0, Math.PI * 2); ctx.fill();
+    // Raised weapon/lantern arm
+    ctx.strokeStyle = '#142238'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(dir * 16, -10); ctx.lineTo(dir * (28 + f.lunge * 12), -16 - f.lunge * 10); ctx.stroke();
+    ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(dir * (30 + f.lunge * 12), -17 - f.lunge * 10, 5.5, 0, Math.PI * 2); ctx.fill();
+    // Head, beard/portrait trait & hat
     ctx.fillStyle = '#f5d2b0'; ctx.beginPath(); ctx.arc(0, -40, 17, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (i === 1 && match.rival && match.rival.portrait === 'barnaby') {
+      ctx.fillStyle = '#e5e9f0'; ctx.beginPath(); ctx.arc(0, -30, 13, 0.1, Math.PI - 0.1); ctx.fill();
+    }
     ctx.fillStyle = '#142238';
     ctx.beginPath(); ctx.arc(dir * 5, -41, 2.2, 0, Math.PI * 2); ctx.arc(dir * 11, -41, 2.2, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = i === 0 ? '#142238' : '#7a121d';
@@ -418,6 +472,13 @@ export function openDuelArena(host, items, names) {
       const afterLock = [match.fighters[0].lock > 0, match.fighters[1].lock > 0];
       if (beforeLock[0] !== afterLock[0] || beforeLock[1] !== afterLock[1]) syncPrompt();
       $('[data-clock]').textContent = String(Math.ceil(match.clock));
+      if (isSolo) {
+        const aiBar = $('[data-ai-bar]'), aiState = $('[data-ai-state]');
+        if (aiBar) aiBar.style.width = `${Math.round(match.aiProgress * 100)}%`;
+        if (aiState) aiState.textContent = match.promptTried[1] ? 'GUARD OPEN — COUNTER!' : match.aiProgress > 0.72 ? 'FIRING SOON!' : 'Aiming broadside…';
+        const aiRes = match.stepAI(dt);
+        if (aiRes) applyOutcome(aiRes);
+      }
       if (ev) {
         if (ev.type === 'sudden-death') { showBanner('SUDDEN DEATH! +15s', 1.6); if (sound.bell) sound.bell(); }
         else if (ev.type === 'timeout') {
@@ -440,8 +501,9 @@ export function openDuelArena(host, items, names) {
     if (done || e.metaKey || e.ctrlKey || e.altKey || e.repeat || document.querySelector('.veil')) return;
     if (e.key === 'Escape') { e.preventDefault(); return leave(); }
     const k = e.key.toLowerCase();
-    if (k in P1_KEYS) { e.preventDefault(); handlePick(0, P1_KEYS[k]); }
-    else if (k in P2_KEYS) { e.preventDefault(); handlePick(1, P2_KEYS[k]); }
+    const p1Map = isSolo ? P1_SOLO_KEYS : P1_KEYS;
+    if (k in p1Map) { e.preventDefault(); handlePick(0, p1Map[k]); }
+    else if (!isSolo && k in P2_KEYS) { e.preventDefault(); handlePick(1, P2_KEYS[k]); }
   }
   addEventListener('keydown', onKey);
 

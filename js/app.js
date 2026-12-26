@@ -80,8 +80,45 @@ function openHelp() {
     <p>On a computer, use 1, 2, 3 or the arrow keys, and Enter to sail. Your progress is kept on this device only.</p></div>`);
   openSheet(box, { label: 'How to play' });
 }
+function openPassport() {
+  const cove = save.cove || {};
+  const totalLit = ITEMS.filter(i => isLit(save, i.id)).length;
+  const totalStars = ISLANDS.reduce((sum, isl) => sum + ((cove.stars && Array.isArray(cove.stars[isl.id])) ? cove.stars[isl.id].length : 0), 0);
+  const beacons = ISLANDS.filter(isl => cove.beacons && cove.beacons[isl.id]).length;
+  const duelWins = Number(cove.duelWins) || 0;
+  const streak = Number(cove.dailyStreak) || 0;
+  const box = el(`<div class="passport">
+    <h2>Voyage Passport</h2>
+    <p class="means">Your mastery stamps across all eight IELTS islands, coves and duels.</p>
+    <dl class="pass-stats">
+      <div><dt>Lanterns</dt><dd>${totalLit}/160</dd></div>
+      <div><dt>Cove stars</dt><dd>★ ${totalStars}/96</dd></div>
+      <div><dt>Beacons</dt><dd>${beacons}/8</dd></div>
+      <div><dt>Duel wins</dt><dd>${duelWins}</dd></div>
+      <div><dt>Quest streak</dt><dd>${streak}d</dd></div>
+    </dl>
+    <div class="pass-grid">${ISLANDS.map(isl => {
+      const lit = litOn(save, isl);
+      const stars = (cove.stars && Array.isArray(cove.stars[isl.id])) ? cove.stars[isl.id].length : 0;
+      const beacon = !!(cove.beacons && cove.beacons[isl.id]);
+      return `<button type="button" class="pass-card${lit === 20 ? ' is-mastered' : ''}" data-island="${esc(isl.id)}">
+        <b>${esc(isl.name)}</b>
+        <span class="pass-bar"><i style="width:${Math.round((lit / 20) * 100)}%"></i></span>
+        <small>${lit}/20 lanterns · ★ ${stars}/12${beacon ? ' · Beacon' : ''}</small>
+      </button>`;
+    }).join('')}</div>
+  </div>`);
+  const s = openSheet(box, { label: 'Voyage Passport', wide: true });
+  box.querySelectorAll('[data-island]').forEach(b => b.addEventListener('click', () => {
+    const isl = ISLANDS.find(x => x.id === b.dataset.island);
+    s.close();
+    if (isl) openIsland(isl);
+  }));
+}
+
 $('to-cove').addEventListener('click', () => visitCove(nextIsland()));
 $('to-duel').addEventListener('click', () => openDuelSetup(host));
+$('to-passport').addEventListener('click', openPassport);
 $('to-help').addEventListener('click', openHelp);
 $('to-sound').addEventListener('click', () => { const box = el('<div><h2>Sound</h2></div>'); box.append(soundSwitches(host)); openSheet(box, { label: 'Sound' }); });
 $('to-race').addEventListener('click', () => openRaceSetup(host));
