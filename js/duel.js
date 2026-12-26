@@ -10,6 +10,7 @@ const P1_KEYS = { a: 0, s: 1, d: 2 };
 const P1_SOLO_KEYS = { a: 0, s: 1, d: 2, 1: 0, 2: 1, 3: 2 };
 const P2_KEYS = { j: 0, k: 1, l: 2 };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 let duelBgImg = null, duelBgReady = false;
 function ensureDuelBg() {
   if (duelBgImg) return;
@@ -141,13 +142,14 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
 
   if (sound && sound.start) { sound.start(); sound.energy(0.68); }
 
-  let done = false, raf = 0, last = 0, time = 0, pauseNext = 0, shake = 0, hitStop = 0, bannerTimer = 1.4;
+  let done = false, raf = 0, last = 0, time = 0, pauseNext = 0, shake = 0, hitStop = 0, bannerTimer = 1.4, victoryTimer = 0;
+  let stormFlash = 0, stormNext = 0.45;
   let seenPrompt = null, lastPrompt = null, wrongPicks = [new Set(), new Set()];
   const anim = [
     { x: 230, baseX: 230, lunge: 0, hurt: 0, knock: 0, special: 0, flash: 0, flashSpecial: false, ko: false },
     { x: 670, baseX: 670, lunge: 0, hurt: 0, knock: 0, special: 0, flash: 0, flashSpecial: false, ko: false },
   ];
-  const sparks = [], floats = [], shots = [], rings = [], smokes = [];
+  const sparks = [], floats = [], shots = [], rings = [], smokes = [], confetti = [], stormBolts = [];
 
   const addSparks = (x, y, color, count = 22) => {
     for (let i = 0; i < count; i++) {
@@ -155,9 +157,79 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       sparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 50, life: 0.65, max: 0.65, color });
     }
   };
+  const addCritStreaks = (x, y, count = 20) => {
+    const palette = ['#7ef6ff', '#ffd86b', '#fff7d6'];
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+      const sp = 210 + Math.random() * 240;
+      sparks.push({
+        x, y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp - 35,
+        life: 0.42 + Math.random() * 0.16,
+        max: 0.58,
+        color: palette[i % palette.length],
+        streak: true,
+        w: 2.6 + Math.random() * 1.6,
+      });
+    }
+  };
   const addFloat = (x, y, text, color) => floats.push({ x, y, text, color, life: 1.05, max: 1.05 });
-  const addRing = (x, y, color, maxR = 72) => rings.push({ x, y, color, r: 10, maxR, life: 0.34, max: 0.34 });
-  const launchShot = (fromIdx, toIdx, { special, counter }) => {
+  const addRing = (x, y, color, maxR = 72, width = 4, life = 0.34) => rings.push({ x, y, color, r: 10, maxR, width, life, max: life });
+  const spawnLightningBolt = () => {
+    const sx = 120 + Math.random() * 660;
+    const pts = [{ x: sx, y: 26 + Math.random() * 20 }];
+    let cx = sx, cy = pts[0].y;
+    const endY = 175 + Math.random() * 55;
+    const branches = [];
+    while (cy < endY) {
+      cx += (Math.random() - 0.5) * 38;
+      cy += 18 + Math.random() * 22;
+      pts.push({ x: cx, y: Math.min(cy, endY) });
+      if (branches.length < 2 && cy > 70 && cy < 165 && Math.random() < 0.35) {
+        const bDir = Math.random() < 0.5 ? -1 : 1;
+        const bx1 = cx + bDir * (14 + Math.random() * 18), by1 = cy + 16 + Math.random() * 14;
+        const bx2 = bx1 + bDir * (12 + Math.random() * 16), by2 = by1 + 14 + Math.random() * 16;
+        branches.push([{ x: cx, y: cy }, { x: bx1, y: by1 }, { x: bx2, y: by2 }]);
+      }
+    }
+    const life = 0.24 + Math.random() * 0.12;
+    stormBolts.push({ pts, branches, life, max: life, seed: Math.random() * 20 });
+    stormFlash = Math.min(0.5, stormFlash + 0.26 + Math.random() * 0.16);
+  };
+  const launchVictoryConfetti = winnerIdx => {
+    if (reduced()) return;
+    const team = winnerIdx === 1
+      ? ['#ff6b7a', '#ff99a4', '#e03547']
+      : ['#6ec6ff', '#a8deff', '#2d8ee0'];
+    const colors = ['#ffd86b', '#fff3be', '#f5b530', ...team];
+    const origins = [
+      { x: anim[winnerIdx === 1 ? 1 : 0].baseX, y: 170, spread: 190 },
+      { x: 450, y: 135, spread: 340 },
+    ];
+    for (const o of origins) {
+      for (let i = 0; i < 34; i++) {
+        const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.9;
+        const sp = 140 + Math.random() * 250;
+        const life = 1.9 + Math.random() * 1.1;
+        confetti.push({
+          x: o.x + (Math.random() - 0.5) * 44,
+          y: o.y + (Math.random() - 0.5) * 18,
+          vx: Math.cos(angle) * sp + (Math.random() - 0.5) * o.spread * 0.35,
+          vy: Math.sin(angle) * sp - 40,
+          w: 6 + Math.random() * 5,
+          h: 3.5 + Math.random() * 3.5,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 12,
+          flutter: Math.random() * Math.PI * 2,
+          color: colors[i % colors.length],
+          life,
+          max: life,
+        });
+      }
+    }
+  };
+  const launchShot = (fromIdx, toIdx, { special, counter, crit }) => {
     const dir = fromIdx === 0 ? 1 : -1;
     const sx = anim[fromIdx].baseX + dir * 48, ex = anim[toIdx].baseX;
     anim[fromIdx].flash = 1;
@@ -178,7 +250,7 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       shots.push({
         sx, sy: 214 - k * 9, ex, ey: 184, t: -k * 0.045, dur: 0.17,
         arc: special ? 68 + k * 18 : 54,
-        color: special ? '#ffd86b' : counter ? '#6ee7b7' : fromIdx === 0 ? '#6ec6ff' : '#ff6b7a',
+        color: special ? '#ffd86b' : crit ? '#7ef6ff' : counter ? '#6ee7b7' : fromIdx === 0 ? '#6ec6ff' : '#ff6b7a',
         r: special ? 10 : 7.5,
       });
     }
@@ -192,7 +264,8 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
   }
 
   function syncHud() {
-    $('[data-round]').textContent = `ROUND ${match.round}`;
+    root.classList.toggle('is-sudden', !!match.suddenDeath);
+    $('[data-round]').textContent = match.suddenDeath ? 'SUDDEN DEATH' : `ROUND ${match.round}`;
     $('[data-clock]').textContent = String(Math.ceil(match.clock));
     for (const i of [0, 1]) {
       const f = match.fighters[i];
@@ -257,14 +330,25 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       def.hurt = 1;
       def.knock = res.special ? 1.35 : 1;
       if (res.special) att.special = 1;
-      hitStop = res.special ? 0.085 : 0.055;
-      shake = res.special ? 16 : 8;
+      hitStop = reduced() ? 0 : (res.special ? 0.085 : res.crit ? 0.068 : 0.055);
+      shake = reduced() ? 0 : (res.special ? (res.crit ? 19 : 16) : res.crit ? 11 : 8);
       const fx = def.baseX, fy = 176;
       launchShot(res.attacker, res.defender, res);
       addRing(fx, fy, res.special ? '#ffd86b' : '#ffffff', res.special ? 105 : 64);
+      if (res.crit) {
+        addRing(fx, fy, '#7ef6ff', res.special ? 136 : 98, 5, 0.28);
+        addRing(fx, fy, '#fff6cc', res.special ? 84 : 56, 2.8, 0.2);
+        addCritStreaks(fx, fy, res.special ? 26 : 18);
+      }
       addSparks(fx, fy, res.special ? '#ffd86b' : res.attacker === 0 ? '#6ec6ff' : '#ff6b7a', res.special ? 46 : 26);
       addSparks(fx, fy + 26, '#8b5e38', res.special ? 16 : 8);
-      addFloat(fx, fy - 48, `${res.special ? 'BAND 9 SPECIAL! ' : res.counter ? 'COUNTER! ' : ''}-${res.dmg}`, res.special ? '#ffd86b' : '#fff');
+      const tag = res.special && res.crit ? 'BAND 9 CRIT! '
+        : res.special ? 'BAND 9 SPECIAL! '
+        : res.crit ? 'QUICK DRAW! '
+        : res.counter ? 'COUNTER! '
+        : '';
+      const floatColor = res.special ? '#ffd86b' : res.crit ? '#7ef6ff' : '#fff';
+      addFloat(fx, fy - 48, `${tag}-${res.dmg}`, floatColor);
       if (res.special && sound.bell) sound.bell();
       else sound.right(res.combo);
       const spoken = res.kind === 'sentence' ? fill(res.item.s, res.item.p) : res.item.p;
@@ -285,7 +369,7 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       syncHud();
       syncPrompt();
       markChoiceButtons(winIdx);
-      if (res.matchWinner >= 0) setTimeout(showVictory, 1900);
+      if (res.matchWinner >= 0) victoryTimer = setTimeout(showVictory, 1900);
     } else if (res.type === 'miss') {
       if (pickPlayer === res.player && pickChoice >= 0) wrongPicks[res.player].add(pickChoice);
       else if (typeof res.choice === 'number') wrongPicks[res.player].add(res.choice);
@@ -314,6 +398,7 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
 
   function showVictory() {
     if (done) return;
+    launchVictoryConfetti(match.winner);
     if (host.save) {
       host.save.cove = host.save.cove || {};
       if (!isSolo || match.winner === 0) {
@@ -328,11 +413,18 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     }
     const win = match.fighters[match.winner] || match.fighters[0];
     const [a, b] = match.fighters;
+    const focus = isSolo ? a : win;
+    const accuracy = focus.attempts > 0 ? Math.round((focus.hits / focus.attempts) * 100) : 0;
     const box = el(`<div class="mini-done">
       <h2>${esc(win.name)} wins the Duel!</h2>
+      <dl class="duel-stats pass-stats" aria-label="${esc(focus.name)} duel stats">
+        <div><dt>Accuracy</dt><dd>${accuracy}%</dd></div>
+        <div><dt>Quick-Draw Crits</dt><dd>${focus.crits}</dd></div>
+        <div><dt>Best Combo</dt><dd>${focus.bestCombo}×</dd></div>
+      </dl>
       <p class="means">${esc(a.name)}: ${a.wins} rounds · ${a.hits} hits · best ${a.bestCombo}× combo (${a.specials} specials)<br>
       ${esc(b.name)}: ${b.wins} rounds · ${b.hits} hits · best ${b.bestCombo}× combo (${b.specials} specials)</p>
-      ${match.missed.length ? `<h3>Phrases to review</h3><ul class="caught">${match.missed.slice(0, 6).map(i => `<li><span><b>${esc(i.p)}</b> — ${esc(i.def)}</span>${hasVoice(i.p) ? `<button type="button" class="quiet" data-say="${esc(i.p)}">${SPEAKER}</button>` : ''}</li>`).join('')}</ul>` : '<p class="mini-reward">Flawless vocabulary accuracy!</p>'}
+      ${match.missed.length ? `<h3>Phrases to review</h3><ul class="caught">${match.missed.slice(0, 6).map(i => `<li><span><b>${esc(i.p)}</b> — ${esc(i.def)}</span>${hasVoice(i.p) ? `<button type="button" class="quiet" data-say="${esc(i.p)}" aria-label="Listen to ${esc(i.p)}">${SPEAKER}</button>` : ''}</li>`).join('')}</ul>` : '<p class="mini-reward">Flawless vocabulary accuracy!</p>'}
       <div class="row"><button type="button" class="main" data-first data-again>Rematch</button><button type="button" class="plain" data-back>Back to chart</button></div>
     </div>`);
     box.querySelectorAll('[data-say]').forEach(btn => btn.addEventListener('click', () => voice.say(btn.dataset.say, true)));
@@ -503,23 +595,94 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
   function drawArena() {
     ctx.save();
     if (shake > 0.2) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
-    // Starry moonlit harbor sky with subtle illustrated reunion beacon backdrop
+    const sudden = !!match.suddenDeath;
+    const isReduced = reduced();
+    // Starry moonlit harbor sky with subtle illustrated reunion beacon backdrop (or Sudden-Death storm sky)
     const sky = ctx.createLinearGradient(0, 0, 0, 320);
-    sky.addColorStop(0, '#0d1a33'); sky.addColorStop(0.62, '#1f3e63'); sky.addColorStop(1, '#102b46');
+    if (sudden) {
+      sky.addColorStop(0, '#070d1c'); sky.addColorStop(0.58, '#13213c'); sky.addColorStop(1, '#0b182d');
+    } else {
+      sky.addColorStop(0, '#0d1a33'); sky.addColorStop(0.62, '#1f3e63'); sky.addColorStop(1, '#102b46');
+    }
     ctx.fillStyle = sky; ctx.fillRect(0, 0, 900, 320);
     if (duelBgReady) {
-      ctx.save(); ctx.globalAlpha = 0.28;
+      ctx.save(); ctx.globalAlpha = sudden ? 0.18 : 0.28;
       ctx.drawImage(duelBgImg, 0, -40, 900, 506);
       ctx.restore();
       const veil = ctx.createLinearGradient(0, 0, 0, 320);
-      veil.addColorStop(0, 'rgba(13,26,51,.55)'); veil.addColorStop(1, 'rgba(14,32,56,.45)');
+      veil.addColorStop(0, sudden ? 'rgba(6,11,24,.72)' : 'rgba(13,26,51,.55)');
+      veil.addColorStop(1, sudden ? 'rgba(9,20,38,.62)' : 'rgba(14,32,56,.45)');
       ctx.fillStyle = veil; ctx.fillRect(0, 0, 900, 320);
     }
-    ctx.fillStyle = 'rgba(255,246,214,.75)';
+    ctx.fillStyle = sudden ? 'rgba(205,224,255,.28)' : 'rgba(255,246,214,.75)';
     for (let i = 0; i < 24; i++) ctx.fillRect((i * 117) % 880 + 10, 14 + (i * 41) % 130, 2.2, 2.2);
     // Moon glow
-    ctx.fillStyle = 'rgba(255,232,168,.16)'; ctx.beginPath(); ctx.arc(450, 74, 58, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#fff3cf'; ctx.beginPath(); ctx.arc(450, 74, 22, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = sudden ? 'rgba(175,205,245,.12)' : 'rgba(255,232,168,.16)';
+    ctx.beginPath(); ctx.arc(450, 74, 58, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = sudden ? 'rgba(220,234,255,.55)' : '#fff3cf';
+    ctx.beginPath(); ctx.arc(450, 74, 22, 0, Math.PI * 2); ctx.fill();
+    // Sudden-Death storm: distant flickering lightning arcs & darker dramatic storm clouds
+    if (sudden) {
+      if (!isReduced && stormFlash > 0.01) {
+        const fg = ctx.createRadialGradient(450, 72, 20, 450, 90, 440);
+        fg.addColorStop(0, `rgba(170,222,255,${(stormFlash * 0.45).toFixed(3)})`);
+        fg.addColorStop(1, 'rgba(120,175,255,0)');
+        ctx.fillStyle = fg;
+        ctx.fillRect(0, 0, 900, 250);
+      } else if (isReduced) {
+        const cg = ctx.createLinearGradient(0, 30, 0, 185);
+        cg.addColorStop(0, 'rgba(110,165,230,.12)');
+        cg.addColorStop(1, 'rgba(110,165,230,0)');
+        ctx.fillStyle = cg;
+        ctx.fillRect(0, 30, 900, 155);
+      }
+      if (!isReduced) {
+        for (const b of stormBolts) {
+          const p = clamp(b.life / b.max, 0, 1);
+          const flick = 0.5 + 0.5 * Math.sin(time * 58 + b.seed);
+          const alpha = clamp(p * (0.45 + 0.55 * flick), 0, 1);
+          const trace = pts => {
+            ctx.beginPath();
+            ctx.moveTo(pts[0].x, pts[0].y);
+            for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k].x, pts[k].y);
+            ctx.stroke();
+          };
+          ctx.save();
+          ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+          ctx.globalAlpha = alpha * 0.55;
+          ctx.strokeStyle = '#7ed3ff'; ctx.lineWidth = 6;
+          trace(b.pts);
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = '#eef8ff'; ctx.lineWidth = 2;
+          trace(b.pts);
+          ctx.lineWidth = 1.3;
+          ctx.globalAlpha = alpha * 0.78;
+          for (const br of b.branches) trace(br);
+          ctx.restore();
+        }
+      }
+      const drift = isReduced ? 0 : time * 11;
+      const clouds = [
+        { x: 60, y: 36, rx: 135, ry: 44, c: '#0d1629' },
+        { x: 240, y: 48, rx: 165, ry: 50, c: '#121f38' },
+        { x: 460, y: 34, rx: 185, ry: 54, c: '#0b1426' },
+        { x: 680, y: 46, rx: 165, ry: 48, c: '#13223d' },
+        { x: 860, y: 38, rx: 145, ry: 44, c: '#0e182d' },
+      ];
+      for (let ci = 0; ci < clouds.length; ci++) {
+        const cl = clouds[ci];
+        const cx = ((cl.x + drift * (ci % 2 === 0 ? 1 : 0.65) + 180) % 1260) - 180;
+        ctx.fillStyle = cl.c;
+        ctx.beginPath(); ctx.ellipse(cx, cl.y, cl.rx, cl.ry, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(cx - cl.rx * 0.45, cl.y + 12, cl.rx * 0.62, cl.ry * 0.65, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(cx + cl.rx * 0.48, cl.y + 10, cl.rx * 0.58, cl.ry * 0.62, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = `rgba(145,198,255,${(!isReduced && stormFlash > 0.02 ? 0.16 + stormFlash * 0.45 : 0.14).toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(cx, cl.y + cl.ry * 0.55, cl.rx * 0.72, cl.ry * 0.25, 0, 0.15, Math.PI - 0.15);
+        ctx.stroke();
+      }
+    }
     // Rolling moonlit harbour swells between the two ships
     ctx.fillStyle = '#0f3654'; ctx.fillRect(0, 246, 900, 74);
     ctx.strokeStyle = 'rgba(160,220,245,.32)'; ctx.lineWidth = 2.5;
@@ -559,21 +722,44 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       ctx.fillStyle = '#fff';
       ctx.beginPath(); ctx.arc(px - 2, py - 2, sh.r * 0.42, 0, Math.PI * 2); ctx.fill();
     }
-    // Hit impact shockwave rings
+    // Hit impact shockwave & crit flash rings
     for (const rg of rings) {
       ctx.globalAlpha = clamp(rg.life / rg.max, 0, 1);
-      ctx.strokeStyle = rg.color; ctx.lineWidth = 4;
+      ctx.strokeStyle = rg.color; ctx.lineWidth = rg.width || 4;
       ctx.beginPath(); ctx.arc(rg.x, rg.y, rg.r, 0, Math.PI * 2); ctx.stroke();
     }
     ctx.globalAlpha = 1;
     for (const s of sparks) {
       ctx.globalAlpha = clamp(s.life / s.max, 0, 1);
-      ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(s.x, s.y, 4.5, 0, Math.PI * 2); ctx.fill();
+      if (s.streak) {
+        ctx.strokeStyle = s.color; ctx.lineWidth = s.w || 3; ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(s.x - s.vx * 0.045, s.y - s.vy * 0.045);
+        ctx.lineTo(s.x, s.y);
+        ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(s.x, s.y, 2.2, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(s.x, s.y, 4.5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    for (const c of confetti) {
+      ctx.save();
+      ctx.globalAlpha = clamp(c.life / Math.min(0.65, c.max), 0, 1);
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.rot);
+      const tumble = 0.28 + 0.72 * Math.abs(Math.cos(c.rot * 1.4));
+      ctx.fillStyle = c.color;
+      ctx.fillRect(-c.w * 0.5, -c.h * tumble * 0.5, c.w, c.h * tumble);
+      ctx.restore();
     }
     ctx.globalAlpha = 1;
     for (const fl of floats) {
       ctx.globalAlpha = clamp(fl.life / fl.max, 0, 1);
-      ctx.fillStyle = fl.color; ctx.font = '800 22px -apple-system, sans-serif'; ctx.textAlign = 'center';
+      ctx.font = '800 22px -apple-system, sans-serif'; ctx.textAlign = 'center';
+      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(10,20,38,.82)'; ctx.lineJoin = 'round';
+      ctx.strokeText(fl.text, fl.x, fl.y);
+      ctx.fillStyle = fl.color;
       ctx.fillText(fl.text, fl.x, fl.y);
     }
     ctx.globalAlpha = 1;
@@ -601,8 +787,36 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     for (let i = smokes.length - 1; i >= 0; i--) { const sm = smokes[i]; sm.x += sm.vx * dt; sm.y += sm.vy * dt; sm.r += dt * 7; sm.life -= dt; if (sm.life <= 0) smokes.splice(i, 1); }
     for (let i = shots.length - 1; i >= 0; i--) { const sh = shots[i]; sh.t += dt; if (sh.t >= sh.dur) shots.splice(i, 1); }
     for (let i = rings.length - 1; i >= 0; i--) { const rg = rings[i]; rg.life -= dt; rg.r = 10 + (1 - rg.life / rg.max) * rg.maxR; if (rg.life <= 0) rings.splice(i, 1); }
-    for (let i = sparks.length - 1; i >= 0; i--) { const s = sparks[i]; s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 260 * dt; s.life -= dt; if (s.life <= 0) sparks.splice(i, 1); }
+    for (let i = sparks.length - 1; i >= 0; i--) { const s = sparks[i]; s.x += s.vx * dt; s.y += s.vy * dt; s.vy += (s.streak ? 110 : 260) * dt; s.life -= dt; if (s.life <= 0) sparks.splice(i, 1); }
+    for (let i = confetti.length - 1; i >= 0; i--) {
+      const c = confetti[i];
+      c.vx *= Math.exp(-dt * 1.15);
+      c.vy += 210 * dt;
+      c.x += (c.vx + Math.sin(time * 8 + c.flutter) * 32) * dt;
+      c.y += c.vy * dt;
+      c.rot += c.vrot * dt;
+      c.life -= dt;
+      if (c.life <= 0 || c.y > 340) confetti.splice(i, 1);
+    }
     for (let i = floats.length - 1; i >= 0; i--) { const fl = floats[i]; fl.y -= 42 * dt; fl.life -= dt; if (fl.life <= 0) floats.splice(i, 1); }
+    const sudden = !!match.suddenDeath;
+    if (root.classList.contains('is-sudden') !== sudden) root.classList.toggle('is-sudden', sudden);
+    if (sudden && !reduced()) {
+      stormFlash = Math.max(0, stormFlash - dt * 1.9);
+      stormNext -= dt;
+      if (stormNext <= 0) {
+        spawnLightningBolt();
+        stormNext = 1.35 + Math.random() * 2.1;
+      }
+      for (let i = stormBolts.length - 1; i >= 0; i--) {
+        stormBolts[i].life -= dt;
+        if (stormBolts[i].life <= 0) stormBolts.splice(i, 1);
+      }
+    } else if (!sudden && (stormFlash > 0 || stormBolts.length)) {
+      stormFlash = 0;
+      stormBolts.length = 0;
+      stormNext = 0.45;
+    }
 
     if (pauseNext > 0) {
       pauseNext -= dt;
@@ -630,12 +844,17 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
         if (aiRes) applyOutcome(aiRes);
       }
       if (ev) {
-        if (ev.type === 'sudden-death') { showBanner('SUDDEN DEATH! +15s', 1.6); if (sound.bell) sound.bell(); }
+        if (ev.type === 'sudden-death') {
+          root.classList.toggle('is-sudden', !!match.suddenDeath);
+          if (!reduced()) { spawnLightningBolt(); stormNext = 1.5; }
+          showBanner('SUDDEN DEATH! +15s', 1.6);
+          if (sound.bell) sound.bell();
+        }
         else if (ev.type === 'timeout') {
           if (sound.horn) sound.horn();
           showBanner(ev.matchWinner >= 0 ? `TIME! ${match.fighters[ev.matchWinner].name.toUpperCase()} WINS!` : `TIME! ${match.fighters[ev.winner].name.toUpperCase()} TAKES ROUND ${match.round}`, 2.1);
           pauseNext = 2.0; syncHud(); syncPrompt();
-          if (ev.matchWinner >= 0) setTimeout(showVictory, 1900);
+          if (ev.matchWinner >= 0) victoryTimer = setTimeout(showVictory, 1900);
         }
       }
     }
@@ -659,7 +878,7 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
 
   function leave() {
     if (done) return;
-    done = true; cancelAnimationFrame(raf); removeEventListener('keydown', onKey);
+    done = true; cancelAnimationFrame(raf); clearTimeout(victoryTimer); removeEventListener('keydown', onKey);
     voice.hush(); sound.stop(); root.remove(); stage.hidden = true; document.body.classList.remove('at-sea'); cover();
     delete window.__duel;
     host.closed('home', { island: ISLANDS[0], review: false });

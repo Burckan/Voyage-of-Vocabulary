@@ -44,6 +44,34 @@ const BLOSSOM_CLUSTERS = [
   { x: 422, y: 212, c: '#ffffff' }, { x: 538, y: 212, c: '#f79aa1' },
   { x: 416, y: 432, c: '#ffd86b' }, { x: 544, y: 432, c: '#9be7c4' },
 ];
+const SHORELINE_FOAM = [
+  { x: 322, y: 84, len: 24, angle: -0.28, nx: -0.27, ny: -0.96, phase: 0.2 },
+  { x: 416, y: 66, len: 26, angle: 0.08, nx: 0.08, ny: -1.0, phase: 1.3 },
+  { x: 516, y: 84, len: 24, angle: 0.14, nx: 0.14, ny: -0.99, phase: 2.4 },
+  { x: 608, y: 84, len: 22, angle: -0.18, nx: -0.18, ny: -0.98, phase: 3.5 },
+  { x: 826, y: 128, len: 22, angle: 0.85, nx: 0.75, ny: -0.66, phase: 0.9 },
+  { x: 864, y: 236, len: 22, angle: 1.52, nx: 1.0, ny: 0.05, phase: 2.1 },
+  { x: 860, y: 326, len: 24, angle: 1.48, nx: 0.99, ny: 0.09, phase: 3.2 },
+  { x: 896, y: 422, len: 24, angle: 1.65, nx: 0.99, ny: 0.08, phase: 4.3 },
+  { x: 862, y: 518, len: 24, angle: 2.28, nx: 0.76, ny: 0.65, phase: 5.1 },
+  { x: 758, y: 578, len: 26, angle: 2.86, nx: 0.28, ny: 0.96, phase: 0.6 },
+  { x: 638, y: 568, len: 24, angle: 3.1, nx: 0.04, ny: 1.0, phase: 1.8 },
+  { x: 522, y: 594, len: 26, angle: 3.16, nx: -0.02, ny: 1.0, phase: 2.9 },
+  { x: 386, y: 562, len: 24, angle: 3.05, nx: 0.09, ny: 0.99, phase: 4.0 },
+  { x: 256, y: 588, len: 26, angle: 3.24, nx: -0.1, ny: 0.99, phase: 5.2 },
+  { x: 132, y: 544, len: 24, angle: 3.85, nx: -0.65, ny: 0.76, phase: 1.1 },
+  { x: 74, y: 444, len: 24, angle: -1.62, nx: -0.99, ny: 0.05, phase: 2.3 },
+  { x: 106, y: 346, len: 22, angle: -1.52, nx: -1.0, ny: -0.05, phase: 3.6 },
+  { x: 88, y: 252, len: 24, angle: -1.35, nx: -0.97, ny: -0.22, phase: 4.7 },
+  { x: 136, y: 180, len: 20, angle: -0.95, nx: -0.81, ny: -0.58, phase: 5.8 },
+];
+const MOORED_BOAT = { x: 158, y: 122, bollardX: 188, bollardY: 114 };
+const CONSTELLATION_EDGES = [
+  [10, 0], [0, 1], [1, 8], [8, 2], [2, 3], [3, 11],
+  [11, 7], [7, 6], [6, 9], [9, 5], [5, 4], [4, 10],
+  [1, 2], [5, 6], [0, 4], [3, 7],
+];
+const CONSTELLATION_RING = [10, 0, 1, 8, 2, 3, 11, 7, 6, 9, 5, 4];
 const AMBIENT_QUIPS = {
   barnaby: [
     '“Conduct research”, never “make a research”.',
@@ -208,7 +236,7 @@ export function openCove(host, island) {
     return { x, y, phase: i * 0.7, color: ['#ffd86b', '#f79aa1', '#ffffff', '#9be7c4'][i % 4] };
   }).filter(f => tileAt(f.x, f.y) < 0 && !ZONES.some(z => dist(f.x, f.y, z.x, z.y) < 76));
 
-  const sparks = [];
+  const MAX_SPARKS = 90, sparks = [];
   const MAX_DUST = 24, dustPuffs = [];
   const MAX_RIPPLES = 8, tapRipples = [];
   const MAX_FLOATERS = 20, floaters = [];
@@ -223,6 +251,7 @@ export function openCove(host, island) {
   ];
   const addSparks = (x, y, color, count = 14) => {
     for (let i = 0; i < count; i++) {
+      if (sparks.length >= MAX_SPARKS) sparks.shift();
       const a = Math.random() * Math.PI * 2, sp = 28 + Math.random() * 68;
       sparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 24, life: 0.75, max: 0.75, color });
     }
@@ -427,15 +456,51 @@ export function openCove(host, island) {
     const mc = box.querySelector('canvas'), mctx = mc.getContext('2d');
     const promptEl = box.querySelector('[data-prompt]'), statEl = box.querySelector('[data-stat]'), fbEl = box.querySelector('[data-fb]');
     const laneBtns = [...box.querySelectorAll('[data-lane]')];
-    let pauseTimer = 0, lastRes = null, finished = false, cargoReward = null;
+    let pauseTimer = 0, lastRes = null, finished = false, cargoReward = null, finishTimer = 0, cargoTime = 0;
+    const MAX_CARGO_SPLASH = 48, splashes = [];
+    const MAX_CARGO_SPARKS = 44, cargoSparks = [];
+    const MAX_CARGO_POPUPS = 10, popups = [];
+
+    const addSplash = (x, y, count = 14, color = '#e6f7ff') => {
+      for (let i = 0; i < count; i++) {
+        if (splashes.length >= MAX_CARGO_SPLASH) splashes.shift();
+        const a = -Math.PI * (0.14 + Math.random() * 0.72);
+        const sp = 52 + Math.random() * 98;
+        splashes.push({ x: x + (Math.random() - 0.5) * 28, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 24, r: 2 + Math.random() * 2.4, life: 0.58 + Math.random() * 0.2, max: 0.78, color });
+      }
+    };
+    const addCargoSparks = (x, y, count = 26) => {
+      const palette = ['#ffd86b', '#fff5cc', '#f5b530', '#ffe38f'];
+      for (let i = 0; i < count; i++) {
+        if (cargoSparks.length >= MAX_CARGO_SPARKS) cargoSparks.shift();
+        const a = Math.random() * Math.PI * 2, sp = 42 + Math.random() * 116;
+        cargoSparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 36, r: 2.4 + Math.random() * 2.6, life: 0.72 + Math.random() * 0.25, max: 0.97, color: palette[i % palette.length], star: i % 3 === 0 });
+      }
+    };
+    const addCargoPopup = (x, y, text, { color = '#ffd86b', scale = 1, delay = 0 } = {}) => {
+      if (popups.length >= MAX_CARGO_POPUPS) popups.shift();
+      popups.push({ x: clamp(x, 74, mc.width - 74), y: clamp(y, 34, mc.height - 46), text, color, scale, delay, life: 1.05, max: 1.05, vy: -38 });
+    };
+
+    function updateCargoStat() {
+      const w = game.wave;
+      const round = w ? w.round : game.pool.length;
+      const parts = [`Wave ${round}/${game.pool.length}`, `${game.score} pts`];
+      if (game.streak >= 2) parts.push(`${game.streak}× streak`);
+      if (w && w.golden) parts.push('★ 2× Golden');
+      statEl.textContent = parts.join(' · ');
+    }
 
     function syncWave() {
       const w = game.wave;
       if (!w) return finishCargo();
-      statEl.textContent = `Wave ${w.round}/${w.total} · ${game.score} pts`;
-      promptEl.innerHTML = w.kind === 'sentence'
+      updateCargoStat();
+      const body = w.kind === 'sentence'
         ? esc(w.prompt).replace('___', '<span class="mini-gap">___</span>')
         : `Catch the <b>correct form</b>: ${esc(w.prompt)}`;
+      promptEl.innerHTML = w.golden
+        ? `<span style="color:#b87414;font-weight:750">★ Golden Bonus (2× pts):</span> ${body}`
+        : body;
       laneBtns.forEach((b, i) => {
         b.textContent = w.crates[i].text;
         b.classList.toggle('is-active', game.lane === i);
@@ -445,16 +510,21 @@ export function openCove(host, island) {
     function finishCargo() {
       if (finished) return;
       finished = true;
-      const gainReady = 12 + game.caught * 4;
-      const gainOil = game.caught >= 3 ? 2 : 1;
+      clearTimeout(finishTimer);
+      finishTimer = 0;
+      const gainReady = 12 + game.caught * 4 + game.goldenCaught * 4;
+      const gainOil = (game.caught >= 3 ? 2 : 1) + game.goldenCaught;
       cargoReward = { oil: gainOil, ready: gainReady };
       state.addReadiness(gainReady);
       state.oil += gainOil;
       noteQuest('zone');
       persist({ catches: 1 });
       sound.right(game.caught >= 4 ? 3 : 1);
+      const extras = [];
+      if (game.bestStreak >= 2) extras.push(`best streak ${game.bestStreak}×`);
+      if (game.goldenCaught > 0) extras.push(`${game.goldenCaught} golden bonus`);
       box.innerHTML = `<div class="mini-done"><h2>Cargo haul complete</h2>
-        <p class="means">Caught <b>${game.caught} of ${game.pool.length}</b> IELTS crates · ${game.score} points.</p>
+        <p class="means">Caught <b>${game.caught} of ${game.pool.length}</b> IELTS crates · ${game.score} points${extras.length ? ` (${extras.join(' · ')})` : ''}.</p>
         <p class="mini-reward">+${gainOil} lantern oil · +${gainReady}% cove readiness</p>
         <button type="button" class="main" data-first data-close>Back to the cove</button></div>`;
       box.querySelector('[data-close]').addEventListener('click', () => modal && modal.close());
@@ -463,18 +533,40 @@ export function openCove(host, island) {
     function onResolve(res) {
       lastRes = res;
       pauseTimer = 1.25;
+      updateCargoStat();
+      const bx = game.lane * 180 + 90, by = 224;
       if (res.ok) {
-        sound.right(game.streak);
-        fbEl.className = 'mini-feedback is-good';
-        fbEl.textContent = `Caught “${res.right}”!`;
+        addSplash(bx, by, res.golden ? 20 : 14);
+        if (res.golden) {
+          addCargoSparks(bx, by - 16, 28);
+          if (sound.bell) sound.bell();
+          sound.right(Math.min(4, Math.max(2, game.streak)));
+          addCargoPopup(bx, by - 46, '★ x2 GOLDEN!', { color: '#ffd86b', scale: 1.15 });
+          if (res.streak >= 2) addCargoPopup(bx, by - 22, `${res.streak}× STREAK!`, { color: '#fff4c2', scale: 1.0, delay: 0.1 });
+          else addCargoPopup(bx, by - 22, `+${res.points}`, { color: '#fff4c2', scale: 0.95, delay: 0.1 });
+          fbEl.className = 'mini-feedback is-good';
+          fbEl.textContent = `Golden bonus catch “${res.right}” (2× pts, +${res.points})!`;
+        } else {
+          sound.right(game.streak);
+          if (res.streak >= 2) {
+            addCargoPopup(bx, by - 42, `${res.streak}× STREAK!`, { color: '#ffd86b', scale: 1.08 });
+            addCargoPopup(bx, by - 18, `+${res.points}`, { color: '#a7f3d0', scale: 0.92, delay: 0.09 });
+          } else {
+            addCargoPopup(bx, by - 32, `+${res.points}`, { color: '#fff4c2', scale: 0.96 });
+          }
+          fbEl.className = 'mini-feedback is-good';
+          fbEl.textContent = `Caught “${res.right}” (+${res.points} pts)!`;
+        }
         const spoken = res.kind === 'sentence' ? fill(res.item.s, res.item.p) : res.item.p;
         if (hasVoice(spoken)) voice.say(spoken);
       } else {
+        addSplash(bx, by + 2, 10, '#ffd4d9');
+        addCargoPopup(bx, by - 28, 'MISS', { color: '#ff9aa6', scale: 0.96 });
         sound.miss();
         fbEl.className = 'mini-feedback is-bad';
         fbEl.textContent = `Missed — caught “${res.chosen}”, wanted “${res.right}”.`;
       }
-      if (game.over) setTimeout(finishCargo, 1150);
+      if (game.over) finishTimer = setTimeout(finishCargo, 1150);
     }
 
     laneBtns.forEach((b, i) => b.addEventListener('click', () => {
@@ -486,6 +578,8 @@ export function openCove(host, island) {
 
     function drawCargo(dt) {
       if (finished) return;
+      cargoTime += dt;
+      const calm = reduced();
       if (pauseTimer > 0) {
         pauseTimer -= dt;
         if (pauseTimer <= 0 && !game.over) {
@@ -499,11 +593,34 @@ export function openCove(host, island) {
         const res = game.step(dt);
         if (res) onResolve(res);
       }
-      // Render water, 3 channels, drifting crates, boat
+      // Step water splash droplets, golden burst sparks, and floating popups
+      for (let i = splashes.length - 1; i >= 0; i--) {
+        const p = splashes[i];
+        p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; p.life -= dt;
+        if (p.life <= 0) splashes.splice(i, 1);
+      }
+      for (let i = cargoSparks.length - 1; i >= 0; i--) {
+        const s = cargoSparks[i];
+        s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 120 * dt; s.vx *= 0.97; s.life -= dt;
+        if (s.life <= 0) cargoSparks.splice(i, 1);
+      }
+      for (let i = popups.length - 1; i >= 0; i--) {
+        const f = popups[i];
+        if (f.delay > 0) { f.delay -= dt; continue; }
+        f.y += f.vy * dt; f.vy *= 0.96; f.life -= dt;
+        if (f.life <= 0) popups.splice(i, 1);
+      }
+      // Render water, subtle tide ripples, 3 channels, drifting crates, boat
       mctx.clearRect(0, 0, mc.width, mc.height);
       const grad = mctx.createLinearGradient(0, 0, 0, mc.height);
       grad.addColorStop(0, '#a8d5e5'); grad.addColorStop(1, '#2b6b84');
       mctx.fillStyle = grad; mctx.fillRect(0, 0, mc.width, mc.height);
+      mctx.strokeStyle = 'rgba(255,255,255,.22)'; mctx.lineWidth = 1.5;
+      for (let i = 0; i < 8; i++) {
+        const ry = ((i * 38 + (calm ? 0 : cargoTime * 28)) % (mc.height + 24)) - 12;
+        const rx = 24 + (i * 73) % (mc.width - 76);
+        mctx.beginPath(); mctx.moveTo(rx, ry); mctx.quadraticCurveTo(rx + 18, ry - 3, rx + 36, ry); mctx.stroke();
+      }
       for (let i = 1; i < 3; i++) {
         mctx.strokeStyle = 'rgba(255,255,255,.35)'; mctx.setLineDash([6, 6]);
         mctx.beginPath(); mctx.moveTo(i * 180, 0); mctx.lineTo(i * 180, mc.height); mctx.stroke();
@@ -511,21 +628,84 @@ export function openCove(host, island) {
       mctx.setLineDash([]);
       if (game.wave) {
         const cy = 28 + game.wave.y * 172;
+        const glowPulse = calm ? 0.65 : 0.55 + 0.45 * Math.sin(cargoTime * 7);
         for (const c of game.wave.crates) {
           const cx = c.lane * 180 + 90;
-          mctx.fillStyle = lastRes ? (c.right ? '#28734a' : c.lane === game.lane ? '#bc2130' : '#f0dfb0') : '#f0dfb0';
-          mctx.strokeStyle = '#142238'; mctx.lineWidth = 2;
+          const isGoldenGlow = lastRes ? !!c.golden : !!game.wave.golden;
+          if (isGoldenGlow) {
+            const rg = mctx.createRadialGradient(cx, cy, 12, cx, cy, 90);
+            rg.addColorStop(0, `rgba(255,216,107,${(0.45 + glowPulse * 0.25).toFixed(2)})`);
+            rg.addColorStop(1, 'rgba(255,216,107,0)');
+            mctx.fillStyle = rg;
+            mctx.beginPath(); mctx.ellipse(cx, cy, 94, 40, 0, 0, Math.PI * 2); mctx.fill();
+          }
+          if (lastRes) {
+            mctx.fillStyle = c.right ? (c.golden ? '#c98a00' : '#28734a') : c.lane === game.lane ? '#bc2130' : '#f0dfb0';
+          } else if (isGoldenGlow) {
+            const cg = mctx.createLinearGradient(cx, cy - 22, cx, cy + 22);
+            cg.addColorStop(0, '#fff7cf'); cg.addColorStop(1, '#f5c242');
+            mctx.fillStyle = cg;
+          } else {
+            mctx.fillStyle = '#f0dfb0';
+          }
+          mctx.strokeStyle = isGoldenGlow ? '#b87414' : '#142238';
+          mctx.lineWidth = isGoldenGlow ? 2.6 : 2;
           mctx.beginPath(); mctx.roundRect(cx - 76, cy - 22, 152, 44, 8); mctx.fill(); mctx.stroke();
+          if (isGoldenGlow && (!lastRes || c.golden)) {
+            mctx.fillStyle = '#142238';
+            mctx.beginPath(); mctx.roundRect(cx - 24, cy - 31, 48, 15, 7); mctx.fill();
+            mctx.fillStyle = '#ffd86b';
+            mctx.font = '800 9.5px -apple-system, sans-serif'; mctx.textAlign = 'center'; mctx.textBaseline = 'middle';
+            mctx.fillText('★ 2×', cx, cy - 23.5);
+          }
           mctx.fillStyle = lastRes && (c.right || c.lane === game.lane) ? '#fff' : '#142238';
           mctx.font = '600 13px -apple-system, sans-serif'; mctx.textAlign = 'center'; mctx.textBaseline = 'middle';
           const label = c.text.length > 21 ? c.text.slice(0, 20) + '…' : c.text;
           mctx.fillText(label, cx, cy);
         }
       }
-      // Player boat at bottom
+      // Player boat + water wake at bottom
       const bx = game.lane * 180 + 90, by = 232;
+      mctx.strokeStyle = 'rgba(255,255,255,.42)'; mctx.lineWidth = 2;
+      mctx.beginPath(); mctx.ellipse(bx, by + 16, 32 + (calm ? 0 : Math.sin(cargoTime * 5) * 3), 5, 0, 0, Math.PI * 2); mctx.stroke();
       mctx.fillStyle = '#bc2130'; mctx.beginPath(); mctx.moveTo(bx - 30, by); mctx.lineTo(bx + 30, by); mctx.lineTo(bx + 20, by + 16); mctx.lineTo(bx - 20, by + 16); mctx.closePath(); mctx.fill();
       mctx.fillStyle = '#fff'; mctx.beginPath(); mctx.moveTo(bx, by - 22); mctx.lineTo(bx + 18, by - 2); mctx.lineTo(bx, by - 2); mctx.closePath(); mctx.fill();
+      // Water splash droplets
+      for (const p of splashes) {
+        mctx.globalAlpha = clamp(p.life / p.max, 0, 1);
+        mctx.fillStyle = p.color;
+        mctx.beginPath(); mctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); mctx.fill();
+      }
+      // Golden burst sparks
+      for (const s of cargoSparks) {
+        mctx.globalAlpha = clamp(s.life / s.max, 0, 1);
+        mctx.fillStyle = s.color;
+        if (s.star) {
+          drawStarShape(mctx, s.x, s.y, s.r * 2.1, s.r * 0.9, cargoTime * 4);
+          mctx.fill();
+        } else {
+          mctx.beginPath(); mctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); mctx.fill();
+        }
+      }
+      // Floating combo / x2 popups inside the mini-game canvas
+      for (const f of popups) {
+        if (f.delay > 0) continue;
+        const p = clamp(f.life / f.max, 0, 1);
+        const elapsed = 1 - p;
+        const pop = elapsed < 0.16 ? 0.72 + (elapsed / 0.16) * 0.38 : 1;
+        mctx.save();
+        mctx.translate(f.x, f.y);
+        mctx.scale(pop * f.scale, pop * f.scale);
+        mctx.globalAlpha = p < 0.3 ? p / 0.3 : 1;
+        mctx.font = '800 15px -apple-system, BlinkMacSystemFont, sans-serif';
+        mctx.textAlign = 'center'; mctx.textBaseline = 'middle';
+        mctx.lineJoin = 'round'; mctx.lineWidth = 4; mctx.strokeStyle = 'rgba(14,24,42,.92)';
+        mctx.strokeText(f.text, 0, 0);
+        mctx.fillStyle = f.color;
+        mctx.fillText(f.text, 0, 0);
+        mctx.restore();
+      }
+      mctx.globalAlpha = 1;
     }
 
     syncWave();
@@ -533,6 +713,7 @@ export function openCove(host, island) {
       label: 'Pier Cargo Catch',
       tick: drawCargo,
       onClose: () => {
+        clearTimeout(finishTimer);
         if (!cargoReward) return;
         addSparks(226, 120, '#ffd86b', 18);
         addFloater(226, 86, `+${cargoReward.oil} oil`, { color: '#ffd86b' });
@@ -558,11 +739,143 @@ export function openCove(host, island) {
     const box = el(`<div class="mini-game">
       <div class="mini-head"><h2>Lantern Workshop</h2><span class="mini-stat" data-stat></span></div>
       <p class="mini-prompt" data-prompt></p>
+      <div class="mini-canvas-wrap" style="background:#162235"><canvas class="mini-canvas" width="540" height="118"></canvas></div>
       <div class="forge-stage" data-stage></div>
       <p class="mini-feedback" data-fb role="status"></p>
     </div>`);
     const statEl = box.querySelector('[data-stat]'), promptEl = box.querySelector('[data-prompt]'), stageEl = box.querySelector('[data-stage]'), fbEl = box.querySelector('[data-fb]');
-    let forgeReward = null;
+    const fc = box.querySelector('canvas'), fctx = fc.getContext('2d');
+    let forgeReward = null, forgeTime = 0, hammerGlow = 0, hammerSwing = 0, anvilShake = 0, inspectFlash = 0, inspectFlashCol = '#ffd86b';
+    const MAX_FORGE_SPARKS = 56, forgeSparks = [];
+    const MAX_FORGE_POPUPS = 8, forgePopups = [];
+
+    const addForgeSparks = (x, y, count = 20, hot = true) => {
+      const palette = hot ? ['#fff7cc', '#ffd86b', '#f59e0b', '#fb7185'] : ['#bae6fd', '#86efac', '#fff5cc'];
+      for (let i = 0; i < count; i++) {
+        if (forgeSparks.length >= MAX_FORGE_SPARKS) forgeSparks.shift();
+        const a = -Math.PI * (0.08 + Math.random() * 0.84) + (Math.random() - 0.5) * 0.5;
+        const sp = 75 + Math.random() * 175;
+        const vx = Math.cos(a) * sp, vy = Math.sin(a) * sp - 25;
+        forgeSparks.push({ x, y, px: x, py: y, vx, vy, r: 1.8 + Math.random() * 2.2, life: 0.42 + Math.random() * 0.28, max: 0.7, color: palette[i % palette.length] });
+      }
+    };
+    const addForgePopup = (x, y, text, { color = '#ffd86b', scale = 1 } = {}) => {
+      if (forgePopups.length >= MAX_FORGE_POPUPS) forgePopups.shift();
+      forgePopups.push({ x, y, text, color, scale, life: 0.9, max: 0.9, vy: -30 });
+    };
+
+    function drawForge(dt) {
+      if (game.over) return;
+      forgeTime += dt;
+      const calm = reduced();
+      hammerGlow = Math.max(0, hammerGlow - dt * 2.1);
+      hammerSwing = Math.max(0, hammerSwing - dt * 4.2);
+      anvilShake = Math.max(0, anvilShake - dt * 6.5);
+      inspectFlash = Math.max(0, inspectFlash - dt * 2.8);
+      for (let i = forgeSparks.length - 1; i >= 0; i--) {
+        const s = forgeSparks[i];
+        s.px = s.x; s.py = s.y;
+        s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 310 * dt; s.vx *= 0.96; s.life -= dt;
+        if (s.life <= 0) forgeSparks.splice(i, 1);
+      }
+      for (let i = forgePopups.length - 1; i >= 0; i--) {
+        const f = forgePopups[i];
+        f.y += f.vy * dt; f.vy *= 0.95; f.life -= dt;
+        if (f.life <= 0) forgePopups.splice(i, 1);
+      }
+      const w = fc.width, h = fc.height, t = game.task;
+      const heat = t && t.step === 'forge' ? (t.strikes / t.needStrikes) : 0;
+      const sx = calm ? 0 : (Math.random() - 0.5) * anvilShake * 4.5;
+      const sy = calm ? 0 : (Math.random() - 0.5) * anvilShake * 3.5;
+
+      fctx.clearRect(0, 0, w, h);
+      const bg = fctx.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0, '#162235'); bg.addColorStop(1, '#2d1e22');
+      fctx.fillStyle = bg; fctx.fillRect(0, 0, w, h);
+      // Warm hearth & hammer glow bloom
+      const glowR = 62 + heat * 46 + hammerGlow * 68;
+      const hg = fctx.createRadialGradient(270, 62, 6, 270, 62, glowR);
+      hg.addColorStop(0, `rgba(255,216,107,${(0.2 + heat * 0.24 + hammerGlow * 0.42).toFixed(3)})`);
+      hg.addColorStop(0.55, `rgba(245,148,48,${(0.1 + heat * 0.14 + hammerGlow * 0.24).toFixed(3)})`);
+      hg.addColorStop(1, 'rgba(245,148,48,0)');
+      fctx.fillStyle = hg; fctx.fillRect(0, 0, w, h);
+      if (inspectFlash > 0.01) {
+        fctx.fillStyle = inspectFlashCol;
+        fctx.globalAlpha = inspectFlash * 0.16;
+        fctx.fillRect(0, 0, w, h);
+        fctx.globalAlpha = 1;
+      }
+
+      fctx.save();
+      fctx.translate(sx, sy);
+      // Iron workshop anvil
+      fctx.fillStyle = '#364152'; fctx.strokeStyle = '#0e1726'; fctx.lineWidth = 2;
+      fctx.beginPath();
+      fctx.moveTo(205, 86); fctx.lineTo(335, 86); fctx.lineTo(352, 92); fctx.lineTo(328, 102);
+      fctx.lineTo(318, 114); fctx.lineTo(222, 114); fctx.lineTo(214, 102); fctx.lineTo(188, 92);
+      fctx.closePath(); fctx.fill(); fctx.stroke();
+      fctx.fillStyle = 'rgba(255,220,160,.24)'; fctx.fillRect(216, 88, 108, 3);
+
+      // Brass & glass lantern resting on the anvil
+      const lx = 270, ly = 60;
+      const pulse = calm ? 0.5 : 0.5 + 0.5 * Math.sin(forgeTime * 5.2);
+      fctx.fillStyle = `rgba(255,216,107,${(0.22 + heat * 0.62 + hammerGlow * 0.2).toFixed(2)})`;
+      fctx.strokeStyle = '#142238'; fctx.lineWidth = 2;
+      fctx.beginPath(); fctx.roundRect(lx - 18, ly - 16, 36, 34, 7); fctx.fill(); fctx.stroke();
+      // Glowing filament core inside glass
+      fctx.fillStyle = heat > 0 || hammerGlow > 0 ? '#fff6cf' : '#c8d6e5';
+      fctx.beginPath(); fctx.arc(lx, ly + 1, 5.5 + heat * 4 + pulse * 1.4 + hammerGlow * 3, 0, Math.PI * 2); fctx.fill();
+      // Lantern brass cap & base
+      fctx.fillStyle = '#c8892b';
+      fctx.beginPath(); fctx.roundRect(lx - 22, ly - 22, 44, 8, 3); fctx.fill(); fctx.stroke();
+      fctx.beginPath(); fctx.roundRect(lx - 21, ly + 16, 42, 8, 3); fctx.fill(); fctx.stroke();
+
+      // Blacksmith hammer (swings crisply into the lantern cap on strike!)
+      fctx.save();
+      fctx.translate(332, 74);
+      const restAngle = t && t.step === 'forge' ? -0.32 : -0.62;
+      const swingAngle = calm ? restAngle : restAngle - Math.sin(hammerSwing * Math.PI) * 0.78;
+      fctx.rotate(swingAngle);
+      fctx.fillStyle = '#8b5a2b'; fctx.strokeStyle = '#0e1726'; fctx.lineWidth = 1.8;
+      fctx.beginPath(); fctx.roundRect(-4, -52, 8, 56, 3); fctx.fill(); fctx.stroke();
+      fctx.fillStyle = hammerGlow > 0.15 ? '#ffd86b' : '#b0bac9';
+      fctx.beginPath(); fctx.roundRect(-18, -58, 34, 16, 4); fctx.fill(); fctx.stroke();
+      fctx.restore();
+      fctx.restore();
+
+      // Strike streak badge in top-right of forge canvas
+      if (game.streak >= 1) {
+        fctx.fillStyle = 'rgba(20,34,56,.82)';
+        fctx.beginPath(); fctx.roundRect(w - 122, 10, 110, 24, 12); fctx.fill();
+        fctx.strokeStyle = game.streak >= 3 ? '#ffd86b' : 'rgba(255,216,107,.45)'; fctx.lineWidth = 1.4; fctx.stroke();
+        fctx.fillStyle = '#ffd86b'; fctx.font = '800 11.5px -apple-system, sans-serif';
+        fctx.textAlign = 'center'; fctx.textBaseline = 'middle';
+        fctx.fillText(`★ ${game.streak}× STREAK`, w - 67, 22);
+      }
+      // Forge spark-burst trails
+      for (const s of forgeSparks) {
+        const a = clamp(s.life / s.max, 0, 1);
+        fctx.globalAlpha = a;
+        fctx.strokeStyle = s.color; fctx.lineWidth = s.r; fctx.lineCap = 'round';
+        fctx.beginPath(); fctx.moveTo(s.px, s.py); fctx.lineTo(s.x, s.y); fctx.stroke();
+      }
+      // Floating strike popups
+      for (const f of forgePopups) {
+        const p = clamp(f.life / f.max, 0, 1);
+        fctx.save();
+        fctx.translate(f.x, f.y);
+        fctx.scale(f.scale, f.scale);
+        fctx.globalAlpha = p < 0.35 ? p / 0.35 : 1;
+        fctx.font = '800 14px -apple-system, BlinkMacSystemFont, sans-serif';
+        fctx.textAlign = 'center'; fctx.textBaseline = 'middle';
+        fctx.lineJoin = 'round'; fctx.lineWidth = 3.8; fctx.strokeStyle = 'rgba(14,24,42,.92)';
+        fctx.strokeText(f.text, 0, 0);
+        fctx.fillStyle = f.color;
+        fctx.fillText(f.text, 0, 0);
+        fctx.restore();
+      }
+      fctx.globalAlpha = 1;
+    }
 
     function renderForge() {
       const t = game.task;
@@ -573,14 +886,15 @@ export function openCove(host, island) {
         noteQuest('zone');
         persist({ forges: 1 });
         sound.lantern(2);
+        const streakNote = game.bestStreak >= 2 ? ` · best streak ${game.bestStreak}×` : '';
         box.innerHTML = `<div class="mini-done"><h2>Lanterns forged</h2>
-          <p class="means">Forged ${game.pool.length} clean IELTS forms (${game.perfect} flawless) · ${game.score} points.</p>
+          <p class="means">Forged ${game.pool.length} clean IELTS forms (${game.perfect} flawless${streakNote}) · ${game.score} points.</p>
           <p class="mini-reward">+${gainReady}% cove readiness</p>
           <button type="button" class="main" data-first data-close>Back to the cove</button></div>`;
         box.querySelector('[data-close]').addEventListener('click', () => modal && modal.close());
         return;
       }
-      statEl.textContent = `Lantern ${t.round}/${t.total} · ${game.score} pts`;
+      statEl.textContent = `Lantern ${t.round}/${t.total} · ${game.score} pts${game.streak >= 2 ? ` · ${game.streak}× streak` : ''}`;
       if (t.step === 'inspect') {
         promptEl.innerHTML = `<b>Step 1 — Inspect (Q / 1 / 2):</b> tap the <u>broken form</u> to strip it away.<br><span class="means">${esc(t.item.def[0].toUpperCase() + t.item.def.slice(1))}.</span>`;
         stageEl.innerHTML = `<div class="forge-pair">${t.pair.map((o, i) => `<button type="button" class="forge-card" data-pick="${i}"><kbd>${i + 1}</kbd><span>${esc(o.text)}</span></button>`).join('')}</div>`;
@@ -588,9 +902,10 @@ export function openCove(host, island) {
       } else {
         promptEl.innerHTML = `<b>Step 2 — Forge (R / tap):</b> strike ${t.needStrikes - t.strikes} more time${t.needStrikes - t.strikes === 1 ? '' : 's'} to seal <b>${esc(t.item.p)}</b> into the lantern.`;
         const pct = Math.round((t.strikes / t.needStrikes) * 100);
+        const glowStyle = t.strikes > 0 ? ` style="box-shadow:0 0 ${10 + t.strikes * 6}px rgba(245,181,48,.58)"` : '';
         stageEl.innerHTML = `<div class="forge-anvil">
           <div class="forge-bar"><i style="width:${pct}%"></i></div>
-          <button type="button" class="main forge-strike" data-strike>${LANTERN(t.strikes > 0)} Forge “${esc(t.item.p)}” (${t.strikes}/${t.needStrikes})</button>
+          <button type="button" class="main forge-strike" data-strike${glowStyle}>${LANTERN(t.strikes > 0)} Forge “${esc(t.item.p)}” (${t.strikes}/${t.needStrikes})</button>
         </div>`;
         stageEl.querySelector('[data-strike]').addEventListener('click', doStrike);
       }
@@ -601,25 +916,38 @@ export function openCove(host, island) {
       if (!r) return;
       if (r.ok) {
         sound.tap();
+        inspectFlash = 1; inspectFlashCol = '#7dd3fc';
+        addForgeSparks(270, 56, 12, false);
+        addForgePopup(270, 34, 'FLAW STRIPPED!', { color: '#86efac', scale: 0.94 });
         fbEl.className = 'mini-feedback is-good';
         fbEl.textContent = `Stripped flawed “${r.flaw}”! Now hammer R (or tap Forge) 3 times.`;
         renderForge();
       } else {
         sound.miss();
+        inspectFlash = 1; inspectFlashCol = '#f87171';
+        addForgePopup(270, 34, 'STREAK RESET', { color: '#fca5a5', scale: 0.92 });
         fbEl.className = 'mini-feedback is-bad';
         fbEl.textContent = r.message;
+        renderForge();
       }
     }
 
     function doStrike() {
       const r = game.strike();
       if (!r) return;
+      hammerGlow = 1;
+      hammerSwing = 1;
+      anvilShake = 1;
+      addForgeSparks(270, 58, r.done ? 30 : 18, true);
       sound.coin(r.strikes || 3);
       if (r.done) {
+        addForgePopup(270, 30, r.streak >= 3 ? `★ SEALED! ${r.streak}×` : '★ SEALED!', { color: '#ffd86b', scale: 1.12 });
         fbEl.className = 'mini-feedback is-good';
-        fbEl.textContent = `Sealed “${r.item.p}” (+${r.points} pts)!`;
+        fbEl.textContent = `Sealed “${r.item.p}” (+${r.points} pts · ${r.streak}× strike streak)!`;
         if (hasVoice(r.item.p)) voice.say(r.item.p);
         if (!r.finished) game.nextTask();
+      } else {
+        addForgePopup(270, 34, r.streak >= 2 ? `${r.streak}× STRIKE!` : 'CLANG!', { color: '#ffe38f', scale: 1.0 });
       }
       renderForge();
     }
@@ -627,6 +955,7 @@ export function openCove(host, island) {
     renderForge();
     showModal(box, {
       label: 'Lantern Workshop',
+      tick: drawForge,
       onClose: () => {
         if (!forgeReward) return;
         addSparks(718, 424, '#ffd86b', 18);
@@ -702,16 +1031,41 @@ export function openCove(host, island) {
       <div class="row"><button type="button" class="main" data-flap data-first>Soar up (Space)</button></div>
     </div>`);
     const fc = box.querySelector('canvas'), fctx = fc.getContext('2d'), statEl = box.querySelector('[data-stat]');
-    let ended = false, beaconLitNow = false;
-    const flap = () => { if (!ended) { flight.flap(); sound.tap(); } };
+    let ended = false, beaconLitNow = false, beaconAwarded = false, celebrating = false, celebrateTimer = 0, flarePulse = 0, trailAccum = 0, prevSparks = 0, flightTime = 0;
+    const MAX_FLIGHT_TRAIL = 32, trail = [];
+    const MAX_FLIGHT_SPARKS = 64, flightSparks = [];
+
+    const addTrailNode = (x, y, star = false) => {
+      if (trail.length >= MAX_FLIGHT_TRAIL) trail.shift();
+      trail.push({ x, y, life: 0.72, max: 0.72, r: star ? 4.4 : 2.8, star });
+    };
+    const addFlightSparks = (x, y, count = 12, palette = ['#ffd86b', '#fff5cc', '#f5b530']) => {
+      for (let i = 0; i < count; i++) {
+        if (flightSparks.length >= MAX_FLIGHT_SPARKS) flightSparks.shift();
+        const a = Math.random() * Math.PI * 2, sp = 42 + Math.random() * 145;
+        flightSparks.push({ x, y, px: x, py: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 28, r: 2 + Math.random() * 2.4, life: 0.55 + Math.random() * 0.42, max: 0.97, color: palette[i % palette.length], star: i % 3 === 0 });
+      }
+    };
+    const awardBeaconOnce = () => {
+      if (beaconAwarded) return;
+      beaconAwarded = true;
+      beaconLitNow = true;
+      state.completeBeacon();
+      persist();
+    };
+    const flap = () => {
+      if (ended || celebrating) return;
+      flight.flap();
+      sound.tap();
+      addFlightSparks(112, flight.y * fc.height + 6, 4, ['#ffd86b', '#fff5cc']);
+    };
     box.querySelector('[data-flap]').addEventListener('click', flap);
     fc.addEventListener('pointerdown', flap);
 
     function showReunion() {
+      if (ended) return;
       ended = true;
-      beaconLitNow = true;
-      state.completeBeacon();
-      persist();
+      awardBeaconOnce();
       sound.horn();
       if (sound.bell) sound.bell();
       sound.energy(0.85);
@@ -737,8 +1091,52 @@ export function openCove(host, island) {
 
     function drawFlight(dt) {
       if (ended) return;
-      const reached = flight.step(dt);
-      statEl.textContent = `${Math.round(flight.progress)}% to Crown · ${flight.sparks} thermals`;
+      flightTime += dt;
+      const calm = reduced();
+      const reached = celebrating ? false : flight.step(dt);
+      if (flight.sparks > prevSparks) {
+        prevSparks = flight.sparks;
+        sound.coin(flight.sparks);
+        addFlightSparks(126, flight.y * fc.height, 14, ['#6ee7b7', '#ffd86b', '#fff5cc']);
+      }
+      if (!celebrating) {
+        trailAccum += dt;
+        if (trailAccum >= 0.036) {
+          trailAccum = 0;
+          addTrailNode(108, flight.y * fc.height + 3, trail.length % 3 === 0);
+        }
+      }
+      if (reached && !celebrating) {
+        celebrating = true;
+        celebrateTimer = calm ? 0.14 : 0.88;
+        flarePulse = 1;
+        awardBeaconOnce();
+        sound.right(3);
+        addFlightSparks(480, 66, 42, ['#ffd86b', '#fff6d6', '#ff9b71', '#f5b530', '#bc2130']);
+      }
+      if (celebrating) {
+        celebrateTimer -= dt;
+        flarePulse = Math.max(0, flarePulse - dt * 1.15);
+        if (!calm && Math.random() < dt * 11) {
+          addFlightSparks(480 + (Math.random() - 0.5) * 18, 66 + (Math.random() - 0.5) * 14, 3, ['#ffd86b', '#fff6d6', '#f5b530']);
+        }
+      }
+      for (let i = trail.length - 1; i >= 0; i--) {
+        const tNode = trail[i];
+        tNode.x -= 132 * dt;
+        tNode.life -= dt;
+        if (tNode.life <= 0) trail.splice(i, 1);
+      }
+      for (let i = flightSparks.length - 1; i >= 0; i--) {
+        const s = flightSparks[i];
+        s.px = s.x; s.py = s.y;
+        s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 115 * dt; s.vx *= 0.97; s.life -= dt;
+        if (s.life <= 0) flightSparks.splice(i, 1);
+      }
+
+      statEl.textContent = celebrating
+        ? `Crown reached! · ${flight.sparks} thermals`
+        : `${Math.round(flight.progress)}% to Crown · ${flight.sparks} thermals`;
       const grad = fctx.createLinearGradient(0, 0, 0, fc.height);
       grad.addColorStop(0, '#142238'); grad.addColorStop(0.68, '#38577a'); grad.addColorStop(1, '#d98a5f');
       fctx.fillStyle = grad; fctx.fillRect(0, 0, fc.width, fc.height);
@@ -750,9 +1148,20 @@ export function openCove(host, island) {
       // Lighthouse ahead
       const lhX = 480 + (100 - flight.progress) * 3.6;
       if (lhX < fc.width + 60) {
+        if (celebrating) {
+          const haloR = 44 + (1 - flarePulse) * 90;
+          const flareG = fctx.createRadialGradient(lhX, 66, 6, lhX, 66, haloR);
+          flareG.addColorStop(0, 'rgba(255,248,214,.92)');
+          flareG.addColorStop(0.45, 'rgba(255,216,107,.45)');
+          flareG.addColorStop(1, 'rgba(255,216,107,0)');
+          fctx.fillStyle = flareG;
+          fctx.beginPath(); fctx.arc(lhX, 66, haloR, 0, Math.PI * 2); fctx.fill();
+          fctx.strokeStyle = `rgba(255,232,148,${(flarePulse * 0.8).toFixed(2)})`; fctx.lineWidth = 2.5;
+          fctx.beginPath(); fctx.arc(lhX, 66, 22 + (1 - flarePulse) * 68, 0, Math.PI * 2); fctx.stroke();
+        }
         fctx.fillStyle = '#fff'; fctx.fillRect(lhX - 14, 72, 28, 172);
         fctx.fillStyle = '#bc2130'; fctx.fillRect(lhX - 14, 112, 28, 28); fctx.fillRect(lhX - 14, 172, 28, 28);
-        fctx.fillStyle = '#ffd86b'; fctx.beginPath(); fctx.arc(lhX, 66, 18, 0, Math.PI * 2); fctx.fill();
+        fctx.fillStyle = '#ffd86b'; fctx.beginPath(); fctx.arc(lhX, 66, celebrating ? 22 : 18, 0, Math.PI * 2); fctx.fill();
       }
       // Thermal rings
       for (const r of flight.rings) {
@@ -761,14 +1170,51 @@ export function openCove(host, island) {
         fctx.strokeStyle = r.taken ? 'rgba(110,231,183,.4)' : '#ffd86b'; fctx.lineWidth = 4;
         fctx.beginPath(); fctx.ellipse(rx, ry, 10, 26, 0, 0, Math.PI * 2); fctx.stroke();
       }
-      // Lantern gull
+      // Golden star-trail behind the lantern gull
+      if (trail.length > 1) {
+        for (let i = 1; i < trail.length; i++) {
+          const a = trail[i - 1], b = trail[i], p = clamp(b.life / b.max, 0, 1);
+          fctx.strokeStyle = `rgba(255,216,107,${(p * 0.45).toFixed(2)})`;
+          fctx.lineWidth = 1.5 + p * 3.5; fctx.lineCap = 'round';
+          fctx.beginPath(); fctx.moveTo(a.x, a.y); fctx.lineTo(b.x, b.y); fctx.stroke();
+        }
+      }
+      for (const tNode of trail) {
+        const p = clamp(tNode.life / tNode.max, 0, 1);
+        fctx.globalAlpha = p * 0.92;
+        fctx.fillStyle = p > 0.5 ? '#fff6cf' : '#ffd86b';
+        if (tNode.star) {
+          drawStarShape(fctx, tNode.x, tNode.y, tNode.r * p + 1.4, (tNode.r * p + 1.4) * 0.45, flightTime * 3);
+          fctx.fill();
+        } else {
+          fctx.beginPath(); fctx.arc(tNode.x, tNode.y, tNode.r * p, 0, Math.PI * 2); fctx.fill();
+        }
+      }
+      fctx.globalAlpha = 1;
+      // Lantern gull + warm lantern glow
       const gy = flight.y * fc.height;
+      const lg = fctx.createRadialGradient(138, gy + 5, 2, 138, gy + 5, 24);
+      lg.addColorStop(0, 'rgba(255,224,132,.55)'); lg.addColorStop(1, 'rgba(255,224,132,0)');
+      fctx.fillStyle = lg; fctx.beginPath(); fctx.arc(138, gy + 5, 24, 0, Math.PI * 2); fctx.fill();
       fctx.fillStyle = '#fff';
       fctx.beginPath(); fctx.ellipse(120, gy, 16, 8, flight.vy * 0.4, 0, Math.PI * 2); fctx.fill();
       fctx.strokeStyle = '#142238'; fctx.lineWidth = 2;
-      fctx.beginPath(); fctx.moveTo(108, gy - 2); fctx.quadraticCurveTo(118, gy - 16 - Math.sin(time * 14) * 6, 130, gy - 2); fctx.stroke();
+      fctx.beginPath(); fctx.moveTo(108, gy - 2); fctx.quadraticCurveTo(118, gy - 16 - (calm ? 0 : Math.sin(time * 14) * 6), 130, gy - 2); fctx.stroke();
       fctx.fillStyle = '#ffd86b'; fctx.beginPath(); fctx.arc(138, gy + 5, 5.5, 0, Math.PI * 2); fctx.fill();
-      if (reached) showReunion();
+      // Celebration flare sparks & thermal bursts
+      for (const s of flightSparks) {
+        const p = clamp(s.life / s.max, 0, 1);
+        fctx.globalAlpha = p;
+        fctx.strokeStyle = s.color; fctx.lineWidth = Math.max(1.2, s.r * p); fctx.lineCap = 'round';
+        fctx.beginPath(); fctx.moveTo(s.px, s.py); fctx.lineTo(s.x, s.y); fctx.stroke();
+        if (s.star) {
+          fctx.fillStyle = s.color;
+          drawStarShape(fctx, s.x, s.y, s.r * 1.9 * p + 1, s.r * 0.8 * p + 0.5, flightTime * 4);
+          fctx.fill();
+        }
+      }
+      fctx.globalAlpha = 1;
+      if (celebrating && celebrateTimer <= 0) showReunion();
     }
 
     showModal(box, {
@@ -777,6 +1223,7 @@ export function openCove(host, island) {
       onClose: () => {
         if (!beaconLitNow || done) return;
         addSparks(728, 112, '#ffd86b', 28);
+        addSparks(728, 112, '#fff5cc', 14);
         addFloater(728, 98, 'Beacon lit!', { color: '#ffd86b' });
         addFloater(728, 98, '+3 oil', { color: '#fff3d1', delay: 0.16, dy: -17 });
       },
@@ -994,6 +1441,100 @@ export function openCove(host, island) {
       }
     }
 
+    // Gentle animated shoreline foam ripples hugging the outer island coast (respects reduced motion)
+    const calm = reduced();
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
+    ctx.lineCap = 'round';
+    const foamRgb = nf > 0.45 ? '218,238,255' : '255,253,246';
+    const foamOff = coveBgReady ? 0 : 22;
+    for (const f of SHORELINE_FOAM) {
+      const wave = calm ? 0.5 : 0.5 + 0.5 * Math.sin(time * 1.45 + f.phase);
+      const shift = (calm ? 0 : (wave - 0.5) * 6) + foamOff;
+      const alpha = (0.14 + wave * 0.28) * (1 - nf * 0.25);
+      ctx.save();
+      ctx.translate(f.x + f.nx * shift, f.y + f.ny * shift);
+      ctx.rotate(f.angle);
+      ctx.strokeStyle = `rgba(${foamRgb},${alpha.toFixed(3)})`;
+      ctx.lineWidth = 2.1;
+      ctx.beginPath();
+      ctx.moveTo(-f.len, 0);
+      ctx.quadraticCurveTo(0, -4.5, f.len, 0);
+      ctx.stroke();
+      // Delicate secondary outer foam echo
+      const wave2 = calm ? 0.35 : 0.5 + 0.5 * Math.sin(time * 1.45 + f.phase - 1.1);
+      ctx.strokeStyle = `rgba(${foamRgb},${((0.08 + wave2 * 0.16) * (1 - nf * 0.25)).toFixed(3)})`;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-f.len * 0.72, 4.8);
+      ctx.quadraticCurveTo(0, 1.4, f.len * 0.72, 4.8);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Bobbing moored wooden rowboat gently rocking beside Pier Dock (x: 158, y: 122) with soft water reflection rings
+    const boatBob = calm ? 0 : Math.sin(time * 2.1) * 2.2;
+    const boatTilt = -0.56 + (calm ? 0 : Math.sin(time * 1.55 + 0.6) * 0.065);
+    const boatX = MOORED_BOAT.x, boatY = MOORED_BOAT.y + boatBob;
+    const ringRgb = nf > 0.45 ? '216,238,255' : '255,253,246';
+    for (let k = 0; k < 2; k++) {
+      const rp = calm ? 0.35 + k * 0.4 : (time * 0.34 + k * 0.5) % 1;
+      const rAlpha = Math.sin(rp * Math.PI) * (0.34 - nf * 0.08);
+      ctx.strokeStyle = `rgba(${ringRgb},${Math.max(0, rAlpha).toFixed(3)})`;
+      ctx.lineWidth = 1.5 - rp * 0.5;
+      ctx.beginPath();
+      ctx.ellipse(MOORED_BOAT.x, MOORED_BOAT.y + 4, 17 + rp * 18, 9 + rp * 9, -0.56, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Mooring rope from bow to Pier Dock bollard
+    const bowX = boatX + Math.cos(boatTilt) * 16, bowY = boatY + Math.sin(boatTilt) * 16;
+    ctx.strokeStyle = 'rgba(235,214,174,.86)'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(bowX, bowY);
+    ctx.quadraticCurveTo((bowX + MOORED_BOAT.bollardX) * 0.5 - 2, (bowY + MOORED_BOAT.bollardY) * 0.5 + 6, MOORED_BOAT.bollardX, MOORED_BOAT.bollardY);
+    ctx.stroke();
+    ctx.fillStyle = '#5c3a1e'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(MOORED_BOAT.bollardX, MOORED_BOAT.bollardY, 2.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Wooden rowboat craft & subtle water reflection shadow
+    ctx.save();
+    ctx.translate(boatX, boatY);
+    ctx.rotate(boatTilt);
+    ctx.fillStyle = 'rgba(14,34,56,.24)';
+    ctx.beginPath(); ctx.ellipse(-1, 6, 17, 7.5, 0, 0, Math.PI * 2); ctx.fill();
+    // Outer cedar hull
+    ctx.fillStyle = lerpHex('#9c5e34', '#6d442a', nf);
+    ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(18, 0);
+    ctx.quadraticCurveTo(9, -9.5, -13, -7.2);
+    ctx.quadraticCurveTo(-17, 0, -13, 7.2);
+    ctx.quadraticCurveTo(9, 9.5, 18, 0);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    // Recessed hull interior
+    ctx.fillStyle = lerpHex('#5c3318', '#3c2313', nf);
+    ctx.beginPath();
+    ctx.moveTo(12.5, 0);
+    ctx.quadraticCurveTo(6, -6, -10.5, -4.5);
+    ctx.quadraticCurveTo(-13, 0, -10.5, 4.5);
+    ctx.quadraticCurveTo(6, 6, 12.5, 0);
+    ctx.closePath(); ctx.fill();
+    // Two wooden thwarts (benches) + stowed oar
+    ctx.fillStyle = lerpHex('#c98c56', '#8f6540', nf);
+    ctx.fillRect(-7.5, -5.2, 3.2, 10.4);
+    ctx.fillRect(1.8, -5.8, 3.2, 11.6);
+    ctx.strokeStyle = '#e5bd87'; ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.moveTo(-9, -3); ctx.lineTo(7, -1.5); ctx.stroke();
+    // Tiny brass bow lantern catching twilight
+    if (nf > 0.2) {
+      const bg = ctx.createRadialGradient(14, 0, 1, 14, 0, 14 + nf * 10);
+      bg.addColorStop(0, `rgba(255,216,107,${(0.28 + nf * 0.35).toFixed(2)})`);
+      bg.addColorStop(1, 'rgba(255,216,107,0)');
+      ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(14, 0, 14 + nf * 10, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(13.5, 0, 1.9, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    ctx.restore();
+
     // 20 Shoreline Lanterns mirroring real island mastery!
     for (let i = 0; i < 20; i++) {
       const lx = 290 + i * 19.5, ly = 58, lit = isLit(save, island.items[i].id);
@@ -1086,6 +1627,76 @@ export function openCove(host, island) {
         ctx.fillStyle = b.c;
         ctx.beginPath(); ctx.arc(b.x - 3 + sway, b.y - 1, 3.3, 0, Math.PI * 2); ctx.arc(b.x + 3 + sway, b.y + 1, 3.1, 0, Math.PI * 2); ctx.arc(b.x + sway, b.y - 4, 2.8, 0, Math.PI * 2); ctx.fill();
       }
+    }
+
+    // Subtle glowing constellation lines connecting adjacent collected golden stars (>= 4 collected; warm shimmer at 12/12)
+    if (state.starCount >= 4) {
+      const all12 = state.starCollector;
+      const activeEdges = CONSTELLATION_EDGES.filter(([a, b]) => state.stars.has(a) && state.stars.has(b));
+      if (activeEdges.length < 2) {
+        const ids = [...state.stars], seen = new Set(activeEdges.map(([a, b]) => `${Math.min(a, b)}-${Math.max(a, b)}`));
+        for (const id of ids) {
+          const sA = COVE_STARS[id];
+          let best = -1, bestD = 340;
+          for (const other of ids) {
+            if (other === id) continue;
+            const d = dist(sA.x, sA.y, COVE_STARS[other].x, COVE_STARS[other].y);
+            if (d < bestD) { bestD = d; best = other; }
+          }
+          if (best >= 0) {
+            const key = `${Math.min(id, best)}-${Math.max(id, best)}`;
+            if (!seen.has(key)) { seen.add(key); activeEdges.push([id, best]); }
+          }
+        }
+      }
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let i = 0; i < activeEdges.length; i++) {
+        const a = COVE_STARS[activeEdges[i][0]], b = COVE_STARS[activeEdges[i][1]];
+        const wave = calm ? 0.65 : 0.5 + 0.5 * Math.sin(time * (all12 ? 2.8 : 1.7) + i * 0.55);
+        const haloAlpha = (all12 ? 0.24 + wave * 0.24 : 0.14 + wave * 0.1) + nf * 0.16;
+        const coreAlpha = (all12 ? 0.54 + wave * 0.34 : 0.34 + wave * 0.16) + nf * 0.18;
+        ctx.strokeStyle = `rgba(255,216,107,${clamp(haloAlpha, 0, 0.85).toFixed(3)})`;
+        ctx.lineWidth = all12 ? 5.6 : 3.6;
+        ctx.setLineDash([]);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        ctx.strokeStyle = `rgba(255,248,220,${clamp(coreAlpha, 0, 0.95).toFixed(3)})`;
+        ctx.lineWidth = all12 ? 1.7 : 1.25;
+        if (!all12) ctx.setLineDash([6, 5]);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      // Soft glowing anchor pinpoints on collected stars
+      for (const id of state.stars) {
+        const s = COVE_STARS[id];
+        const tw = calm ? 0.7 : 0.55 + 0.45 * Math.sin(time * (all12 ? 3.8 : 2.2) + id * 0.9);
+        const r = all12 ? 10 + tw * 5 : 6.5;
+        const ng = ctx.createRadialGradient(s.x, s.y, 1, s.x, s.y, r);
+        ng.addColorStop(0, `rgba(255,244,196,${(all12 ? 0.58 + tw * 0.25 : 0.38).toFixed(2)})`);
+        ng.addColorStop(1, 'rgba(255,216,107,0)');
+        ctx.fillStyle = ng; ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = all12 ? '#fff6d1' : '#ffd86b';
+        if (all12) {
+          drawStarShape(ctx, s.x, s.y, 4.4 + tw * 1.4, 1.9 + tw * 0.5, calm ? 0 : time * 0.8 + id);
+          ctx.fill();
+        } else {
+          ctx.beginPath(); ctx.arc(s.x, s.y, 2.4, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      // Warm traveling starlight shimmer glints along the completed 12-star ring
+      if (all12 && !calm) {
+        const ringN = CONSTELLATION_RING.length;
+        for (let k = 0; k < 3; k++) {
+          const pos = ((time * 1.35 + (k * ringN) / 3) % ringN + ringN) % ringN;
+          const idx = Math.floor(pos), frac = pos - idx;
+          const a = COVE_STARS[CONSTELLATION_RING[idx]], b = COVE_STARS[CONSTELLATION_RING[(idx + 1) % ringN]];
+          const gx = a.x + (b.x - a.x) * frac, gy = a.y + (b.y - a.y) * frac;
+          const sg = ctx.createRadialGradient(gx, gy, 1, gx, gy, 14);
+          sg.addColorStop(0, 'rgba(255,250,224,.95)'); sg.addColorStop(1, 'rgba(255,216,107,0)');
+          ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(gx, gy, 14, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      ctx.restore();
     }
 
     // 12 Optional Collectible Golden Stars (pulsing rays & gentle bob)

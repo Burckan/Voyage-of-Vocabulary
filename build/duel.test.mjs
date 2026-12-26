@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ITEMS } from '../js/words.js';
 import {
-  DuelMatch, MAX_HP, BASE_DMG, SPECIAL_DMG, COUNTER_BONUS, LOCK_SECONDS, WINS_NEEDED,
+  DuelMatch, MAX_HP, BASE_DMG, SPECIAL_DMG, COUNTER_BONUS, CRIT_BONUS, LOCK_SECONDS, WINS_NEEDED,
 } from '../js/duel-rules.js';
 
 const fixedRng = () => 0.37;
@@ -102,5 +102,62 @@ test('DuelMatch: solo Rival AI telegraphs charge and fires after delay', () => {
   for (let i = 0; i < 60 && !res; i++) res = m.stepAI(0.1);
   assert.ok(res && res.type === 'hit' && res.attacker === 1);
   assert.equal(m.fighters[0].hp, MAX_HP - BASE_DMG);
+});
+
+test('DuelMatch: Quick-Draw Critical Strike awards +4 damage and tracks telemetry', () => {
+  const m = new DuelMatch(ITEMS.slice(0, 20), { names: ['Ada', 'Leo'], rnd: fixedRng });
+  assert.equal(m.promptAge, 0);
+  assert.equal(m.fighters[0].crits, 0);
+  assert.equal(m.fighters[0].fastest, null);
+
+  m.tick(1.0);
+  assert.ok(m.promptAge > 0 && m.promptAge <= 2.2);
+  const fastAge = m.promptAge;
+  const hit = m.pick(0, m.prompt.right);
+  assert.equal(hit.type, 'hit');
+  assert.equal(hit.crit, true);
+  assert.equal(hit.dmg, BASE_DMG + CRIT_BONUS);
+  assert.equal(m.fighters[0].crits, 1);
+  assert.equal(m.fighters[0].attempts, 1);
+  assert.equal(m.fighters[0].fastest, fastAge);
+
+  // Next prompt resets promptAge; answering after 2.2s does not crit.
+  m.nextPrompt();
+  assert.equal(m.promptAge, 0);
+  for (let i = 0; i < 25; i++) m.tick(0.1);
+  assert.ok(m.promptAge > 2.2);
+  const slow = m.pick(0, m.prompt.right);
+  assert.equal(slow.type, 'hit');
+  assert.equal(slow.crit, false);
+  assert.equal(slow.dmg, BASE_DMG + 4); // 2-hit combo bonus only, no crit bonus
+  assert.equal(m.fighters[0].crits, 1);
+  assert.equal(m.fighters[0].attempts, 2);
+  assert.equal(m.fighters[0].fastest, fastAge);
+});
+
+test('DuelMatch: suddenDeath flag sets on tie timeout and clears on startNextRound', () => {
+  const m = new DuelMatch(ITEMS.slice(0, 20), { names: ['Ada', 'Leo'], rnd: fixedRng });
+  assert.equal(m.suddenDeath, false);
+
+  let ev = null;
+  for (let i = 0; i < 650 && !ev; i++) ev = m.tick(0.1);
+  assert.deepEqual(ev, { type: 'sudden-death' });
+  assert.equal(m.suddenDeath, true);
+  assert.equal(m.clock, 15);
+
+  // Break the tie and finish round 1 by timeout, then start round 2.
+  m.pick(0, m.prompt.right);
+  m.nextPrompt();
+  ev = null;
+  for (let i = 0; i < 200 && !ev; i++) ev = m.tick(0.1);
+  assert.equal(ev.type, 'timeout');
+  assert.equal(ev.winner, 0);
+  assert.equal(m.roundOver, true);
+  assert.equal(m.over, false);
+
+  m.startNextRound();
+  assert.equal(m.round, 2);
+  assert.equal(m.suddenDeath, false);
+  assert.equal(m.promptAge, 0);
 });
 

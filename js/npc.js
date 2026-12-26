@@ -27,6 +27,7 @@ export const NPCS = {
       'If you ever see “apply to a scholarship” written on a rock, wash it off immediately.',
       'The foghorn only sounds when somebody writes “nowadays, technology is very good”.',
       'Always “conduct research”, never “make a research” — the tide turns sour over loose verbs.',
+      'Say “discuss the issue”, never “discuss about” — the sea has no patience for spare prepositions.',
       'One crisp preposition can turn a choppy Band 6 paragraph into calm Band 8 water.',
     ],
   },
@@ -53,6 +54,7 @@ export const NPCS = {
       'LIMITED TIME: 50% OFF SAYING “VERY IMPORTANT”!',
       'BEST LANTERN OIL ON THE CHART — ONLY SLIGHTLY SMELLS OF COFFEE!',
       'HOT TIP: “POSE A THREAT”, NEVER “DO A THREAT” — COUNTERFEIT VERBS SINK SHIPS!',
+      'FREE HARBOUR TIP: “MAKE A DECISION”, NEVER “DO A DECISION” — AND “HEAVY TRAFFIC”, NOT “BIG TRAFFIC”!',
     ],
   },
 };
@@ -73,6 +75,10 @@ const WEAK_VERBS = new Set([
   'put', 'puts', 'putting',
   'go', 'goes', 'went', 'going',
 ]);
+const WEAK_ADJECTIVES = new Set([
+  'big', 'strong', 'good', 'bad', 'hard', 'high', 'large', 'small',
+  'cheap', 'fast', 'nice', 'great', 'deep', 'much', 'many', 'heavy', 'serious',
+]);
 const IRREGULAR_FORMS = {
   take: ['took', 'taken'], make: ['made'], give: ['gave', 'given'],
   strike: ['struck'], hold: ['held'], lead: ['led'], fall: ['fell', 'fallen'],
@@ -89,6 +95,311 @@ const IRREGULAR_FORMS = {
   have: ['has', 'had', 'having'],
   do: ['does', 'did', 'done', 'doing'],
 };
+
+const CONTRACTION_RE = /\b(don't|doesn't|didn't|can't|couldn't|won't|wouldn't|shouldn't|mustn't|isn't|aren't|wasn't|weren't|haven't|hasn't|hadn't|ain't|i'm|i've|i'll|i'd|you're|you've|you'll|you'd|we're|we've|we'll|we'd|they're|they've|they'll|they'd|he's|she's|it's|that's|there's|here's|who's|what's|where's|let's)\b/;
+const SLANG_RE = /\b(gonna|wanna|gotta|kinda|sorta|dunno|yeah|yep|nope|lol|omg|btw|tbh|stuff|guys)\b/;
+const CLICHE_RE = /\b(very good|very bad|very big|very small|very important|very nice|really good|really bad|a lot of|lots of|nowadays)\b/;
+
+const HIGH_LINKERS = [
+  'although', 'even though', 'whereas', 'whilst', 'while', 'despite', 'in spite of',
+  'however', 'consequently', 'therefore', 'nevertheless', 'nonetheless',
+  'furthermore', 'moreover', 'additionally', 'in addition', 'thus', 'hence',
+  'as a result', 'as a consequence', 'in order to', 'so that', 'provided that',
+  'unless', 'whereby', 'conversely', 'on the other hand', 'in contrast', 'not only',
+];
+const BASIC_LINKERS = [
+  'because', 'since', 'though', 'which', 'whose', 'whenever', 'whether',
+  'rather than', 'instead of', 'due to', 'owing to', 'if', 'when', 'before', 'after', 'until', 'without',
+];
+const COMMON_LONG_WORDS = new Set([
+  'because', 'although', 'whereas', 'however', 'without', 'through', 'between',
+  'another', 'nothing', 'someone', 'everyone', 'anything', 'something', 'everything',
+  'usually', 'actually', 'already', 'getting', 'looking', 'putting', 'leaving',
+]);
+
+// High-frequency IELTS & Turkish-learner transfer traps (checked with zero-lookbehind word-boundary regexes).
+const IELTS_TRAPS = [
+  {
+    re: /\bdiscuss(?:es|ed|ing)? about\b/,
+    fix: () => 'discuss (without ‘about’)',
+    note: '‘discuss’ already carries ‘about’ — use it directly with the topic',
+  },
+  {
+    re: /\bexplain(?:s|ed|ing)? (?:me|us|him|her|them)\b/,
+    fix: m => {
+      const pron = m[0].split(' ').pop();
+      return `explain (something) to ${pron}`;
+    },
+    note: '‘explain’ needs ‘to’ before the person',
+  },
+  {
+    re: /\bdepend(?:s|ed|ing)? to\b/,
+    fix: () => 'depend on',
+    note: '‘depend’ always pairs with ‘on’, never ‘to’',
+  },
+  {
+    re: /\brel(?:y|ies|ied|ying) (?:to|in)\b/,
+    fix: () => 'rely on',
+    note: '‘rely’ always pairs with ‘on’',
+  },
+  {
+    re: /\bemphasi[sz](?:e|es|ed|ing) on\b/,
+    fix: () => 'emphasise (no ‘on’) or ‘put emphasis on’',
+    note: 'use ‘emphasis on’ as a noun phrase, or the verb ‘emphasise’ directly without ‘on’',
+  },
+  {
+    re: /\bmention(?:s|ed|ing)? about\b/,
+    fix: () => 'mention (without ‘about’)',
+    note: '‘mention’ takes a direct object without ‘about’',
+  },
+  {
+    re: /\b(?:can|could|will|would|must|should|cannot|unable to) reach to\b|\breached to (?:the|a|an)\b/,
+    fix: () => 'reach (without ‘to’)',
+    note: '‘reach’ is transitive in English and takes no ‘to’',
+  },
+  {
+    re: /\bconsist(?:s|ed|ing)? from\b/,
+    fix: () => 'consist of',
+    note: '‘consist’ pairs with ‘of’, not ‘from’',
+  },
+  {
+    re: /\bresponsible from\b/,
+    fix: () => 'responsible for',
+    note: 'use ‘responsible for’, not ‘from’',
+  },
+  {
+    re: /\b(?:afraid|scared) from\b/,
+    fix: m => `${m[0].split(' ')[0]} of`,
+    note: 'use ‘of’, not ‘from’, after afraid/scared',
+  },
+  {
+    re: /\binterested (?:with|on)\b/,
+    fix: () => 'interested in',
+    note: '‘interested’ pairs with ‘in’',
+  },
+  {
+    re: /\baccording to me\b/,
+    fix: () => 'in my opinion / from my perspective',
+    note: 'use ‘according to’ for other sources, and ‘in my view’ for yourself',
+  },
+  {
+    re: /\b(?:do|does|did|doing|done) (?:a |an |the |good |bad |right |wrong |hard |difficult |important |major )?decisions?\b/,
+    fix: () => 'make a decision',
+    note: 'decisions are ‘made’, never ‘done’',
+  },
+  {
+    re: /\b(?:do|does|did|doing|done) (?:a |the |big |huge |serious |common |costly |terrible )?mistakes?\b/,
+    fix: () => 'make a mistake',
+    note: 'mistakes are ‘made’, never ‘done’',
+  },
+  {
+    re: /\b(?:do|does|did|doing|done) (?:an? |real |good |great )?(?:progress|effort|efforts)\b/,
+    fix: m => (m[0].includes('progress') ? 'make progress' : 'make an effort'),
+    note: 'pair progress and effort with ‘make’, not ‘do’',
+  },
+  {
+    re: /\b(?:have|has|had|having|make|makes|made|making) (?:a |an |some |much |many )?research(?:es)?\b|\b(?:do|does|did|doing|done|conduct|conducts|conducted|conducting) a research\b/,
+    fix: () => 'conduct research',
+    note: '‘research’ is uncountable and pairs with ‘conduct’ or ‘carry out’',
+  },
+  {
+    re: /\b(?:do|does|did|doing|done) (?:a )?threats?\b/,
+    fix: () => 'pose a threat',
+    note: 'in IELTS academic prose, problems ‘pose a threat’',
+  },
+  {
+    re: /\b(?:make|makes|made|making|do|does|did|doing|done) a crime\b|\b(?:make|makes|made|making) crimes\b/,
+    fix: () => 'commit a crime',
+    note: 'crimes are ‘committed’, never ‘made’ or ‘done’',
+  },
+  {
+    re: /\b(?:make|makes|made|making|enter|enters|entered|entering) (?:an |the )?exams?\b/,
+    fix: () => 'take / sit an exam',
+    note: 'students ‘take’ or ‘sit’ an exam, rather than ‘enter’ or ‘make’ one',
+  },
+  {
+    re: /\b(?:make|makes|made|making) (?:my |your |his |her |our |their |the )?homework\b/,
+    fix: () => 'do homework',
+    note: 'homework is ‘done’, not ‘made’',
+  },
+  {
+    re: /\bbig (problems?|issues?|threats?|challenges?)\b/,
+    fix: m => `pressing / serious ${m[1]}`,
+    note: '‘big’ feels informal in IELTS Task 2 — upgrade to ‘pressing’, ‘serious’, or ‘major’',
+  },
+  {
+    re: /\b(?:strong|big) (traffic|rain|snow|workload)\b/,
+    fix: m => `heavy ${m[1]}`,
+    note: 'English collocates ‘heavy’ (not ‘strong’ or ‘big’) with this noun',
+  },
+  {
+    re: /\b(?:strong|big) (pollution|congestion)\b/,
+    fix: m => `severe ${m[1]}`,
+    note: 'pair ‘severe’ or ‘heavy’ with pollution/congestion for Band 8+ tone',
+  },
+  {
+    re: /\bbig (effects?|impacts?|influences?|differences?|roles?|advantages?|disadvantages?)\b/,
+    fix: m => `significant / major ${m[1]}`,
+    note: 'swap ‘big’ for ‘significant’ or ‘major’ in academic writing',
+  },
+  {
+    re: /\b(an advice|advices|informations|equipments|homeworks)\b/,
+    fix: m => {
+      const w = m[1];
+      if (w.includes('advice')) return 'advice / a piece of advice';
+      return w.replace(/s$/, '');
+    },
+    note: 'this noun is uncountable in English (no ‘a’ and no plural ‘-s’)',
+  },
+];
+
+const displayCasual = s => s.replace(/^i'/, 'I’').replace(/'/g, '’');
+
+export function detectIeltsTrap(text) {
+  const low = clean(text);
+  if (!low) return null;
+  for (const t of IELTS_TRAPS) {
+    const m = low.match(t.re);
+    if (m) {
+      return {
+        kind: 'l1-trap',
+        used: m[0],
+        fix: t.fix(m),
+        note: t.note,
+      };
+    }
+  }
+  return null;
+}
+
+function findLinker(low, list) {
+  for (const linker of list) {
+    if (linker === 'while' && /\b(?:for|after|in) a while\b/.test(low)) continue;
+    const re = new RegExp(`\\b${linker.replace(/\s+/g, '\\s+')}\\b`);
+    if (re.test(low)) return linker;
+  }
+  return null;
+}
+
+export function scoreSentenceBand(text, item, check = null) {
+  const raw = String(text || '').trim();
+  const low = clean(raw);
+  const words = low.split(' ').filter(Boolean);
+  const wordCount = words.length;
+  const matchInfo = check || (item ? matchesPhraseLoose(raw, item) : { matched: true, exact: true });
+  const exact = !!matchInfo.exact;
+
+  const highLinker = findLinker(low, HIGH_LINKERS);
+  const basicLinker = highLinker ? null : findLinker(low, BASIC_LINKERS);
+  const linkerUsed = highLinker || basicLinker;
+  const hasClausePunct = /[,;:]|\s[—–]\s/.test(raw);
+  const hasComplexClause = !!(highLinker || (basicLinker && wordCount >= 9) || (hasClausePunct && wordCount >= 11));
+
+  const contractionMatch = low.match(CONTRACTION_RE);
+  const slangMatch = contractionMatch ? null : low.match(SLANG_RE);
+  const casualMatch = contractionMatch || slangMatch;
+  const clicheMatch = low.match(CLICHE_RE);
+  const trap = detectIeltsTrap(low);
+
+  const startsCapital = /^[“"‘'(\[]*[A-Z]/.test(raw);
+  const endsPunct = /[.!?][”"’')\]]*$/.test(raw);
+  const formalRegister = !casualMatch && !trap;
+
+  const targetSet = new Set(item ? clean(item.p).split(' ').filter(Boolean) : []);
+  const academicSet = new Set();
+  for (const w of words) {
+    const bare = w.replace(/'s$/, '');
+    if (bare.length >= 7 && !targetSet.has(bare) && !COMMON_LONG_WORDS.has(bare)) {
+      academicSet.add(bare);
+    }
+  }
+  const academicWords = academicSet.size;
+
+  let score = 7.0;
+  if (wordCount >= 9) score += 0.5;
+  if (wordCount >= 14) score += 0.25;
+  if (highLinker) score += 0.75;
+  else if (basicLinker) score += 0.4;
+  if (hasClausePunct && wordCount >= 9) score += 0.25;
+
+  if (casualMatch) score -= 0.5;
+  else if (!clicheMatch && !trap) score += 0.2;
+
+  if (trap) score -= 0.5;
+
+  if (startsCapital && endsPunct) score += 0.2;
+  else if (!startsCapital && !endsPunct) score -= 0.2;
+
+  if (exact) score += 0.15;
+  if (academicWords >= 2) score += 0.25;
+
+  let band = Math.round(Math.max(7.0, Math.min(9.0, score)) * 2) / 2;
+
+  // Enforce authentic IELTS band ceilings for complexity, register, mechanics, and Band 9 development.
+  if (!hasComplexClause) band = Math.min(band, 8.0);
+  if (casualMatch || trap) band = Math.min(band, hasComplexClause ? 8.0 : 7.5);
+  if (!startsCapital || !endsPunct) band = Math.min(band, 8.5);
+  const band9Ready = wordCount >= 13 && !!highLinker && hasClausePunct && formalRegister && !clicheMatch && startsCapital && endsPunct && academicWords >= 2;
+  if (!band9Ready) band = Math.min(band, 8.5);
+
+  const label = `Band ${band.toFixed(1)}`;
+  let tip = '';
+
+  if (trap) {
+    tip = `Watch out for “${trap.used}” — IELTS expects “${trap.fix}” (${trap.note}). Fixing that pushes this higher!`;
+  } else if (casualMatch) {
+    const shown = displayCasual(casualMatch[0]);
+    tip = hasComplexClause
+      ? `Strong clause structure! Replace informal “${shown}” with full academic phrasing to reach Band 8.5+.`
+      : `Clear usage (${label}). Avoid informal “${shown}” in Task 2 essays and expand with a linker like ‘although’ or ‘whereas’.`;
+  } else if (!startsCapital || !endsPunct) {
+    const need = !startsCapital && !endsPunct
+      ? 'a capital start and closing punctuation'
+      : !startsCapital ? 'a capital letter at the start' : 'closing punctuation';
+    tip = `Solid phrasing (${label}). Add ${need} for polished Band 8.5+ presentation.`;
+  } else if (clicheMatch) {
+    tip = `Clean usage (${label}). Upgrading “${clicheMatch[0]}” to sharper academic vocabulary will lift this straight to Band 8.5+.`;
+  } else if (band >= 9.0) {
+    tip = `Examiner-grade Band 9.0 prose — seamless “${highLinker}” clause, formal register, and natural collocation!`;
+  } else if (band >= 8.5) {
+    tip = linkerUsed
+      ? `Strong complex clause with “${linkerUsed}” and crisp academic register — Band 8.5!`
+      : `Well-crafted complex structure and academic register — Band 8.5!`;
+  } else if (band >= 8.0) {
+    if (!hasComplexClause) {
+      tip = `Clean academic usage (${label}). Try adding a contrasting clause with ‘although’ or ‘whereas’ for Band 8.5+.`;
+    } else if (!exact) {
+      tip = `Natural inflection and smooth flow (${label}). Pair with a linker like ‘whereas’ or ‘consequently’ for Band 8.5+.`;
+    } else {
+      tip = `Polished Task 2 phrasing (${label}). Extend slightly with a contrasting or cause-effect clause for Band 8.5+.`;
+    }
+  } else if (band >= 7.5) {
+    tip = `Clean usage (${label}). Try adding a contrasting clause with ‘although’ or ‘whereas’ for Band 8.5.`;
+  } else {
+    tip = `Accurate collocation (${label}). Expand to 9+ words with formal register and a linker like ‘because’ or ‘although’ for Band 8.0+.`;
+  }
+
+  return {
+    band,
+    label,
+    tip,
+    signals: {
+      wordCount,
+      exact,
+      hasComplexClause,
+      hasHighLinker: !!highLinker,
+      linkerUsed,
+      formalRegister,
+      contraction: casualMatch ? displayCasual(casualMatch[0]) : null,
+      cliche: clicheMatch ? clicheMatch[0] : null,
+      trap: trap ? trap.used : null,
+      startsCapital,
+      endsPunct,
+      hasClausePunct,
+      academicWords,
+    },
+  };
+}
 
 function wordMatches(inputWord, targetWord) {
   if (inputWord === targetWord) return true;
@@ -121,8 +432,9 @@ function editDist(a, b) {
   return dp[b.length];
 }
 
-function diagnoseCollocationMiss(lowText, item) {
-  const inputWords = lowText.split(' ').filter(Boolean);
+export function diagnoseCollocationMiss(lowText, item) {
+  const low = clean(lowText);
+  const inputWords = low.split(' ').filter(Boolean);
   const targetWords = clean(item.p).split(' ').filter(Boolean);
   if (!inputWords.length || !targetWords.length) return null;
 
@@ -143,7 +455,6 @@ function diagnoseCollocationMiss(lowText, item) {
   if (contentWords.length > 0 && missingContent.length === 0) {
     const missingPreps = targetPreps.filter(p => !inputWords.includes(p));
     if (missingPreps.length > 0) {
-      // Check if the student placed a different preposition adjacent to a matched content word
       let usedPrep = null;
       for (const mc of matchedContent) {
         for (const offset of [1, 2, -1]) {
@@ -166,19 +477,41 @@ function diagnoseCollocationMiss(lowText, item) {
     }
   }
 
-  // 2. Wrong partner verb before a matched noun/anchor (e.g. “make research” -> “conduct research”)
+  // 2. Wrong partner verb or weak adjective before a matched noun/anchor
   let partialHead = null;
-  if (targetWords.length >= 2 && missingContent.length >= 1 && matchedContent.length >= 1) {
-    const head = targetWords[0];
-    if (!PREPOSITIONS.has(head) && !ARTICLES.has(head) && missingContent.includes(head)) {
-      const anchor = matchedContent[0];
+  if (contentWords.length >= 2 && missingContent.length >= 1 && matchedContent.length >= 1) {
+    const head = contentWords[0];
+    const anchor = matchedContent[0];
+    const anchorPhrase = matchedContent.length >= 2
+      && matchedContent[matchedContent.length - 1].idx - anchor.idx <= matchedContent.length
+      ? matchedContent.map(m => m.word).join(' ')
+      : anchor.word;
+
+    if (missingContent.includes(head)) {
       for (const offset of [-1, -2]) {
         const prev = inputWords[anchor.idx + offset];
         if (prev && WEAK_VERBS.has(prev) && !wordMatches(prev, head)) {
-          return { kind: 'wrong-collocate', usedVerb: prev, needHead: head, anchor: anchor.word };
+          return { kind: 'wrong-collocate', usedVerb: prev, needHead: head, anchor: anchorPhrase };
         }
       }
-      partialHead = { kind: 'partial-head', needHead: head, anchor: anchor.word };
+    }
+
+    // Check weak adjective directly preceding a matched noun (e.g. “big workload” -> “heavy workload”)
+    for (const missing of missingContent) {
+      const mPos = targetWords.indexOf(missing);
+      for (const mc of matchedContent) {
+        const aPos = targetWords.indexOf(mc.word);
+        if (aPos - mPos === 1) {
+          const prev = inputWords[mc.idx - 1];
+          if (prev && WEAK_ADJECTIVES.has(prev) && !wordMatches(prev, missing)) {
+            return { kind: 'wrong-adj', usedAdj: prev, needHead: missing, anchor: mc.word };
+          }
+        }
+      }
+    }
+
+    if (missingContent.includes(head)) {
+      partialHead = { kind: 'partial-head', needHead: head, anchor: anchorPhrase };
     }
   }
 
@@ -195,9 +528,13 @@ function diagnoseCollocationMiss(lowText, item) {
     }
   }
 
+  // 4. Classic IELTS & Turkish-learner transfer traps (discuss about, explain me, depend to, big problem, do a decision, have a research...)
+  const l1Trap = detectIeltsTrap(low);
+  if (l1Trap) return l1Trap;
+
   if (partialHead) return partialHead;
 
-  // 4. Partial collocation match (student used part of a multi-word expression)
+  // 5. Partial collocation match (student used part of a multi-word expression)
   if (targetWords.length >= 2 && matchedContent.length >= 1) {
     const strong = matchedContent.find(m => m.word.length >= 4) || matchedContent[0];
     return { kind: 'partial-phrase', matchedWord: strong.word };
@@ -225,6 +562,8 @@ export class NpcConversation {
     this.usedIds = new Set();
     this.completed = 0;
     this.turns = 0;
+    this.streak = 0;
+    this.bestStreak = 0;
     this.messages = [];
     this.target = pickChallenge(island, save, this.usedIds);
     this.usedIds.add(this.target.id);
@@ -251,7 +590,7 @@ export class NpcConversation {
 
   hint() {
     const item = this.target;
-    const model = fill(item.s, item.p);
+    const model = item.s && item.s.includes('___') ? fill(item.s, item.p) : (item.s || item.p);
     const line = this.npc.id === 'barnaby'
       ? `Hint — Turkish: “${item.tr}”. Pattern: ${firstLetters(item.p)}. For example: “${model}” Now try one in your own words.`
       : `PSST! TRADE SECRET! Turkish: “${item.tr}”. Starts like: ${firstLetters(item.p)}. Model deal: “${model}” Now pitch me YOUR sentence!`;
@@ -259,7 +598,8 @@ export class NpcConversation {
     return line;
   }
 
-  nextChallenge() {
+  nextChallenge({ keepStreak = false } = {}) {
+    if (!keepStreak) this.streak = 0;
     this.target = pickChallenge(this.island, this.save, this.usedIds);
     this.usedIds.add(this.target.id);
     const prompt = this.challengePrompt(this.target);
@@ -267,7 +607,7 @@ export class NpcConversation {
     return prompt;
   }
 
-  // Evaluate player input locally (instant, offline). Returns { reply, rewarded, item, model }.
+  // Evaluate player input locally (instant, offline). Returns { reply, rewarded, item, model, band, streak, rating }.
   replyOffline(rawText) {
     const text = String(rawText || '').trim();
     if (!text) return null;
@@ -283,9 +623,11 @@ export class NpcConversation {
       return { reply: r, rewarded: false, item };
     }
     if (/^(skip|another|next|new phrase)$/.test(low)) {
+      const prompt = this.nextChallenge({ keepStreak: false });
       const r = this.npc.id === 'barnaby'
-        ? `Fair enough. We will leave “${item.p}” for the tide. ` + this.nextChallenge()
-        : `NO PROBLEM! SWITCHING MERCHANDISE! ` + this.nextChallenge();
+        ? `Fair enough. We will leave “${item.p}” for the tide. ${prompt}`
+        : `NO PROBLEM! SWITCHING MERCHANDISE! ${prompt}`;
+      this.messages[this.messages.length - 1].text = r;
       return { reply: r, rewarded: false, item: this.target };
     }
     if (low.includes('seagull') || low.includes('bird') || low.includes('gull') || low.includes('plants are not real')) {
@@ -313,6 +655,7 @@ export class NpcConversation {
     // 2. Check IELTS phrase usage and wrong-form traps
     const check = matchesPhraseLoose(text, item);
     if (check.trap) {
+      this.streak = 0;
       const r = this.npc.id === 'barnaby'
         ? pick([
           `Careful — “${check.trap}” is a classic trap. The seagulls whisper that one to sink essays. Use the exact form “${item.p}” instead.`,
@@ -345,26 +688,63 @@ export class NpcConversation {
 
     if (check.matched) {
       this.completed += 1;
-      const model = fill(item.s, item.p);
-      const praise = this.npc.id === 'barnaby'
+      this.streak += 1;
+      this.bestStreak = Math.max(this.bestStreak, this.streak);
+      const model = item.s && item.s.includes('___') ? fill(item.s, item.p) : (item.s || item.p);
+      const rating = scoreSentenceBand(text, item, check);
+      const streakTag = this.streak >= 3
+        ? ` · ${this.streak}× Streak!`
+        : this.streak === 2
+          ? ' · 2× Streak'
+          : '';
+      const streakCheer = this.streak >= 3
+        ? (this.npc.id === 'barnaby'
+          ? ` ${this.streak} in a row — even the seagulls are taking notes.`
+          : ` ${this.streak} IN A ROW!! The harbour bell can barely keep up!`)
+        : this.streak === 2
+          ? (this.npc.id === 'barnaby'
+            ? ' Two tidy sentences running — steady hands on the helm.'
+            : ' Two in a row — you are on a harbour hot streak!')
+          : '';
+      const praise = (this.npc.id === 'barnaby'
         ? pick([
-          `Clean work. “${item.p}” sits naturally in your sentence — the lamp burns brighter for it. (+2 oil, +18 readiness)`,
-          `Quietly impressive. “${item.p}” lands with the poise of an examiner’s favourite paragraph. (+2 oil, +18 readiness)`,
-          `Splendidly put. Not a wasted syllable, and “${item.p}” carries its weight like seasoned oak. (+2 oil, +18 readiness)`,
-          `Now that is proper English. “${item.p}” fits so neatly the seagulls have nothing left to nitpick. (+2 oil, +18 readiness)`,
-          `Steady hand, crisp phrasing. “${item.p}” belongs right where you placed it — well earned. (+2 oil, +18 readiness)`,
-          `Rather fine, actually. If every sentence in the harbour read like that with “${item.p}”, I could retire the foghorn. (+2 oil, +18 readiness)`,
+          `Clean work. “${item.p}” sits naturally in your sentence — the lamp burns brighter for it.`,
+          `Quietly impressive. “${item.p}” lands with the poise of an examiner’s favourite paragraph.`,
+          `Splendidly put. Not a wasted syllable, and “${item.p}” carries its weight like seasoned oak.`,
+          `Now that is proper English. “${item.p}” fits so neatly the seagulls have nothing left to nitpick.`,
+          `Steady hand, crisp phrasing. “${item.p}” belongs right where you placed it — well earned.`,
+          `Rather fine, actually. If every sentence in the harbour read like that with “${item.p}”, I could retire the foghorn.`,
         ], this.completed - 1)
         : pick([
-          `SOLD!! WHAT A SENTENCE!! Band 8 quality right off the pier! Here’s +2 lantern oil and +18 readiness!`,
-          `STRIKE THE BELL!! “${item.p}” gleams like polished brass! Take +2 lantern oil and +18 readiness!`,
-          `DEAL OF THE CENTURY!! Smooth as calm water — “${item.p}” earns you +2 lantern oil and +18 readiness!`,
-          `TOP-SHELF VOCABULARY!! Even the harbour master would frame “${item.p}” on his wall! +2 lantern oil and +18 readiness!`,
-        ], this.completed - 1);
-      this.messages.push({ who: 'npc', text: praise, good: true, model });
+          `SOLD!! WHAT A SENTENCE!! ${rating.label} quality right off the pier!`,
+          `STRIKE THE BELL!! “${item.p}” gleams like polished brass!`,
+          `DEAL OF THE CENTURY!! Smooth as calm water — “${item.p}” sails like a dream!`,
+          `TOP-SHELF VOCABULARY!! Even the harbour master would frame “${item.p}” on his wall!`,
+        ], this.completed - 1)) + streakCheer;
+      const fullReply = `★ ${rating.label}${streakTag} — ${praise}\n${rating.tip} (+2 oil, +18 readiness)\nBand 9 Model: “${model}”`;
+      this.messages.push({
+        who: 'npc',
+        text: fullReply,
+        good: true,
+        model,
+        band: rating.band,
+        bandLabel: rating.label,
+        streak: this.streak,
+        tip: rating.tip,
+      });
       const prev = item;
-      this.nextChallenge();
-      return { reply: praise, rewarded: true, item: prev, model };
+      this.nextChallenge({ keepStreak: true });
+      return {
+        reply: fullReply,
+        rewarded: true,
+        item: prev,
+        model,
+        band: rating.band,
+        bandLabel: rating.label,
+        tip: rating.tip,
+        streak: this.streak,
+        rating,
+      };
     }
 
     // 3. Check if they used an accepted synonym from item.also
@@ -378,7 +758,7 @@ export class NpcConversation {
       }
     }
 
-    // 4. Sharper IELTS collocation & preposition nudges for near-misses
+    // 4. Sharper IELTS collocation, preposition & Turkish-learner transfer nudges for near-misses
     const miss = diagnoseCollocationMiss(low, item);
     if (miss) {
       let r = '';
@@ -398,6 +778,15 @@ export class NpcConversation {
         r = this.npc.id === 'barnaby'
           ? `Close — “${miss.usedVerb}” does not naturally pair with “${miss.anchor}” in academic English. Examiners look for “${miss.needHead}” in “${item.p}”.`
           : `NEAR MISS ON THE QUAY! “${miss.usedVerb}” is the wrong partner for “${miss.anchor}” — upgrade to “${item.p}” for instant Band 8 sheen!`;
+      } else if (miss.kind === 'wrong-adj') {
+        r = this.npc.id === 'barnaby'
+          ? `Close — “${miss.usedAdj}” feels a touch loose beside “${miss.anchor}” in IELTS writing. Pair it with “${miss.needHead}” to form “${item.p}”.`
+          : `ALMOST A BARGAIN! “${miss.usedAdj} ${miss.anchor}” won’t fool an IELTS examiner — swap “${miss.usedAdj}” for “${miss.needHead}” to lock in “${item.p}”!`;
+      } else if (miss.kind === 'l1-trap') {
+        this.streak = 0;
+        r = this.npc.id === 'barnaby'
+          ? `Careful with “${miss.used}” — ${miss.note}; write “${miss.fix}” instead. Tidy that up and weave “${item.p}” into your sentence.`
+          : `CUSTOMS ALERT, CAPTAIN! “${miss.used}” is a classic IELTS trap — swap it for “${miss.fix}” (${miss.note}) and pack “${item.p}” into your line!`;
       } else if (miss.kind === 'partial-head') {
         r = this.npc.id === 'barnaby'
           ? `You have “${miss.anchor}” on deck, which is half the craft — now pair it with “${miss.needHead}” to form the exact collocation “${item.p}”.`
@@ -413,7 +802,7 @@ export class NpcConversation {
       }
       if (r) {
         this.messages.push({ who: 'npc', text: r });
-        return { reply: r, rewarded: false, item };
+        return { reply: r, rewarded: false, item, ...(miss.kind === 'l1-trap' ? { trap: miss.used } : {}) };
       }
     }
 

@@ -31,12 +31,12 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   const root = el(`<div class="voyage" lang="en">
     <div class="cloud-veil" aria-hidden="true"><i class="cloud-l"></i><i class="cloud-r"></i></div>
     <canvas aria-hidden="true"></canvas>
-    <div class="hud"><button type="button" class="round" data-pause aria-label="Pause"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button><div class="course" aria-hidden="true"></div><div class="hull" role="img"></div><output class="points" aria-label="Points">0</output></div>
+    <div class="hud"><button type="button" class="round" data-pause aria-label="Pause"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button><div class="course" aria-hidden="true"></div><span class="sail-fever" data-fever aria-live="polite" hidden></span><div class="hull" role="img"></div><output class="points" aria-label="Points">0</output></div>
     <div class="sail-flash" data-sflash aria-live="polite" hidden></div>
     <section class="card" aria-live="polite"></section>
     <div class="channels" role="group" aria-label="Channels">${[0, 1, 2].map(i => `<button type="button" data-channel="${i}"><kbd>${i + 1}</kbd><span></span></button>`).join('')}</div>
   </div>`);
-  const $ = q => root.querySelector(q), card = $('.card'), channels = $('.channels'), buttons = [...channels.children], stage = document.getElementById('stage');
+  const $ = q => root.querySelector(q), card = $('.card'), channels = $('.channels'), buttons = [...channels.children], stage = document.getElementById('stage'), feverBadge = $('[data-fever]');
   const flashPop = (text, good = true) => {
     const f = $('[data-sflash]');
     if (!f) return;
@@ -47,13 +47,27 @@ export function openVoyage(host, island, items, { review = false } = {}) {
     f.hidden = false;
     later.in(1.4, () => { if (f.textContent === text) f.hidden = true; });
   };
-  stage.hidden = false; stage.append(root); document.body.classList.add('at-sea'); cover();
+  stage.classList.remove('is-fever'); stage.hidden = false; stage.append(root); document.body.classList.add('at-sea'); cover();
   if (!still.matches) setTimeout(() => root.querySelector('.cloud-veil')?.classList.add('is-open'), 40);
   else root.querySelector('.cloud-veil')?.remove();
 
   const lights = i => (i.island === island.id ? i.n - 1 : -1);
   const world = makeWorld($('canvas'), { island: island.id, lit: island.items.map(i => isLit(save, i.id)), reducedMotion: still.matches }), boat = world.boat;
-  let phase = 'start', gate = null, gateS = 0, chosen = -1, lane = 1, time = 0, since = 0, need = 5, paused = null, raf = 0, last = 0, coinsTaken = 0, done = false, dockFrom = 0, slow = 0, frames = 0, resultLit = [], typedRound = [];
+  let phase = 'start', gate = null, gateS = 0, chosen = -1, lane = 1, time = 0, since = 0, need = 5, paused = null, raf = 0, last = 0, coinsTaken = 0, done = false, dockFrom = 0, slow = 0, frames = 0, resultLit = [], typedRound = [], fever = false;
+  const view = { mode: 'sail', fast: 0 };
+  function setFever(on, streak = voyage.streak) {
+    const next = !!on, changed = next !== fever;
+    fever = next;
+    stage.classList.toggle('is-fever', fever);
+    if (feverBadge) {
+      feverBadge.hidden = !fever;
+      feverBadge.textContent = fever ? `★ TRADEWIND FEVER ${streak}×` : '';
+    }
+    if (changed) {
+      world.setFever(fever);
+      sound.fever?.(fever);
+    }
+  }
   boat.wantBelly = 0.6;
   world.mood(0, true); sound.start(); sound.energy(0.2);
 
@@ -98,37 +112,46 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   }
   function choose(i) {
     if (phase !== 'read' || paused) return; if (chosen === i) return go();
-    chosen = lane = i; sound.tap(); world.pick(i); const gap = $('.gap'), text = gate.options[i];
+    chosen = lane = i; sound.tap(); if (world.markChannel) world.markChannel(i); else world.pick(i);
+    const gap = $('.gap'), text = gate.options[i];
     gap.textContent = gate.kind === 'sentence' && /(^|[.?!] )___/.test(gate.text) ? text[0].toUpperCase() + text.slice(1) : text; gap.classList.add('is-tried');
     buttons.forEach((b, k) => { b.classList.toggle('is-chosen', k === i); b.setAttribute('aria-pressed', String(k === i)); }); measure();
   }
-  function go() { if (phase !== 'read' || chosen < 0) return; phase = 'go'; sound.sail(); sound.energy(0.56); boat.wantBelly = 1.15; buttons.forEach(b => { b.disabled = true; }); }
+  function go() { if (phase !== 'read' || chosen < 0) return; phase = 'go'; sound.sail(); sound.energy(fever ? 0.72 : 0.56); boat.wantBelly = fever ? 1.24 : 1.15; if (world.markChannel) world.markChannel(chosen, true); buttons.forEach(b => { b.disabled = true; }); }
   function cross() {
     const g = gate, res = voyage.answer(chosen); gate = null; world.verdict(chosen, g.right);
     buttons.forEach((b, i) => { b.classList.toggle('is-right', i === g.right); b.classList.toggle('is-wrong', i === chosen && !res.right); });
     const whole = g.kind === 'sentence' ? fill(g.item.s, g.item.p) : g.item.p;
     if (res.right) {
-      meet(save, g.item.id, day()); host.keep(); phase = 'open'; since = time; sound.right(voyage.streak); boat.wantBelly = 1.2; boat.speed = Math.max(boat.speed, voyage.streak >= 3 ? 31 : 28.5); sound.energy(voyage.streak >= 3 ? 1 : 0.7); world.sparkle(boat.x, 3, -boat.s - 3, '#ffd76a', voyage.streak >= 3 ? 34 : 26, voyage.streak >= 3 ? 6.8 : 6);
-      world.surge(voyage.streak >= 6 ? 1.3 : voyage.streak >= 3 ? 1.0 : 0.38);
+      const wasFever = fever, feverActive = res.streak >= 5, feverIgnite = feverActive && !wasFever;
+      if (feverActive) setFever(true, res.streak);
+      meet(save, g.item.id, day()); host.keep(); phase = 'open'; since = time; sound.right(voyage.streak); boat.wantBelly = feverActive ? 1.28 : 1.2; boat.speed = Math.max(boat.speed, feverActive ? 32.5 : voyage.streak >= 3 ? 31 : 28.5); sound.energy(feverActive || voyage.streak >= 3 ? 1 : 0.7); world.sparkle(boat.x, 3, -boat.s - 3, '#ffd76a', feverActive ? 40 : voyage.streak >= 3 ? 34 : 26, feverActive ? 7.2 : voyage.streak >= 3 ? 6.8 : 6);
+      world.surge(feverActive ? 1.35 : voyage.streak >= 6 ? 1.3 : voyage.streak >= 3 ? 1.0 : 0.38);
       card.classList.add('is-right'); const gap = $('.gap'); if (gap) gap.classList.add('is-ticked');
       const dolphinWave = res.streak >= 3 && res.streak % 3 === 0;
       if (res.repaired) {
         card.querySelector('.again')?.replaceChildren('The hull is repaired.');
         world.setDamage(LIFEBUOYS - voyage.hull);
-        world.repairBurst(boat.x, boat.s);
         if (sound.repair) later.in(0.32, () => sound.repair());
-        flashPop('Hull repaired!');
+        if (feverIgnite) {
+          flashPop(`TRADEWIND FEVER! ${res.streak}×`);
+          later.in(1.15, () => { if (phase === 'open') flashPop('Hull repaired!'); });
+        } else {
+          flashPop('Hull repaired!');
+        }
       } else {
         card.querySelector('.again')?.remove();
-        if (dolphinWave) flashPop(`${res.streak} in a row!`);
+        if (feverIgnite) flashPop(`TRADEWIND FEVER! ${res.streak}×`);
+        else if (dolphinWave) flashPop(`${res.streak} in a row!`);
       }
-      if (dolphinWave) {
+      if (feverIgnite || dolphinWave) {
         world.leap();
-        later.in(1.15, () => { if (phase === 'open') flashPop('Dolphins!'); });
+        if (dolphinWave && !feverIgnite) later.in(1.15, () => { if (phase === 'open') flashPop('Dolphins!'); });
       }
       voice.say(whole); later.in(0.5, () => { if (phase === 'open') { channels.hidden = true; measure(); } });
       const list = []; let at = lane; for (let i = 0; i < 5; i++) { if (i === 1 || i === 3) at = clamp(at + (at === 1 ? (voyage.passed + i) % 2 ? 1 : -1 : at === 0 ? 1 : -1), 0, 2); list.push({ x: CHANNELS[at], s: gateS + 20 + i * 8 }); } world.setCoins(list);
     } else {
+      setFever(false);
       phase = 'aground'; since = time; world.raiseReef(chosen, gateS + 6.2); later.in(0.18, () => { sound.crash(); world.shake(1.1); world.splash(boat.x, boat.s + 2, 42, 6.5); world.setDamage(LIFEBUOYS - voyage.hull); world.splinter(boat.x, boat.s + 0.4); }); sound.energy(0.04); boat.wantBelly = 0.1;
       const known = meaningOf.get(bare(res.chosen)), pick = esc(res.chosen);
       const why = g.kind === 'form' ? `We do not say <s>${pick}</s>.` : known ? `<b>${pick[0].toUpperCase() + pick.slice(1)}</b> means “${esc(known)}”.` : `<s>${pick}</s> does not fit here.`;
@@ -147,6 +170,7 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   // ---------- in the harbour ----------
   let current = null, sent = -1;
   function harbour() {
+    setFever(false);
     phase = 'harbour'; $('.hud').classList.add('in-harbour'); sound.energy(0.3); boat.speed = 0; boat.wantBelly = 0.05;
     typedRound = voyage.harbour.map(item => ({ item, second: false })); nextTyping();
   }
@@ -212,7 +236,9 @@ export function openVoyage(host, island, items, { review = false } = {}) {
       world.coinGlint(c.x, c.s, fullWave);
       $('.points').textContent = voyage.points;
     }
-    world.update(dt, { mode: phase === 'harbour' || phase === 'done' || (phase === 'arrive' && world.harbour - boat.s < 78) ? 'harbour' : 'sail', fast: clamp((boat.speed - 15) / 12, 0, 1) });
+    view.mode = phase === 'harbour' || phase === 'done' || (phase === 'arrive' && world.harbour - boat.s < 78) ? 'harbour' : 'sail';
+    view.fast = clamp((boat.speed - 15) / 12, 0, 1);
+    world.update(dt, view);
   }
   function loop(t) {
     raf = requestAnimationFrame(loop); const ms = t - last; last = t; if (paused || ms <= 0) return; step(Math.min(0.05, ms / 1000));
@@ -222,7 +248,7 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   function pause() {
     if (paused || done) return; voice.hush(); sound.stop();
     const box = el(`<div><h2>Paused</h2><p class="means">${host.stored ? 'Phrases you have typed are saved.' : 'This device is not saving your lanterns.'}</p></div>`); box.append(soundSwitches(host), el('<div class="row"><button type="button" class="main" data-first data-on>Sail on</button><button type="button" class="plain" data-leave>Leave the voyage</button></div>'));
-    let leave = false; paused = openSheet(box, { label: 'Paused', onClose: () => { paused = null; if (leave) close('home'); else sound.start(); } });
+    let leave = false; paused = openSheet(box, { label: 'Paused', onClose: () => { paused = null; if (leave) close('home'); else { sound.start(); if (fever) sound.fever?.(true); } } });
     box.querySelector('[data-on]').addEventListener('click', () => paused.close()); box.querySelector('[data-leave]').addEventListener('click', () => { leave = true; paused.close(); });
   }
   const steer = d => { if (phase === 'open') lane = clamp(lane + d, 0, 2); else if (phase === 'read') { const n = chosen < 0 ? (d < 0 ? 0 : 2) : clamp(chosen + d, 0, 2); if (n !== chosen) choose(n); } };
@@ -242,9 +268,9 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   addEventListener('keydown', keys); addEventListener('resize', resize); document.addEventListener('visibilitychange', hidden); if (window.visualViewport) { visualViewport.addEventListener('resize', measure); visualViewport.addEventListener('scroll', measure); }
 
   function close(next) {
-    if (done) return; done = true; cancelAnimationFrame(raf); voice.hush(); sound.stop(); removeEventListener('keydown', keys); removeEventListener('resize', resize); document.removeEventListener('visibilitychange', hidden); if (window.visualViewport) { visualViewport.removeEventListener('resize', measure); visualViewport.removeEventListener('scroll', measure); }
+    if (done) return; done = true; cancelAnimationFrame(raf); setFever(false); voice.hush(); sound.stop(); removeEventListener('keydown', keys); removeEventListener('resize', resize); document.removeEventListener('visibilitychange', hidden); if (window.visualViewport) { visualViewport.removeEventListener('resize', measure); visualViewport.removeEventListener('scroll', measure); }
     world.dispose(); root.remove(); stage.hidden = true; document.body.classList.remove('at-sea'); cover(); delete window.__voyage; save.here = island.id; host.keep(); host.closed(next, { island, review });
   }
   resize(); nextGate(); last = performance.now(); raf = requestAnimationFrame(loop);
-  window.__voyage = { voyage, world, step, choose, go, pushOff, close, get phase() { return phase; }, get gate() { return gate; }, get typing() { return current; }, get time() { return time; } }; // for tests
+  window.__voyage = { voyage, world, step, choose, go, pushOff, close, get phase() { return phase; }, get gate() { return gate; }, get typing() { return current; }, get time() { return time; }, get fever() { return fever; } }; // for tests
 }

@@ -261,6 +261,8 @@ export class CargoGame {
     this.caught = 0;
     this.missed = 0;
     this.streak = 0;
+    this.bestStreak = 0;
+    this.goldenCaught = 0;
     this.over = false;
     this.wave = null;
     this.nextWave();
@@ -287,13 +289,15 @@ export class CargoGame {
     const wrong = kind === 'form' ? item.f : item.d;
     const labels = shuffle([item.p, ...wrong], this.rnd);
     const right = labels.indexOf(item.p);
+    const golden = (this.index + 1) % 4 === 0;
     this.wave = {
       round: this.index + 1,
       total: this.pool.length,
       item,
       kind,
+      golden,
       prompt: kind === 'form' ? item.def : item.s,
-      crates: labels.map((text, lane) => ({ lane, text, right: lane === right, y: 0 })),
+      crates: labels.map((text, lane) => ({ lane, text, right: lane === right, golden: golden && lane === right, y: 0 })),
       right,
       resolved: false,
       y: 0,
@@ -315,15 +319,32 @@ export class CargoGame {
     this.wave.resolved = true;
     const chosen = this.wave.crates[clamp(lane, 0, 2)];
     const ok = !!chosen.right;
+    const golden = ok && !!chosen.golden;
+    let points = 0;
     if (ok) {
       this.caught += 1;
       this.streak += 1;
-      this.score += 100 + (this.streak - 1) * 25;
+      if (this.streak > this.bestStreak) this.bestStreak = this.streak;
+      const base = 100 + (this.streak - 1) * 25;
+      points = golden ? base * 2 : base;
+      this.score += points;
+      if (golden) this.goldenCaught += 1;
     } else {
       this.missed += 1;
       this.streak = 0;
     }
-    const result = { ok, chosen: chosen.text, right: this.wave.item.p, item: this.wave.item, kind: this.wave.kind };
+    const result = {
+      ok,
+      golden,
+      points,
+      multiplier: golden ? 2 : 1,
+      streak: this.streak,
+      bestStreak: this.bestStreak,
+      chosen: chosen.text,
+      right: this.wave.item.p,
+      item: this.wave.item,
+      kind: this.wave.kind,
+    };
     this.index += 1;
     if (this.index >= this.pool.length) this.over = true;
     return result;
@@ -339,6 +360,8 @@ export class ForgeGame {
     this.index = 0;
     this.score = 0;
     this.perfect = 0;
+    this.streak = 0;
+    this.bestStreak = 0;
     this.over = false;
     this.task = null;
     this.nextTask();
@@ -377,18 +400,27 @@ export class ForgeGame {
     if (!picked) return null;
     if (!picked.right) {
       this.task.step = 'forge';
-      return { ok: true, step: 'forge', flaw: picked.text, right: this.task.item.p };
+      return { ok: true, step: 'forge', flaw: picked.text, right: this.task.item.p, streak: this.streak, bestStreak: this.bestStreak };
     }
     this.task.clean = false;
-    return { ok: false, step: 'inspect', message: `“${picked.text}” is actually the clean IELTS phrase! Strip away the flawed one.` };
+    this.streak = 0;
+    return {
+      ok: false,
+      step: 'inspect',
+      streak: this.streak,
+      bestStreak: this.bestStreak,
+      message: `“${picked.text}” is actually the clean IELTS phrase! Strip away the flawed one.`,
+    };
   }
 
   // Step 2: hammer the glowing lantern 3 times (R / tap Forge) to lock the clean phrase into the glass.
   strike() {
     if (this.over || !this.task || this.task.step !== 'forge') return null;
     this.task.strikes += 1;
+    this.streak += 1;
+    if (this.streak > this.bestStreak) this.bestStreak = this.streak;
     if (this.task.strikes < this.task.needStrikes) {
-      return { done: false, strikes: this.task.strikes, need: this.task.needStrikes };
+      return { done: false, strikes: this.task.strikes, need: this.task.needStrikes, streak: this.streak, bestStreak: this.bestStreak };
     }
     const item = this.task.item;
     const pts = this.task.clean ? 150 : 90;
@@ -397,7 +429,7 @@ export class ForgeGame {
     this.index += 1;
     const finished = this.index >= this.pool.length;
     if (finished) this.over = true;
-    return { done: true, finished, points: pts, item };
+    return { done: true, finished, points: pts, item, streak: this.streak, bestStreak: this.bestStreak };
   }
 }
 

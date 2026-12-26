@@ -33,11 +33,30 @@ const host = {
 
 function sail(island) { closeSheets(); openVoyage(host, island, pickPhrases(save, island.items, day())); }
 function visitCove(island) { closeSheets(); openCove(host, island); }
+function duelIsland(island) { closeSheets(); openDuelSetup(host); const sel = $('duel-island'); if (sel && island) sel.value = island.id; }
 function sailReview() {
   const due = dueItems(save, ITEMS, day()).slice(0, PER_VOYAGE); if (!due.length) return draw(); closeSheets();
   const count = id => due.filter(i => i.island === id).length, island = ISLANDS.reduce((a, b) => (count(b.id) > count(a.id) ? b : a)); openVoyage(host, island, due, { review: true });
 }
 let sheet = null; const closeSheets = () => { if (sheet) { const s = sheet; sheet = null; s.close(); } };
+
+const BAND_TIERS = [
+  { min: 0.93, band: 'Band 9.0', title: 'Master Navigator' },
+  { min: 0.78, band: 'Band 8.5', title: 'Grand Captain' },
+  { min: 0.62, band: 'Band 8.0', title: 'Fleet Commander' },
+  { min: 0.45, band: 'Band 7.5', title: 'Seasoned Helmsman' },
+  { min: 0.28, band: 'Band 7.0', title: 'Chart Officer' },
+  { min: 0.10, band: 'Band 6.5', title: 'Deck Navigator' },
+  { min: 0, band: 'Band 6.0', title: 'Harbour Cadet' },
+];
+function bandReadiness(totalLit, totalStars, beacons, duelWins) {
+  const score = (totalLit / ITEMS.length) * 0.70
+    + (totalStars / (ISLANDS.length * 12)) * 0.12
+    + (beacons / ISLANDS.length) * 0.12
+    + Math.min(1, duelWins / 6) * 0.06;
+  const tier = BAND_TIERS.find(t => score >= t.min) || BAND_TIERS[BAND_TIERS.length - 1];
+  return { ...tier, score, pct: Math.round(Math.min(1, score) * 100) };
+}
 
 // ---------- what to do next ----------
 const nextIsland = () => { const here = ISLANDS.find(i => i.id === save.here) || ISLANDS[0]; if (litOn(save, here) < 20) return here; return ISLANDS.find(i => litOn(save, i) < 20) || here; };
@@ -49,20 +68,26 @@ function drawLog() {
   box.querySelector('[data-review]')?.addEventListener('click', sailReview); box.querySelector('[data-sail]').addEventListener('click', () => sail(isle));
 }
 const wide = matchMedia('(min-width: 900px)');
-function draw() { drawLog(); drawChart($('chart'), save, { wide: wide.matches, here: save.here || 'education', onOpen: openIsland }); }
+function draw() { drawLog(); drawChart($('chart'), save, { wide: wide.matches, here: nextIsland().id, onOpen: openIsland }); }
 wide.addEventListener ? wide.addEventListener('change', draw) : wide.addListener(draw);
 
 // ---------- an island ----------
 function openIsland(island) {
   const lit = litOn(save, island), five = pickPhrases(save, island.items, day()), fresh = five.filter(i => !save.words[i.id]).length;
-  const beacon = save.cove && save.cove.beacons && save.cove.beacons[island.id];
+  const beacon = !!(save.cove && save.cove.beacons && save.cove.beacons[island.id]);
   const starCount = (save.cove && save.cove.stars && Array.isArray(save.cove.stars[island.id])) ? save.cove.stars[island.id].length : 0;
-  const starNote = starCount >= 12 ? ' ★ Star Collector.' : starCount > 0 ? ` ★ ${starCount}/12 cove stars.` : '';
+  const starNote = starCount >= 12 ? ' ★ Star Collector.' : '';
   const box = el(`<div class="island"><h2>${esc(island.name)}</h2><p class="means">${lit === 20 ? 'All 20 lanterns are lit. The island is yours.' : `${lit} of 20 lanterns ${lit === 1 ? 'is' : 'are'} lit.`}${beacon ? ' Grand Beacon shining.' : ''}${starNote}</p>
-    <div class="row"><button type="button" class="main" data-first data-go>${lit === 20 ? 'Sail here again' : `Set sail with ${plural(five.length, 'phrase')}`}</button><button type="button" class="plain" data-cove>Explore cove</button></div>${fresh && fresh < five.length ? `<p class="count">${fresh} new, ${five.length - fresh} you have met before.</p>` : ''}
+    <dl class="pass-stats island-progress" aria-label="Island progress">
+      <div><dt>Lanterns</dt><dd>${lit}/20</dd></div>
+      <div><dt>Cove stars</dt><dd>★ ${starCount}/12</dd></div>
+      <div><dt>Beacon</dt><dd>${beacon ? 'Shining' : 'Unlit'}</dd></div>
+    </dl>
+    <div class="row"><button type="button" class="main" data-first data-go>${lit === 20 ? 'Sail here again' : `Set sail with ${plural(five.length, 'phrase')}`}</button><button type="button" class="plain" data-cove>Explore cove</button><button type="button" class="plain" data-duel>IELTS Duel</button></div>${fresh && fresh < five.length ? `<p class="count">${fresh} new, ${five.length - fresh} you have met before.</p>` : ''}
     <h3>The phrases</h3><ul class="phrases">${island.items.map(i => `<li><details name="phrase"><summary>${LANTERN(isLit(save, i.id))}<span>${esc(i.p)}</span></summary><div class="inside"><p>${esc(i.def[0].toUpperCase() + i.def.slice(1))}.</p><p class="eg">${esc(i.s).replace('___', `<b>${esc(i.s.startsWith('___') ? i.p[0].toUpperCase() + i.p.slice(1) : i.p)}</b>`)}</p><div class="aids">${hasVoice(i.p) ? `<button type="button" class="quiet" data-say="${esc(i.p)}">${SPEAKER}Listen</button>` : ''}<button type="button" class="quiet" data-tr aria-expanded="false">Turkish</button><p class="tr" lang="tr" hidden>${esc(i.tr)}</p></div></div></details></li>`).join('')}</ul></div>`);
   box.querySelector('[data-go]').addEventListener('click', () => sail(island));
   box.querySelector('[data-cove]').addEventListener('click', () => visitCove(island));
+  box.querySelector('[data-duel]').addEventListener('click', () => duelIsland(island));
   box.querySelectorAll('[data-say]').forEach(b => b.addEventListener('click', () => voice.say(b.dataset.say, true)));
   box.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', () => { const p = b.nextElementSibling; p.hidden = !p.hidden; b.setAttribute('aria-expanded', String(!p.hidden)); }));
   sheet = openSheet(box, { label: island.name, onClose: () => { voice.hush(); sheet = null; } });
@@ -88,9 +113,19 @@ function openPassport() {
   const beacons = ISLANDS.filter(isl => cove.beacons && cove.beacons[isl.id]).length;
   const duelWins = Number(cove.duelWins) || 0;
   const streak = Number(cove.dailyStreak) || 0;
+  const mastered = ISLANDS.filter(isl => litOn(save, isl) === 20).length;
+  const voyages = Number(save.voyages) || 0;
+  const studyDays = Array.isArray(save.days) ? save.days.length : 0;
+  const readiness = bandReadiness(totalLit, totalStars, beacons, duelWins);
   const box = el(`<div class="passport">
     <h2>Voyage Passport</h2>
     <p class="means">Your mastery stamps across all eight IELTS islands, coves and duels.</p>
+    <div class="pass-summary" aria-label="IELTS readiness overview">
+      <div class="is-band"><span>Estimated IELTS</span><strong>${readiness.band}</strong><small>${readiness.title}</small></div>
+      <div><span>Mastery</span><strong>${readiness.pct}%</strong><small>${mastered}/8 islands</small></div>
+      <div><span>Voyages</span><strong>${voyages}</strong><small>${plural(studyDays, 'study day')}</small></div>
+    </div>
+    ${streak > 0 ? `<p class="star-badge pass-streak">Daily Quest Streak: ${plural(streak, 'day')} running</p>` : ''}
     <dl class="pass-stats">
       <div><dt>Lanterns</dt><dd>${totalLit}/160</dd></div>
       <div><dt>Cove stars</dt><dd>★ ${totalStars}/96</dd></div>

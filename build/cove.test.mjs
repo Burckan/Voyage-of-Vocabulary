@@ -186,3 +186,117 @@ test('daily quests: tracks 3 daily goals, awards seal once per day, resets next 
   assert.equal(nextDay.dailyStreak, 1);
 });
 
+test('cargo catch: tracks combo streaks, bestStreak and golden bonus crate 2x scoring on every 4th wave', () => {
+  const g = new CargoGame(edu.items, { rounds: 5, rnd: seeded(17) });
+  assert.equal(g.streak, 0);
+  assert.equal(g.bestStreak, 0);
+  assert.equal(g.goldenCaught, 0);
+
+  // Waves 1..3: standard crates, streak climbs 1 -> 2 -> 3
+  for (let round = 1; round <= 3; round++) {
+    assert.equal(g.wave.round, round);
+    assert.equal(g.wave.golden, false);
+    assert.equal(g.wave.crates[g.wave.right].golden, false);
+    g.setLane(g.wave.right);
+    const res = g.resolve();
+    assert.equal(res.ok, true);
+    assert.equal(res.golden, false);
+    assert.equal(res.multiplier, 1);
+    assert.equal(res.streak, round);
+    assert.equal(g.streak, round);
+    assert.equal(g.bestStreak, round);
+    g.nextWave();
+  }
+  assert.equal(g.score, 100 + 125 + 150);
+
+  // Wave 4: Golden Bonus Crate on the right lane awards 2x points
+  assert.equal(g.wave.round, 4);
+  assert.equal(g.wave.golden, true);
+  for (const c of g.wave.crates) {
+    assert.equal(c.golden, c.lane === g.wave.right);
+  }
+  g.setLane(g.wave.right);
+  const goldRes = g.resolve();
+  assert.equal(goldRes.ok, true);
+  assert.equal(goldRes.golden, true);
+  assert.equal(goldRes.multiplier, 2);
+  assert.equal(goldRes.points, 350); // 2x (100 + 3*25)
+  assert.equal(g.streak, 4);
+  assert.equal(g.bestStreak, 4);
+  assert.equal(g.goldenCaught, 1);
+  assert.equal(g.score, 375 + 350);
+
+  // Wave 5: intentional miss resets active streak while preserving bestStreak
+  g.nextWave();
+  assert.equal(g.wave.golden, false);
+  g.setLane((g.wave.right + 1) % 3);
+  const missRes = g.resolve();
+  assert.equal(missRes.ok, false);
+  assert.equal(missRes.golden, false);
+  assert.equal(g.streak, 0);
+  assert.equal(g.bestStreak, 4);
+  assert.equal(g.caught, 4);
+  assert.equal(g.missed, 1);
+  assert.equal(g.over, true);
+
+  // Longer 8-wave run spawns golden bonus crates on both wave 4 and wave 8
+  const longRun = new CargoGame(edu.items, { rounds: 8, rnd: seeded(29) });
+  const goldenRounds = [];
+  while (!longRun.over) {
+    if (longRun.wave.golden) goldenRounds.push(longRun.wave.round);
+    longRun.setLane(longRun.wave.right);
+    longRun.resolve();
+    if (!longRun.over) longRun.nextWave();
+  }
+  assert.deepEqual(goldenRounds, [4, 8]);
+  assert.equal(longRun.goldenCaught, 2);
+  assert.equal(longRun.bestStreak, 8);
+});
+
+test('lantern forge: tracks strike streak and bestStreak and resets streak on wrong inspect', () => {
+  const g = new ForgeGame(edu.items, { rounds: 3, rnd: seeded(23) });
+  assert.equal(g.streak, 0);
+  assert.equal(g.bestStreak, 0);
+
+  // Rounds 1 & 2: clean inspect + 3 strikes each -> streak climbs continuously to 6
+  for (let round = 1; round <= 2; round++) {
+    const flawIdx = g.task.pair.findIndex(p => !p.right);
+    const ins = g.inspect(flawIdx);
+    assert.equal(ins.ok, true);
+    for (let s = 1; s <= 3; s++) {
+      const st = g.strike();
+      const expected = (round - 1) * 3 + s;
+      assert.equal(st.streak, expected);
+      assert.equal(g.streak, expected);
+      assert.equal(g.bestStreak, expected);
+      assert.equal(st.done, s === 3);
+    }
+    g.nextTask();
+  }
+  assert.equal(g.perfect, 2);
+  assert.equal(g.streak, 6);
+  assert.equal(g.bestStreak, 6);
+
+  // Round 3: wrong inspect resets streak to 0 while preserving bestStreak
+  const cleanIdx = g.task.pair.findIndex(p => p.right);
+  const flawIdx = g.task.pair.findIndex(p => !p.right);
+  const badIns = g.inspect(cleanIdx);
+  assert.equal(badIns.ok, false);
+  assert.equal(g.streak, 0);
+  assert.equal(g.bestStreak, 6);
+
+  // Recovering finishes round 3 with streak 3 and bestStreak still 6
+  assert.equal(g.inspect(flawIdx).ok, true);
+  assert.equal(g.strike().streak, 1);
+  assert.equal(g.strike().streak, 2);
+  const fin = g.strike();
+  assert.equal(fin.done, true);
+  assert.equal(fin.finished, true);
+  assert.equal(fin.streak, 3);
+  assert.equal(fin.bestStreak, 6);
+  assert.equal(g.streak, 3);
+  assert.equal(g.bestStreak, 6);
+  assert.equal(g.perfect, 2);
+  assert.equal(g.over, true);
+});
+

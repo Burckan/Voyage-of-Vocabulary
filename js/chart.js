@@ -25,27 +25,62 @@ function rose([x, y, r], w, h) {
   for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2 - Math.PI / 2, k = i % 2 ? r * 0.62 : r, s = r * 0.17, q = (d, m) => `${(x + Math.cos(a + d) * m).toFixed(1)} ${(y + Math.sin(a + d) * m).toFixed(1)}`; star += `<path class="${i % 2 ? 'half' : ''}" d="M${x} ${y}L${q(-0.6, s)}L${q(0, k)}Z"/><path class="dark" d="M${x} ${y}L${q(0.6, s)}L${q(0, k)}Z"/>`; }
   return `<path class="rhumbs" d="${lines}"/><g class="rose"><circle cx="${x}" cy="${y}" r="${r * 0.72}"/>${star}<text x="${x}" y="${y - r - 5}">N</text></g>`;
 }
-const boat = (x, y) => `<g class="ship" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><path class="hull" d="M-13 3h26l-5 8h-16z"/><path class="mast" d="M0 3V-19"/><path class="cloth" d="M-9 -17h18l1.5 16h-21z"/><path class="mark" d="M-5 -10l3.4 5.4L5 -14"/></g>`;
+const boat = (x, y) => `<g class="ship" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><path class="waves" d="M-16 13.5q4 -2.2 8 0t8 0 8 0 8 0M-10.5 17q3.5 -1.8 7 0t7 0 7 0" fill="none" stroke="#19212b" stroke-width="1.05" stroke-linecap="round" opacity="0.38"/><path class="hull" d="M-13 3h26l-5 8h-16z"/><path class="mast" d="M0 3V-19"/><path class="cloth" d="M-9 -17h18l1.5 16h-21z"/><path class="mark" d="M-5 -10l3.4 5.4L5 -14"/></g>`;
+
+function badge(x, y, { beacon, stars }, wide) {
+  const bh = wide ? 20 : 18;
+  const bw = beacon && stars ? (wide ? (stars >= 10 ? 58 : 52) : (stars >= 10 ? 52 : 46))
+    : beacon ? (wide ? 26 : 23)
+      : (wide ? (stars >= 10 ? 44 : 38) : (stars >= 10 ? 38 : 34));
+  const lx = stars ? -bw / 2 + (wide ? 11.5 : 10) : 0;
+  const tx = beacon ? (wide ? 8.5 : 7.5) : 0;
+  const lighthouse = beacon
+    ? `<path class="badge-glow" d="M${lx.toFixed(1)} -5.2l2.3 2.4-2.3 2.4-2.3-2.4z" fill="#f5b530" stroke="none"/><path class="badge-beacon" d="M${(lx - 2.5).toFixed(1)} 5.2L${(lx - 1.4).toFixed(1)} -1.5h2.8L${(lx + 2.5).toFixed(1)} 5.2zM${(lx - 2.3).toFixed(1)} -1.5h4.6M${(lx - 1.3).toFixed(1)} -4.3h2.6M${(lx - 5).toFixed(1)} -2.8h1.5M${(lx + 3.5).toFixed(1)} -2.8h1.5" fill="none" stroke="#3b2400" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/>`
+    : '';
+  const starText = stars
+    ? `<text class="badge-text" x="${tx.toFixed(1)}" y="${wide ? 4.1 : 3.6}" font-size="${wide ? 11.5 : 10.2}" font-family="var(--sans)" font-weight="700" text-anchor="middle"><tspan class="badge-star" fill="#b87800">★</tspan>${stars}</text>`
+    : '';
+  return `<g class="island-badge${beacon ? ' is-beacon' : ''}${stars ? ' has-stars' : ''}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})" aria-hidden="true"><rect class="badge-pill" x="${(-bw / 2).toFixed(1)}" y="${(-bh / 2).toFixed(1)}" width="${bw}" height="${bh}" rx="${(bh / 2).toFixed(1)}" fill="${beacon ? '#ffe07d' : '#fff6d6'}" stroke="${beacon ? '#9e6500' : '#c98a00'}" stroke-width="1.15"/>${lighthouse}${starText}</g>`;
+}
 
 export function drawChart(host, save, { wide, here, due, onOpen }) {
   const L = LAYOUT[wide ? 'wide' : 'tall'], { w, h, r } = L, seeds = ISLANDS.map((_, i) => 3 + i * 9.3);
-  let water = '', land = '', deep = '', taken = L.at.map(([x, y]) => [x, y, r * 1.75]);
+  const cove = save && save.cove, hereIdx = Math.max(0, ISLANDS.findIndex(i => i.id === here)), lits = ISLANDS.map(isle => litOn(save, isle));
+  let water = '', land = '', deep = '', nextHalo = '', taken = L.at.map(([x, y]) => [x, y, r * 1.75]);
   ISLANDS.forEach((isle, i) => {
-    const [x, y] = L.at[i], p = blobPoints(x, y, r, seeds[i]), lit = litOn(save, isle), ring = blobPoints(x, y, r * 1.2, seeds[i], 11), path = [];
+    const [x, y] = L.at[i], p = blobPoints(x, y, r, seeds[i]), lit = lits[i], ring = blobPoints(x, y, r * 1.2, seeds[i], 11), path = [];
+    const beacon = !!(cove && cove.beacons && cove.beacons[isle.id]);
+    const starList = cove && cove.stars && cove.stars[isle.id];
+    const stars = Array.isArray(starList) ? starList.length : Number(starList?.length) || 0;
     deep += `<path class="shoal-2" d="${smooth(scaled(p, x, y, 1.62))}"/>`; water += `<path class="shoal-1" d="${smooth(scaled(p, x, y, 1.34))}"/>`;
+    if (i === hereIdx) nextHalo = `<path class="chart-next" d="${smooth(scaled(p, x, y, 1.44))}" fill="none" stroke="#f5b530" stroke-width="2.6" stroke-dasharray="6 4" stroke-linecap="round" opacity="0.82" pointer-events="none" aria-hidden="true"/>`;
     for (let k = 0; k < 20; k++) { const a = (k / 20) * 11, j = Math.floor(a), t = a - j, A = ring[j % 11], B = ring[(j + 1) % 11]; path.push([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]); }
+    let badgeSvg = '';
+    if (beacon || stars > 0) {
+      const by = Math.max(...path.map(pt => pt[1])) + (wide ? 18 : 16);
+      badgeSvg = badge(x, by, { beacon, stars }, wide);
+      taken.push([x, by, 28]);
+    }
     const words = isle.name.split(' '), lines = isle.name.length > 13 ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : [isle.name], size = wide ? 19 : isle.name.length > 10 ? 15 : 16.5;
-    land += `<g class="isle${lit === 20 ? ' is-done' : ''}" role="button" tabindex="0" data-isle="${isle.id}" aria-label="${esc(isle.name)}: ${lit} of 20 lanterns lit"><path class="hit" d="${smooth(scaled(p, x, y, 1.34))}"/><path class="land" d="${smooth(p)}"/><path class="hill" d="${smooth(scaled(p, x, y, 0.8))}"/>
+    const aria = `${esc(isle.name)}: ${lit} of 20 lanterns lit${stars ? `, ${stars} of 12 cove stars` : ''}${beacon ? ', beacon lit' : ''}`;
+    land += `<g class="isle${lit === 20 ? ' is-done' : ''}${i === hereIdx ? ' is-here' : ''}" role="button" tabindex="0" data-isle="${isle.id}" aria-label="${aria}"><path class="hit" d="${smooth(scaled(p, x, y, 1.34))}"/><path class="land" d="${smooth(p)}"/><path class="hill" d="${smooth(scaled(p, x, y, 0.8))}"/>
       <path class="icon" transform="translate(${x} ${y - (lines.length > 1 ? 15 : 10)}) scale(${wide ? 1.35 : 1.1})" d="${ICONS[isle.id]}"/>${lines.map((t, n) => `<text x="${x}" y="${y + (lines.length > 1 ? 14 : 20) + n * size * 1.08}" font-size="${size}">${esc(t)}</text>`).join('')}
-      <g class="lamps">${path.map(([a, b], k) => `<circle class="${isLit(save, isle.items[k].id) ? 'is-lit' : ''}" cx="${a.toFixed(1)}" cy="${b.toFixed(1)}" r="${wide ? 4.4 : 3.7}"/>`).join('')}</g></g>`;
+      <g class="lamps">${path.map(([a, b], k) => `<circle class="${isLit(save, isle.items[k].id) ? 'is-lit' : ''}" cx="${a.toFixed(1)}" cy="${b.toFixed(1)}" r="${wide ? 4.4 : 3.7}"/>`).join('')}</g>${badgeSvg}</g>`;
   });
-  // the red route touches the edge of each island
-  let route = ''; for (let i = 0; i < 7; i++) { const [a, b] = L.at[i], [c, d] = L.at[i + 1], len = Math.hypot(c - a, d - b), ux = (c - a) / len, uy = (d - b) / len, m = r * 1.44, side = i % 2 ? 1 : -1; route += `M${(a + ux * m).toFixed(1)} ${(b + uy * m).toFixed(1)}Q${((a + c) / 2 - uy * 12 * side).toFixed(1)} ${((b + d) / 2 + ux * 12 * side).toFixed(1)} ${(c - ux * m).toFixed(1)} ${(d - uy * m).toFixed(1)}`; }
+  // the red route touches the edge of each island; legs between islands with lit lanterns shine gold
+  let route = '', routeLit = '';
+  for (let i = 0; i < 7; i++) {
+    const [a, b] = L.at[i], [c, d] = L.at[i + 1], len = Math.hypot(c - a, d - b), ux = (c - a) / len, uy = (d - b) / len, m = r * 1.44, side = i % 2 ? 1 : -1;
+    const seg = `M${(a + ux * m).toFixed(1)} ${(b + uy * m).toFixed(1)}Q${((a + c) / 2 - uy * 12 * side).toFixed(1)} ${((b + d) / 2 + ux * 12 * side).toFixed(1)} ${(c - ux * m).toFixed(1)} ${(d - uy * m).toFixed(1)}`;
+    route += seg;
+    if (lits[i] > 0 && lits[i + 1] > 0) routeLit += seg;
+  }
+  const [bx, by] = L.at[hereIdx], sx = wide ? bx + r * 0.75 : hereIdx % 2 ? bx - r * 1.5 : bx + r * 1.42, sy = wide ? by + r * 1.3 : by + r * 1.16;
+  taken.push([sx, sy, 28]);
   // seven islands that are not open yet
   const [fx, fy, fw, fh] = L.far.box, cols = L.far.cols, rows = Math.ceil(8 / cols); let far = '';
   UNSURVEYED.forEach((_, i) => { const x = fx + ((i % cols) + 0.5 + (Math.floor(i / cols) % 2) * 0.32) * (fw / (cols + 0.3)), y = fy + (Math.floor(i / cols) + 0.5) * (fh / rows); far += `<path d="${smooth(blobPoints(x, y, wide ? 19 : 17, 90 + i * 4, 8))}"/>`; taken.push([x, y, 34]); });
   for (let x = fx; x <= fx + fw; x += 28) taken.push([x, fy + fh + (wide ? 0 : 10), 26]); let depths = ''; for (let i = 0, n = 0; i < 400 && n < (wide ? 34 : 26); i++) { const x = 30 + rand(i * 3.1) * (w - 60), y = 34 + rand(i * 5.7 + 2) * (h - 62); if (taken.some(([a, b, q]) => Math.hypot((x - a) / 1.12, y - b) < q) || Math.hypot(x - L.rose[0], y - L.rose[1]) < L.rose[2] * 1.7) continue; taken.push([x, y, 30]); depths += `<text x="${x.toFixed(0)}" y="${y.toFixed(0)}">${8 + Math.floor(rand(i) * 60)}</text>`; n++; }
-  const k = Math.max(0, ISLANDS.findIndex(i => i.id === here)), [bx, by] = L.at[k], sx = wide ? bx + r * 0.75 : k % 2 ? bx - r * 1.5 : bx + r * 1.42, sy = wide ? by + r * 1.3 : by + r * 1.16;
-  host.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="group" aria-label="Chart of the eight islands"><clipPath id="inside"><rect x="15" y="15" width="${w - 30}" height="${h - 30}"/></clipPath><g clip-path="url(#inside)">${rose(L.rose, w, h)}<g class="water" aria-hidden="true">${deep}${water}</g><g class="depths" aria-hidden="true">${depths}</g><g class="far" aria-hidden="true">${far}<text x="${fx + fw / 2}" y="${fy + fh + (wide ? 4 : 14)}">Seven more islands, not surveyed yet</text></g><path class="route" d="${route}" aria-hidden="true"/>${land}<g aria-hidden="true">${boat(sx, sy)}</g></g>${frame(w, h)}</svg>`;
+  host.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="group" aria-label="Chart of the eight islands"><clipPath id="inside"><rect x="15" y="15" width="${w - 30}" height="${h - 30}"/></clipPath><g clip-path="url(#inside)">${rose(L.rose, w, h)}<g class="water" aria-hidden="true">${deep}${water}</g><g class="depths" aria-hidden="true">${depths}</g><g class="far" aria-hidden="true">${far}<text x="${fx + fw / 2}" y="${fy + fh + (wide ? 4 : 14)}">Seven more islands, not surveyed yet</text></g><path class="route" d="${route}" aria-hidden="true"/>${routeLit ? `<path class="route-lit" d="${routeLit}" fill="none" stroke="#f5b530" stroke-width="3.2" stroke-linecap="round" aria-hidden="true"/>` : ''}${nextHalo}${land}<g aria-hidden="true">${boat(sx, sy)}</g></g>${frame(w, h)}</svg>`;
   host.querySelectorAll('.isle').forEach(g => { const open = () => onOpen(ISLANDS.find(i => i.id === g.dataset.isle)); g.addEventListener('click', open); g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }); });
 }

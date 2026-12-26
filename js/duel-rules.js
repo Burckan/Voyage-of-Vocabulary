@@ -8,6 +8,8 @@ export const WINS_NEEDED = 2;
 export const BASE_DMG = 18;
 export const SPECIAL_DMG = 32;
 export const COUNTER_BONUS = 6;
+export const CRIT_BONUS = 4;
+export const CRIT_WINDOW = 2.2;
 export const LOCK_SECONDS = 0.85;
 export const RIVALS = {
   cadet:   { id: 'cadet',   name: 'Captain Pip (Band 6.5)',  portrait: 'pip',     minSec: 4.8, maxSec: 7.2, accuracy: 0.72 },
@@ -29,7 +31,9 @@ export class DuelMatch {
     this.clock = ROUND_SECONDS;
     this.promptIndex = 0;
     this.prompt = null;
+    this.promptAge = 0;
     this.promptTried = [false, false];
+    this.suddenDeath = false;
     this.over = false;
     this.roundOver = false;
     this.winner = -1;
@@ -44,6 +48,9 @@ export class DuelMatch {
       bestCombo: 0,
       hits: 0,
       misses: 0,
+      attempts: 0,
+      crits: 0,
+      fastest: null,
       specials: 0,
       lock: 0,
     }));
@@ -56,6 +63,7 @@ export class DuelMatch {
     const item = this.queue.shift();
     const kind = this.promptIndex++ % 2 === 0 ? 'sentence' : 'form';
     this.prompt = question(item, kind, this.rnd, this.lastRight);
+    this.promptAge = 0;
     this.lastRight = this.prompt.right;
     this.promptTried = [false, false];
     this.fighters[0].lock = 0;
@@ -89,6 +97,7 @@ export class DuelMatch {
     const foe = this.fighters[1 - player];
     if (!me || me.lock > 0 || this.promptTried[player]) return null;
     this.promptTried[player] = true;
+    me.attempts += 1;
 
     const q = this.prompt;
     if (choice === q.right) {
@@ -97,7 +106,14 @@ export class DuelMatch {
       me.bestCombo = Math.max(me.bestCombo, me.combo);
       const special = me.combo >= 3;
       const counter = this.promptTried[1 - player];
-      const dmg = (special ? SPECIAL_DMG : BASE_DMG + Math.min(2, me.combo - 1) * 4) + (counter ? COUNTER_BONUS : 0);
+      const crit = this.promptAge > 0 && this.promptAge <= CRIT_WINDOW + 1e-9;
+      const dmg = (special ? SPECIAL_DMG : BASE_DMG + Math.min(2, me.combo - 1) * 4)
+        + (counter ? COUNTER_BONUS : 0)
+        + (crit ? CRIT_BONUS : 0);
+      if (crit) me.crits += 1;
+      if (this.promptAge > 0 && (me.fastest === null || this.promptAge < me.fastest)) {
+        me.fastest = this.promptAge;
+      }
       if (special) { me.specials += 1; me.combo = 0; }
       foe.combo = 0;
       foe.hp = Math.max(0, foe.hp - dmg);
@@ -116,6 +132,7 @@ export class DuelMatch {
         dmg,
         special,
         counter,
+        crit,
         combo: special ? 3 : me.combo,
         ko,
         matchWinner,
@@ -141,12 +158,14 @@ export class DuelMatch {
   tick(dt) {
     if (this.over || this.roundOver) return null;
     const d = Math.max(0, Math.min(0.1, dt));
+    if (this.prompt) this.promptAge += d;
     for (const f of this.fighters) if (f.lock > 0) f.lock = Math.max(0, f.lock - d);
     this.clock = Math.max(0, this.clock - d);
     if (this.clock <= 0) {
       // Higher HP wins on timeout; if equal, sudden death adds 15s!
       if (this.fighters[0].hp === this.fighters[1].hp) {
         this.clock = 15;
+        this.suddenDeath = true;
         return { type: 'sudden-death' };
       }
       const win = this.fighters[0].hp > this.fighters[1].hp ? 0 : 1;
@@ -165,6 +184,7 @@ export class DuelMatch {
     this.round += 1;
     this.clock = ROUND_SECONDS;
     this.roundOver = false;
+    this.suddenDeath = false;
     for (const f of this.fighters) { f.hp = MAX_HP; f.combo = 0; f.lock = 0; }
     return this.nextPrompt();
   }

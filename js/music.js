@@ -13,7 +13,7 @@ const SECTIONS = {
   c: ['Em Dm C G Em Dm F G', '5 . . 7 . 5 | 4 . . 1 . . | 3 . . 5 . 3 | 2 . . . . . | 5 . . 7 . 9 | 8 . . 4 . . | 6 . 5 3 . 1 | 0 . . . . .'],
 };
 const BARS = [...'abcbab'].flatMap(s => { const tune = SECTIONS[s][1].split('|').map(b => b.trim().split(/\s+/).map(x => (x === '.' ? null : Number(x)))); return SECTIONS[s][0].split(' ').map((c, i) => ({ chord: CHORDS[c], tune: tune[i], last: i === 7 })); });
-const PICK = [[1, 3, 2, 4, 3, 2], [1, 2, 3, 4, 2, 3]], THIN = [1, 0, 1, 1, 0, 0], ACCENT = [1, 0.6, 0.72, 0.9, 0.6, 0.72];
+const PICK = [[1, 3, 2, 4, 3, 2], [1, 2, 3, 4, 2, 3]], THIN = [1, 0, 1, 1, 0, 0], ACCENT = [1, 0.6, 0.72, 0.9, 0.6, 0.72], FEVER_ARP = [1, 3, 4, 2, 4, 3];
 
 // A plucked string: a burst of noise goes round a loop as long as the string and loses its high tones on the way.
 function string(freq, seconds, { bright, ring, pick }) {
@@ -51,7 +51,7 @@ function makeKit(ctx) {
   return kit;
 }
 export function createSound(getContext) {
-  let ctx = null, kit = null, kitFor = null, out = null, dry = null, wet = null, fxOut = null, sea = null, timer = null, step = 0, next = 0, level = 0, target = 0.25, quiet = 1, singing = false;
+  let ctx = null, kit = null, kitFor = null, out = null, dry = null, wet = null, fxOut = null, sea = null, timer = null, step = 0, next = 0, level = 0, target = 0.25, quiet = 1, singing = false, feverOn = false, feverMix = 0;
   const s = { music: true, effects: true };
   const ready = () => {
     ctx = getContext(); if (!ctx) return false;
@@ -72,10 +72,22 @@ export function createSound(getContext) {
   }
   // The squeeze box: two reeds a hair apart with the edge taken off.
   function reed(n, t, length, volume, side = 0.15) {
-    const g = ctx.createGain(), f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1500; f.Q.value = 0.4;
+    const g = ctx.createGain(), f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1500 + feverMix * 650; f.Q.value = 0.4;
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(volume, t + 0.05); g.gain.setValueAtTime(volume, t + Math.max(0.06, length - 0.07)); g.gain.linearRampToValueAtTime(0.0001, t + length + 0.05); f.connect(g);
     let end = g; if (ctx.createStereoPanner) { end = ctx.createStereoPanner(); end.pan.value = side; g.connect(end); } end.connect(dry); end.connect(wet);
     for (const cents of [-7, 6]) { const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = hz(n); o.detune.value = cents; o.connect(f); o.start(t); o.stop(t + length + 0.07); }
+  }
+  // Tradewind Fever harmonic shimmer: soft low-passed upper chime routed through the compressed music bus.
+  function shimmer(n, t, length, volume, side = 0) {
+    if (!out || !dry || !wet || !ctx) return;
+    const start = Math.max(ctx.currentTime, t), o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    o.type = 'triangle'; o.frequency.setValueAtTime(hz(n > 96 ? n - 12 : n), start);
+    f.type = 'lowpass'; f.frequency.value = 2600; f.Q.value = 0.4;
+    g.gain.setValueAtTime(0.0001, start); g.gain.linearRampToValueAtTime(volume, start + 0.018); g.gain.exponentialRampToValueAtTime(0.0002, start + length); g.gain.linearRampToValueAtTime(0.00001, start + length + 0.02);
+    o.connect(f); f.connect(g);
+    let end = g; if (side && ctx.createStereoPanner) { end = ctx.createStereoPanner(); end.pan.value = side; g.connect(end); }
+    end.connect(dry); const e = ctx.createGain(); e.gain.value = 0.55; end.connect(e); e.connect(wet);
+    o.start(start); o.stop(start + length + 0.03);
   }
   function beat(t) { // one eighth note
     const h = step % 6;
@@ -87,10 +99,15 @@ export function createSound(getContext) {
     const d = bar.tune[h];
     if (singing && d !== null) { let len = 1; while (h + len < 6 && bar.tune[h + len] === null) len++; play(kit.tune[degree(d) + 12], human(), 0.12 + level * 0.05 + (len > 1 ? 0.03 : 0), 0.24, 0.5); if (level > 0.5) reed(degree(d) + 12, t, EIGHTH * len * 0.94, 0.012 + level * 0.008); }
     else if (h === 0 && d !== null && bars % 2 === 0) play(kit.tune[degree(d) + 12], human(), 0.06, 0.24, 0.9);
+    if (feverMix > 0.02) {
+      if (h === 0 || h === 2 || h === 3 || h === 5) shimmer(chord[FEVER_ARP[h]] + 12, human(), h % 3 === 0 ? 0.52 : 0.36, (0.013 + level * 0.008) * ACCENT[h] * feverMix, h < 3 ? -0.32 : 0.32);
+      if (h === 0 || (h === 3 && level > 0.45)) shimmer(chord[3] + 24, human(), 0.55, 0.01 * feverMix, h === 0 ? 0.22 : -0.22);
+      if (singing && d !== null && (h === 0 || h === 3)) shimmer(degree(d) + 24, human(), 0.42, 0.009 * feverMix, 0.26);
+    }
     if (level > 0.4) { if (h === 0) play(kit.dum, t, 0.3 * level, 0, 0.12); if (h === 3) play(kit.dum, t, 0.2 * level, 0, 0.12); if (h === 2 || h === 5) play(kit.tap, t, 0.12 * level * touch(), 0.14, 0.25); if (level > 0.75 && (h === 1 || h === 4)) play(kit.tap, t, 0.06 * level, 0.14, 0.2); }
     step += 1;
   }
-  function tick() { if (!ctx || ctx.state !== 'running') return; if (next < ctx.currentTime - 0.3) next = ctx.currentTime + 0.05; while (next < ctx.currentTime + 0.18) { level += (target - level) * (target > level ? 0.28 : 0.16); beat(next); next += EIGHTH; } }
+  function tick() { if (!ctx || ctx.state !== 'running') return; if (next < ctx.currentTime - 0.3) next = ctx.currentTime + 0.05; while (next < ctx.currentTime + 0.18) { level += (target - level) * (target > level ? 0.28 : 0.16); feverMix += ((feverOn ? 1 : 0) - feverMix) * (feverOn ? 0.18 : 0.15); if (feverMix < 0.005 && !feverOn) feverMix = 0; beat(next); next += EIGHTH; } }
   // ---------- effects ----------
   function ping(freq, at, length, volume, type = 'triangle', slide = 1) {
     const t = ctx.currentTime + at, o = ctx.createOscillator(), g = ctx.createGain();
@@ -113,13 +130,14 @@ export function createSound(getContext) {
   return Object.assign(s, {
     start() {
       if (timer || !s.music || !ready()) return;
-      out = ctx.createGain(); out.gain.value = 0; out.connect(ctx.destination); out.gain.linearRampToValueAtTime(1.05 * quiet, ctx.currentTime + 1.4);
+      out = ctx.createGain(); out.gain.value = 0; out.connect(fxOut || ctx.destination); out.gain.linearRampToValueAtTime(1.05 * quiet, ctx.currentTime + 1.4);
       dry = ctx.createGain(); dry.connect(out); wet = ctx.createConvolver(); wet.buffer = kit.room; wet.connect(out);
       sea = ctx.createBufferSource(); sea.buffer = kit.sea; sea.loop = true; const g = ctx.createGain(), swell = ctx.createOscillator(), depth = ctx.createGain(); g.gain.value = 0.17; swell.frequency.value = 0.13; depth.gain.value = 0.08; swell.connect(depth); depth.connect(g.gain); sea.connect(g); g.connect(out); sea.start(); swell.start(); sea.swell = swell;
-      next = ctx.currentTime + 0.15; step = 0; singing = false; level = 0; timer = setInterval(tick, 60);
+      next = ctx.currentTime + 0.15; step = 0; singing = false; level = 0; feverMix = 0; timer = setInterval(tick, 60);
     },
-    stop() { clearInterval(timer); timer = null; if (out) { const o = out, w = sea; out = null; o.gain.cancelScheduledValues(ctx.currentTime); o.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(() => { try { w.stop(); w.swell.stop(); } catch (_) {} o.disconnect(); }, 1100); } },
+    stop() { clearInterval(timer); timer = null; feverOn = false; feverMix = 0; if (out) { const o = out, w = sea; out = null; o.gain.cancelScheduledValues(ctx.currentTime); o.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(() => { try { w.stop(); w.swell.stop(); } catch (_) {} o.disconnect(); }, 1100); } },
     energy(v) { target = v; },
+    fever(on) { feverOn = !!on; if (!feverOn) feverMix = Math.min(feverMix, 0.15); },
     duck(on) { quiet = on ? 0.3 : 1; if (out) { out.gain.cancelScheduledValues(ctx.currentTime); out.gain.setTargetAtTime(1.05 * quiet, ctx.currentTime, 0.15); } },
     tap: effect(() => ping(520, 0, 0.07, 0.05)),
     sail: effect(() => { wash(0, 0.7, 0.9, 300, 1300); }),
