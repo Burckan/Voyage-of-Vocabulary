@@ -12,7 +12,9 @@ let seen = JSON.parse(JSON.stringify(save)); const same = (a, b) => JSON.stringi
 export function refresh() {
   const theirs = read(KEY); if (!theirs || theirs.v !== 1 || !theirs.words) return;
   for (const id of Object.keys(theirs.words)) if (same(save.words[id], seen.words[id])) save.words[id] = theirs.words[id];
-  if (same(save.here, seen.here)) save.here = theirs.here; save.voyages = Math.max(0, (theirs.voyages || 0) + save.voyages - seen.voyages); save.days = [...new Set([...(theirs.days || []), ...save.days])].sort().slice(-400); seen = JSON.parse(JSON.stringify(theirs));
+  if (same(save.here, seen.here)) save.here = theirs.here;
+  if (same(save.cove, seen.cove) && theirs.cove) save.cove = theirs.cove;
+  save.voyages = Math.max(0, (theirs.voyages || 0) + save.voyages - seen.voyages); save.days = [...new Set([...(theirs.days || []), ...save.days])].sort().slice(-400); seen = JSON.parse(JSON.stringify(theirs));
 }
 export function keep() { refresh(); const ok = write(KEY, save); if (ok) seen = JSON.parse(JSON.stringify(save)); return ok; }
 export const onOtherPage = fn => addEventListener('storage', e => { if (e.key === KEY) { refresh(); fn(); } });

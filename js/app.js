@@ -6,6 +6,7 @@ import { drawChart } from './chart.js';
 import { createVoice, hasVoice } from './voice.js';
 import { createSound } from './music.js';
 import { openVoyage, soundSwitches } from './sail.js';
+import { openCove } from './cove.js';
 import { openRaceSetup } from './race.js';
 import { el, esc, plural, dayName, openSheet, note, SPEAKER, LANTERN } from './dom.js';
 import './install.js';
@@ -26,10 +27,11 @@ const host = {
   save, settings, sound, voice, day, keep: keepProgress, stored: canKeep,
   dueCount: () => dueItems(save, ITEMS, day()).length,
   setSound(k, on) { settings[k] = on; keepSettings(); if (k === 'voice') { voice.on = on; if (!on) voice.hush(); } else { sound[k] = on; if (k === 'music' && !on) sound.stop(); } },
-  closed(next, { island, review }) { draw(); if (next === 'again') review ? sailReview() : sail(island); else $('log').querySelector('button')?.focus({ preventScroll: true }); },
+  closed(next, { island, review }) { draw(); if (next === 'again') review ? sailReview() : sail(island); else if (next === 'cove') visitCove(island); else $('log').querySelector('button')?.focus({ preventScroll: true }); },
 };
 
 function sail(island) { closeSheets(); openVoyage(host, island, pickPhrases(save, island.items, day())); }
+function visitCove(island) { closeSheets(); openCove(host, island); }
 function sailReview() {
   const due = dueItems(save, ITEMS, day()).slice(0, PER_VOYAGE); if (!due.length) return draw(); closeSheets();
   const count = id => due.filter(i => i.island === id).length, island = ISLANDS.reduce((a, b) => (count(b.id) > count(a.id) ? b : a)); openVoyage(host, island, due, { review: true });
@@ -52,10 +54,12 @@ wide.addEventListener ? wide.addEventListener('change', draw) : wide.addListener
 // ---------- an island ----------
 function openIsland(island) {
   const lit = litOn(save, island), five = pickPhrases(save, island.items, day()), fresh = five.filter(i => !save.words[i.id]).length;
-  const box = el(`<div class="island"><h2>${esc(island.name)}</h2><p class="means">${lit === 20 ? 'All 20 lanterns are lit. The island is yours.' : `${lit} of 20 lanterns ${lit === 1 ? 'is' : 'are'} lit.`}</p>
-    <button type="button" class="main" data-first data-go>${lit === 20 ? 'Sail here again' : `Set sail with ${plural(five.length, 'phrase')}`}</button>${fresh && fresh < five.length ? `<p class="count">${fresh} new, ${five.length - fresh} you have met before.</p>` : ''}
+  const beacon = save.cove && save.cove.beacons && save.cove.beacons[island.id];
+  const box = el(`<div class="island"><h2>${esc(island.name)}</h2><p class="means">${lit === 20 ? 'All 20 lanterns are lit. The island is yours.' : `${lit} of 20 lanterns ${lit === 1 ? 'is' : 'are'} lit.`}${beacon ? ' Grand Beacon shining.' : ''}</p>
+    <div class="row"><button type="button" class="main" data-first data-go>${lit === 20 ? 'Sail here again' : `Set sail with ${plural(five.length, 'phrase')}`}</button><button type="button" class="plain" data-cove>Explore cove</button></div>${fresh && fresh < five.length ? `<p class="count">${fresh} new, ${five.length - fresh} you have met before.</p>` : ''}
     <h3>The phrases</h3><ul class="phrases">${island.items.map(i => `<li><details name="phrase"><summary>${LANTERN(isLit(save, i.id))}<span>${esc(i.p)}</span></summary><div class="inside"><p>${esc(i.def[0].toUpperCase() + i.def.slice(1))}.</p><p class="eg">${esc(i.s).replace('___', `<b>${esc(i.s.startsWith('___') ? i.p[0].toUpperCase() + i.p.slice(1) : i.p)}</b>`)}</p><div class="aids">${hasVoice(i.p) ? `<button type="button" class="quiet" data-say="${esc(i.p)}">${SPEAKER}Listen</button>` : ''}<button type="button" class="quiet" data-tr aria-expanded="false">Turkish</button><p class="tr" lang="tr" hidden>${esc(i.tr)}</p></div></div></details></li>`).join('')}</ul></div>`);
   box.querySelector('[data-go]').addEventListener('click', () => sail(island));
+  box.querySelector('[data-cove]').addEventListener('click', () => visitCove(island));
   box.querySelectorAll('[data-say]').forEach(b => b.addEventListener('click', () => voice.say(b.dataset.say, true)));
   box.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', () => { const p = b.nextElementSibling; p.hidden = !p.hidden; b.setAttribute('aria-expanded', String(!p.hidden)); }));
   sheet = openSheet(box, { label: island.name, onClose: () => { voice.hush(); sheet = null; } });
@@ -66,12 +70,14 @@ function openHelp() {
   const box = el(`<div><h2>How to play</h2><ol class="steps">
     <li><b>At sea, choose.</b> Read the sentence and tap a channel to try its phrase in the gap. Tap it again to sail through. Nobody hurries you: the boat waits until you decide.</li>
     <li><b>Spot the correct form.</b> Each phrase comes back with two wrong forms, for example <i>apply <s>to</s> a scholarship</i>.</li>
-    <li><b>In the harbour, type it.</b> You see the meaning and a new sentence. A phrase typed without help lights its lantern.</li></ol>
+    <li><b>In the harbour, type it.</b> You see the meaning and a new sentence. A phrase typed without help lights its lantern.</li>
+    <li><b>Explore each Island Cove.</b> Tend the Lantern Garden (Space), catch IELTS crates at the Pier, forge clean forms at the Workshop (E), talk to Barnaby and Captain Pip in live sentence challenges (T), and unlock the Lighthouse Beacon Flight!</li></ol>
     <p>A wrong channel costs a lifebuoy, but the phrase comes back, and getting it right repairs the boat. With no lifebuoys left you go straight to the harbour.</p>
     <p>Your phrases return for review after 1, 3, 7, 14 and 30 days. A phrase you miss returns the next day. The Turkish meaning is there whenever you tap <b>Turkish</b>.</p>
     <p>On a computer, use 1, 2, 3 or the arrow keys, and Enter to sail. Your progress is kept on this device only.</p></div>`);
   openSheet(box, { label: 'How to play' });
 }
+$('to-cove').addEventListener('click', () => visitCove(nextIsland()));
 $('to-help').addEventListener('click', openHelp);
 $('to-sound').addEventListener('click', () => { const box = el('<div><h2>Sound</h2></div>'); box.append(soundSwitches(host)); openSheet(box, { label: 'Sound' }); });
 $('to-race').addEventListener('click', () => openRaceSetup(host));

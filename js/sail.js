@@ -29,6 +29,7 @@ export function soundSwitches(host) {
 export function openVoyage(host, island, items, { review = false } = {}) {
   const { save, sound, voice, day } = host, voyage = new Voyage(items, save), later = new Later();
   const root = el(`<div class="voyage" lang="en">
+    <div class="cloud-veil" aria-hidden="true"><i class="cloud-l"></i><i class="cloud-r"></i></div>
     <canvas aria-hidden="true"></canvas>
     <div class="hud"><button type="button" class="round" data-pause aria-label="Pause"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button><div class="course" aria-hidden="true"></div><div class="hull" role="img"></div><output class="points" aria-label="Points">0</output></div>
     <section class="card" aria-live="polite"></section>
@@ -36,6 +37,8 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   </div>`);
   const $ = q => root.querySelector(q), card = $('.card'), channels = $('.channels'), buttons = [...channels.children], stage = document.getElementById('stage');
   stage.hidden = false; stage.append(root); document.body.classList.add('at-sea'); cover();
+  if (!still.matches) setTimeout(() => root.querySelector('.cloud-veil')?.classList.add('is-open'), 40);
+  else root.querySelector('.cloud-veil')?.remove();
 
   const lights = i => (i.island === island.id ? i.n - 1 : -1);
   const world = makeWorld($('canvas'), { island: island.id, lit: island.items.map(i => isLit(save, i.id)), reducedMotion: still.matches }), boat = world.boat;
@@ -162,8 +165,8 @@ export function openVoyage(host, island, items, { review = false } = {}) {
     show(`<h2>${title}</h2><p class="means">${review ? '' : `${lit} of 20 lanterns ${lit === 1 ? 'shines' : 'shine'} on ${esc(island.name)}. `}${voyage.points} points${coinsTaken ? `, ${plural(coinsTaken, 'coin')}` : ''}.</p>
       <ul class="caught">${voyage.harbour.map(i => `<li>${LANTERN(isLit(save, i.id))}<span>${esc(i.p)}</span>${hasVoice(i.p) ? `<button type="button" class="quiet" data-say="${esc(i.p)}" aria-label="Listen to ${esc(i.p)}">${SPEAKER}</button>` : ''}</li>`).join('')}</ul>
       <p class="again">${!tomorrow.length ? (!next ? 'You know these phrases by heart.' : next === 'tomorrow' ? 'Type these phrases again tomorrow and they will stay with you.' : `They come back for review ${next}.`) : tomorrow.length === voyage.harbour.length ? 'These lanterns wait for you tomorrow.' : 'Come back tomorrow: type the phrases again and light the dark lanterns.'}</p>
-      <div class="row"><button type="button" class="main" data-first data-more>${review ? (more ? 'Review more' : 'Back to the chart') : more ? 'Next five phrases' : 'Back to the chart'}</button>${more ? '<button type="button" class="plain" data-home>Back to the chart</button>' : ''}</div>`, 'is-result');
-    $('[data-more]').addEventListener('click', () => close(more ? 'again' : 'home')); $('[data-home]')?.addEventListener('click', () => close('home')); $('[data-more]').focus({ preventScroll: true });
+      <div class="row"><button type="button" class="main" data-first data-more>${review ? (more ? 'Review more' : 'Back to the chart') : more ? 'Next five phrases' : 'Back to the chart'}</button><button type="button" class="plain" data-cove>Explore cove</button>${more ? '<button type="button" class="plain" data-home>Back to the chart</button>' : ''}</div>`, 'is-result');
+    $('[data-more]').addEventListener('click', () => close(more ? 'again' : 'home')); $('[data-cove]').addEventListener('click', () => close('cove')); $('[data-home]')?.addEventListener('click', () => close('home')); $('[data-more]').focus({ preventScroll: true });
   }
 
   // ---------- the clock ----------

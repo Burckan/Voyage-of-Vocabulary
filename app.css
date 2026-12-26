@@ -132,3 +132,84 @@ s{text-decoration-color:var(--pen);text-decoration-thickness:2px}
 .race .card.is-result{margin-left:0;max-width:min(620px,48vw);font-size:clamp(1rem,1.3vw,1.4rem)}
 @media (max-width:760px){.race .card,.race .card.is-result{max-width:none;right:calc(var(--r) + 4.6rem)} .options{grid-template-columns:1fr} .teams{gap:.4rem} .team{padding:.35rem .45rem} .taps{gap:.25rem} .team header{display:block}}
 @media (prefers-reduced-motion:no-preference){.card{animation:land .28s ease-out} @keyframes land{from{transform:translateY(-14px);opacity:0}} .sheet{animation:rise .24s ease-out} @keyframes rise{from{transform:translateY(24px);opacity:0}}}
+
+/* ---------- cloud-parting intro ---------- */
+.cloud-veil{position:fixed;inset:0;z-index:35;pointer-events:none;overflow:hidden}
+.cloud-veil i{position:absolute;top:-10%;bottom:-10%;width:62%;background:radial-gradient(circle at 50% 45%,#fff 0%,#eef5f8 58%,rgba(238,245,248,0) 100%);transition:transform .85s cubic-bezier(.22,.82,.32,1),opacity .85s ease}
+.cloud-veil .cloud-l{left:-8%} .cloud-veil .cloud-r{right:-8%}
+.cloud-veil.is-open .cloud-l{transform:translateX(-105%);opacity:0} .cloud-veil.is-open .cloud-r{transform:translateX(105%);opacity:0}
+
+/* ---------- Island Cove: cozy village, garden, mini-games & NPCs ---------- */
+.cove{position:fixed;inset:0;z-index:20;background:#9cc9da;overflow:hidden;user-select:none;-webkit-user-select:none}
+.cove canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.cove-hud{position:absolute;z-index:3;top:calc(var(--t) + .55rem);left:calc(var(--l) + .7rem);right:calc(var(--r) + .7rem);display:flex;flex-wrap:wrap;align-items:center;gap:.45rem .65rem;pointer-events:none}
+.cove-hud > *{pointer-events:auto}
+.cove-title{background:rgba(255,255,255,.94);color:var(--night);border-radius:12px;padding:.35rem .8rem;line-height:1.2;box-shadow:0 4px 16px -8px rgba(20,34,56,.4)}
+.cove-title b{display:block;font-family:var(--serif);font-weight:400;font-size:1.05rem}
+.cove-title span{font-size:.8rem;color:var(--muted);font-weight:600}
+.cove-bars{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:0 auto}
+.cbar{display:flex;align-items:center;gap:.4rem;background:rgba(255,255,255,.94);color:var(--night);border-radius:12px;padding:.35rem .65rem;font-size:.82rem;font-weight:650;box-shadow:0 4px 16px -8px rgba(20,34,56,.35)}
+.cbar i{display:block;width:62px;height:8px;border-radius:99px;background:#dfe5e8;overflow:hidden}
+.cbar i b{display:block;height:100%;background:var(--green);border-radius:99px;transition:width .25s ease}
+.cbar [data-bar="ready"]{background:var(--pen)}
+.cbar em{font-style:normal;font-variant-numeric:tabular-nums;color:var(--body);min-width:2.3rem;text-align:right}
+.cbar.is-pill strong{color:var(--pen-dk);font-variant-numeric:tabular-nums;margin-right:.35rem}
+.cove-sail-btn{min-height:44px;padding:.45rem .95rem;border:0;border-radius:980px;background:var(--pen);color:#fff;font-weight:700;font-size:.9rem;box-shadow:0 4px 14px -6px rgba(188,33,48,.6)}
+.cove-toast{position:absolute;z-index:4;top:calc(var(--t) + 4.4rem);left:50%;transform:translateX(-50%);background:var(--night);color:#fff;padding:.55rem 1rem;border-radius:10px;font-size:.92rem;font-weight:600;max-width:min(92vw,480px);text-align:center;box-shadow:0 10px 26px -10px rgba(14,26,44,.65)}
+.cove-dock{position:absolute;z-index:3;left:calc(var(--l) + .7rem);right:calc(var(--r) + .7rem);bottom:calc(var(--b) + .65rem);display:grid;gap:.45rem;justify-items:center;pointer-events:none}
+.cove-dock > *{pointer-events:auto}
+.cove-seeds{display:flex;flex-wrap:wrap;justify-content:center;gap:.4rem;background:rgba(255,255,255,.94);padding:.35rem .5rem;border-radius:14px;box-shadow:0 6px 20px -10px rgba(20,34,56,.45)}
+.cove-seeds button{display:inline-flex;align-items:center;gap:.38rem;min-height:40px;padding:.3rem .65rem;border:1.5px solid transparent;border-radius:10px;background:transparent;color:var(--ink);font-size:.86rem;font-weight:650}
+.cove-seeds button[aria-pressed="true"]{background:var(--night);color:#fff;border-color:var(--night)}
+.cove-seeds button i{width:11px;height:11px;border-radius:50%;border:1.5px solid rgba(20,34,56,.5)}
+.cove-seeds kbd{font:700 .75rem var(--sans);opacity:.7}
+.cove-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:.5rem}
+.cove-act{min-height:44px;padding:.5rem 1.05rem;border:0;border-radius:980px;font-weight:700;font-size:.94rem;box-shadow:0 8px 20px -10px rgba(20,34,56,.6)}
+.cove-act.is-primary{background:var(--pen);color:#fff}
+.cove-act.is-talk{background:var(--night);color:#fff}
+.cove-keys{margin:0;background:rgba(20,34,56,.78);color:#f3f6f8;padding:.24rem .75rem;border-radius:99px;font-size:.78rem;font-weight:550;text-align:center}
+
+/* ---------- Cove mini-games & NPC chat inside sheets ---------- */
+.sheet.is-wide{width:min(100%,640px)}
+.mini-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.4rem 1rem;padding-right:2.6rem}
+.mini-stat{font-size:.9rem;font-weight:700;color:var(--pen-dk);font-variant-numeric:tabular-nums}
+.mini-prompt{margin-top:.6rem;font-size:1.05rem;line-height:1.45;color:var(--ink)}
+.mini-gap{display:inline-block;min-width:4.5rem;border-bottom:2px solid var(--pen);color:var(--pen);text-align:center;font-weight:700}
+.mini-canvas-wrap{margin-top:.8rem;border-radius:10px;overflow:hidden;border:1.5px solid var(--line);background:#2b6b84}
+.mini-canvas{display:block;width:100%;height:auto;touch-action:manipulation}
+.mini-lanes{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem;margin-top:.7rem}
+.mini-lanes button{min-height:52px;padding:.45rem .4rem;border:2px solid var(--night);border-radius:8px;background:#fff;font-weight:650;font-size:.92rem;line-height:1.2}
+.mini-lanes button.is-active{background:var(--night);color:#fff}
+.mini-feedback{margin-top:.65rem;min-height:1.5em;font-weight:600;color:var(--body)}
+.mini-feedback.is-good{color:var(--green)} .mini-feedback.is-bad{color:var(--pen-dk)}
+.mini-reward{margin-top:.6rem;font-weight:700;color:var(--green)}
+.forge-stage{margin-top:.9rem}
+.forge-pair{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
+.forge-card{min-height:76px;padding:.75rem;border:2px solid var(--ink);border-radius:10px;background:#fdfdfb;display:grid;place-items:center;gap:.25rem;text-align:center;font-family:var(--serif);font-size:1.12rem}
+.forge-card kbd{font:700 .78rem var(--sans);color:var(--muted)}
+.forge-card:hover{background:#fff8dc;border-color:var(--pen)}
+.forge-anvil{display:grid;gap:.85rem;justify-items:center;padding:1rem;border-radius:10px;background:var(--paper);border:1.5px solid var(--line)}
+.forge-bar{width:100%;height:12px;border-radius:99px;background:#dfe5e8;overflow:hidden}
+.forge-bar i{display:block;height:100%;background:linear-gradient(90deg,var(--glow),var(--pen));transition:width .18s ease}
+.forge-strike{display:inline-flex;align-items:center;gap:.5rem}
+.kettle-card{margin-top:1rem;padding:1rem 1.1rem;border-radius:10px;background:var(--paper);border:1px solid var(--line)}
+.kettle-phrase{font:1.45rem/1.25 var(--serif);color:var(--pen);margin-top:.25rem}
+.reunion-cast{display:flex;gap:.9rem;margin-top:.9rem}
+.npc-face{width:54px;height:54px;flex:none;border-radius:12px}
+.npc-head{display:flex;align-items:center;gap:.85rem;padding-right:2.4rem}
+.npc-head .means{margin-top:.15rem}
+.npc-log{margin-top:.9rem;max-height:42vh;overflow:auto;display:grid;gap:.55rem;padding:.75rem;border-radius:10px;background:var(--paper);border:1px solid var(--line)}
+.npc-msg{padding:.6rem .85rem;border-radius:10px;max-width:92%;line-height:1.45}
+.npc-msg p{margin:0}
+.npc-msg.is-npc{background:#fff;border:1px solid var(--line);justify-self:start}
+.npc-msg.is-player{background:var(--night);color:#fff;justify-self:end}
+.npc-msg.is-good{border-color:var(--green);background:#eef8f2}
+.npc-form{display:flex;gap:.5rem;margin-top:.75rem}
+.npc-form input{flex:1;min-width:0;min-height:46px;padding:.45rem .8rem;border:1.5px solid var(--ink);border-radius:8px;background:#fff}
+@media (max-width:700px){
+  .cove-keys{display:none}
+  .cove-bars{order:3;width:100%;justify-content:center}
+  .cbar i{width:46px}
+  .forge-pair{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce){.cloud-veil{display:none!important}}

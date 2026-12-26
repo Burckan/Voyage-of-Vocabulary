@@ -1,0 +1,969 @@
+// Island Cove: a cozy interactive 2D village for each IELTS island — stateful garden, zone mini-games, roaming NPCs and a Lighthouse finale.
+import { fill, isLit, litOn } from './rules.js';
+import {
+  CROPS, GRID_COLS, GRID_ROWS, MAX_ENERGY, MAX_READINESS, FORGE_OIL_COST,
+  CoveState, CargoGame, ForgeGame, BeaconFlight,
+} from './cove-rules.js';
+import { NPCS, NpcConversation } from './npc.js';
+import { hasVoice } from './voice.js';
+import { el, esc, openSheet, cover, SPEAKER, LANTERN } from './dom.js';
+
+const W = 960, H = 640;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const ZONES = [
+  { id: 'pier', name: 'Pier Dock', action: 'Cargo Catch', x: 165, y: 155, r: 95, color: '#2b6b84', badge: 'E' },
+  { id: 'lighthouse', name: 'Grand Lighthouse', action: 'Beacon Flight', x: 795, y: 150, r: 98, color: '#bc2130', badge: 'E' },
+  { id: 'kettle', name: 'Harbour Kettle', action: 'Rest & Listen', x: 165, y: 490, r: 92, color: '#28734a', badge: 'E' },
+  { id: 'workshop', name: 'Lantern Workshop', action: 'Lantern Forge', x: 795, y: 490, r: 96, color: '#b87414', badge: 'E' },
+];
+
+const GARDEN = { x: 356, y: 238, w: 248, h: 174, pad: 8 };
+function tileRect(index) {
+  const col = index % GRID_COLS, row = Math.floor(index / GRID_COLS);
+  const cw = (GARDEN.w - GARDEN.pad * (GRID_COLS + 1)) / GRID_COLS;
+  const ch = (GARDEN.h - GARDEN.pad * (GRID_ROWS + 1)) / GRID_ROWS;
+  return {
+    x: GARDEN.x + GARDEN.pad + col * (cw + GARDEN.pad),
+    y: GARDEN.y + GARDEN.pad + row * (ch + GARDEN.pad),
+    w: cw, h: ch,
+  };
+}
+function tileAt(x, y) {
+  for (let i = 0; i < GRID_COLS * GRID_ROWS; i++) {
+    const r = tileRect(i);
+    if (x >= r.x - 4 && x <= r.x + r.w + 4 && y >= r.y - 4 && y <= r.y + r.h + 4) return i;
+  }
+  return -1;
+}
+
+const PORTRAIT = id => id === 'barnaby'
+  ? `<svg class="npc-face" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#142238"/><circle cx="24" cy="26" r="11" fill="#f3d2b3"/><path d="M12 18h24l-2-7H14z" fill="#2c4a6e"/><rect x="10" y="17" width="28" height="3.5" rx="1.5" fill="#f5b530"/><circle cx="20" cy="25" r="1.7" fill="#142238"/><circle cx="28" cy="25" r="1.7" fill="#142238"/><path d="M16 31c3 5 13 5 16 0" fill="#dfe4ea"/><path d="M20 30h8" stroke="#142238" stroke-width="1.8" stroke-linecap="round"/></svg>`
+  : `<svg class="npc-face" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#bc2130"/><circle cx="24" cy="26" r="11" fill="#f5cca8"/><path d="M12 19c4-9 20-9 24 0z" fill="#142238"/><path d="M15 16h18" stroke="#ffd86b" stroke-width="2.5"/><circle cx="20" cy="24" r="2" fill="#142238"/><circle cx="28" cy="24" r="2" fill="#142238"/><path d="M19 30q5 5 10 0" fill="none" stroke="#142238" stroke-width="2" stroke-linecap="round"/></svg>`;
+
+export function openCove(host, island) {
+  const { save, sound, voice } = host;
+  const state = new CoveState(island.id, save.cove);
+  const islandLit = litOn(save, island);
+  if (islandLit === 20) state.addReadiness(MAX_READINESS);
+
+  const root = el(`<div class="cove" lang="en">
+    <div class="cloud-veil" aria-hidden="true"><i class="cloud-l"></i><i class="cloud-r"></i></div>
+    <canvas aria-label="${esc(island.name)} Cove map"></canvas>
+    <div class="cove-hud">
+      <button type="button" class="round" data-leave aria-label="Back to the chart"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <div class="cove-title"><b>${esc(island.name)} Cove</b><span>${islandLit}/20 lanterns</span></div>
+      <div class="cove-bars" aria-label="Cove status">
+        <div class="cbar"><span>Energy</span><i><b data-bar="energy"></b></i><em data-val="energy"></em></div>
+        <div class="cbar"><span>Readiness</span><i><b data-bar="ready"></b></i><em data-val="ready"></em></div>
+        <div class="cbar is-pill"><span>Oil</span><strong data-val="oil"></strong><span>Blooms</span><strong data-val="blooms"></strong></div>
+      </div>
+      <button type="button" class="cove-sail-btn" data-sail>Set sail</button>
+    </div>
+    <div class="cove-toast" role="status" aria-live="polite" hidden></div>
+    <div class="cove-dock">
+      <div class="cove-seeds" role="group" aria-label="Garden seeds">
+        ${CROPS.map((c, i) => `<button type="button" data-crop="${i}" aria-pressed="${i === 0}"><kbd>${c.key}</kbd><i style="background:${c.bloom}"></i><span>${esc(c.name)}</span></button>`).join('')}
+      </div>
+      <div class="cove-actions">
+        <button type="button" class="cove-act is-primary" data-do="primary" hidden></button>
+        <button type="button" class="cove-act is-talk" data-do="talk" hidden></button>
+      </div>
+      <p class="cove-keys">Move: WASD / Arrows or tap map · Garden: Space · Zone: E · Talk: T</p>
+    </div>
+  </div>`);
+
+  const $ = q => root.querySelector(q);
+  const canvas = $('canvas'), ctx = canvas.getContext('2d');
+  const stage = document.getElementById('stage');
+  stage.hidden = false;
+  stage.append(root);
+  document.body.classList.add('at-sea');
+  cover();
+
+  const persist = (extra = {}) => {
+    save.cove = state.exportTo(save.cove);
+    for (const [k, v] of Object.entries(extra)) save.cove[k] = (save.cove[k] || 0) + v;
+    save.here = island.id;
+    host.keep();
+  };
+  persist();
+
+  if (sound && sound.start) { sound.start(); sound.energy(0.24); }
+  if (!reduced()) setTimeout(() => root.querySelector('.cloud-veil')?.classList.add('is-open'), 40);
+  else root.querySelector('.cloud-veil')?.remove();
+
+  // ---------- world actors ----------
+  const player = { x: 480, y: 455, vx: 0, vy: 0, face: 1, step: 0, target: null, pending: null };
+  const npcs = [
+    { id: 'barnaby', x: 645, y: 215, homeX: 650, homeY: 215, dir: 1, t: 0, bubble: 2.5, line: 0 },
+    { id: 'pip', x: 295, y: 315, homeX: 285, homeY: 325, dir: -1, t: 1.8, bubble: 4.5, line: 0 },
+  ];
+  const flowers = Array.from({ length: 22 }, (_, i) => {
+    const a = i * 2.39996, rad = 190 + (i % 4) * 58;
+    const x = clamp(480 + Math.cos(a) * rad * 1.45, 76, W - 76);
+    const y = clamp(320 + Math.sin(a) * rad * 0.92, 95, H - 76);
+    return { x, y, phase: i * 0.7, color: ['#ffd86b', '#f79aa1', '#ffffff', '#9be7c4'][i % 4] };
+  }).filter(f => tileAt(f.x, f.y) < 0 && !ZONES.some(z => dist(f.x, f.y, z.x, z.y) < 76));
+
+  const sparks = [];
+  const addSparks = (x, y, color, count = 14) => {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 28 + Math.random() * 68;
+      sparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 24, life: 0.75, max: 0.75, color });
+    }
+  };
+
+  let toastTimer = 0;
+  function toast(msg) {
+    const box = $('.cove-toast');
+    box.textContent = msg;
+    box.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { box.hidden = true; }, 3400);
+  }
+
+  let modal = null, modalTick = null, modalKey = null;
+  let done = false, raf = 0, last = 0, time = 0;
+  const held = new Set();
+
+  function updateHud() {
+    $('[data-bar="energy"]').style.width = `${state.energy}%`;
+    $('[data-val="energy"]').textContent = `${state.energy}%`;
+    $('[data-bar="ready"]').style.width = `${state.readiness}%`;
+    $('[data-val="ready"]').textContent = state.beaconLit ? 'Lit' : `${state.readiness}%`;
+    $('[data-val="oil"]').textContent = state.oil;
+    $('[data-val="blooms"]').textContent = state.blooms;
+    root.querySelectorAll('[data-crop]').forEach((b, i) => b.setAttribute('aria-pressed', String(i === state.selectedCrop)));
+  }
+
+  function nearby() {
+    const nearZone = ZONES.find(z => dist(player.x, player.y, z.x, z.y) < z.r);
+    const nearNpc = npcs.find(n => dist(player.x, player.y, n.x, n.y) < 88);
+    let nearTile = tileAt(player.x, player.y);
+    if (nearTile < 0) {
+      let best = -1, bestD = 58;
+      for (let i = 0; i < GRID_COLS * GRID_ROWS; i++) {
+        const r = tileRect(i), d = dist(player.x, player.y, r.x + r.w / 2, r.y + r.h / 2);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      nearTile = best;
+    }
+    return { nearZone, nearNpc, nearTile };
+  }
+
+  function updateActionButtons() {
+    const { nearZone, nearNpc, nearTile } = nearby();
+    const pri = $('[data-do="primary"]'), talk = $('[data-do="talk"]');
+    if (nearZone) {
+      const locked = nearZone.id === 'lighthouse' && !state.canFlyBeacon;
+      pri.hidden = false;
+      pri.textContent = locked
+        ? `Lighthouse (${state.readiness}% ready)`
+        : `${nearZone.action} (E)`;
+      pri.dataset.kind = 'zone';
+      pri.dataset.id = nearZone.id;
+    } else if (nearTile >= 0) {
+      const t = state.tiles[nearTile];
+      pri.hidden = false;
+      pri.textContent = t.stage === 'empty'
+        ? `Plant ${CROPS[state.selectedCrop].name} (Space)`
+        : t.stage === 'ready' ? 'Harvest bloom (Space)' : 'Growing…';
+      pri.dataset.kind = 'tile';
+      pri.dataset.id = String(nearTile);
+    } else {
+      pri.hidden = true;
+    }
+    if (nearNpc) {
+      talk.hidden = false;
+      talk.textContent = `Talk to ${NPCS[nearNpc.id].name} (T)`;
+      talk.dataset.npc = nearNpc.id;
+    } else {
+      talk.hidden = true;
+    }
+  }
+
+  // ---------- garden interaction (SPACE) ----------
+  function doGarden(tileIndex = nearby().nearTile) {
+    if (tileIndex < 0) { toast('Walk to the central Lantern Garden to plant or harvest.'); return; }
+    const res = state.interactTile(tileIndex);
+    const r = tileRect(tileIndex), cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    if (!res.ok) {
+      if (res.reason === 'tired') toast('Low energy — rest at the Harbour Kettle (bottom-left) to brew tea.');
+      else if (res.reason === 'growing') toast(`Still growing… ready in ${Math.ceil(res.left)}s.`);
+      return;
+    }
+    if (res.action === 'plant') {
+      sound.tap();
+      addSparks(cx, cy, res.crop.color, 10);
+      toast(`Planted ${res.crop.name}. Watch it bloom!`);
+    } else {
+      sound.coin(1);
+      addSparks(cx, cy, res.crop.bloom, 20);
+      toast(`Harvested ${res.crop.name}: +${res.oil} oil, +1 bloom, +6% readiness!`);
+    }
+    persist();
+    updateHud();
+  }
+
+  // ---------- open a modal safely (clears movement keys so nothing sticks) ----------
+  function showModal(node, { label, wide = true, tick = null, onKey = null, onClose = null } = {}) {
+    held.clear();
+    player.target = null;
+    modalTick = tick;
+    modalKey = onKey;
+    modal = openSheet(node, {
+      label,
+      wide,
+      onClose: () => {
+        modal = null; modalTick = null; modalKey = null;
+        voice.hush();
+        updateHud();
+        if (onClose) onClose();
+      },
+    });
+  }
+
+  // ---------- Zone 1: Pier Cargo Catch ----------
+  function openCargo() {
+    if (!state.spendEnergy(14)) { toast('You need 14% energy for Cargo Catch. Rest at the Harbour Kettle first.'); return; }
+    persist(); updateHud();
+    const game = new CargoGame(island.items, { rounds: 5 });
+    const box = el(`<div class="mini-game">
+      <div class="mini-head"><h2>Pier Cargo Catch</h2><span class="mini-stat" data-stat>Wave 1/5 · 0 pts</span></div>
+      <p class="mini-prompt" data-prompt></p>
+      <div class="mini-canvas-wrap"><canvas class="mini-canvas" width="540" height="270"></canvas></div>
+      <div class="mini-lanes" role="group" aria-label="Boat lane">${[0, 1, 2].map(i => `<button type="button" data-lane="${i}">Lane ${i + 1}</button>`).join('')}</div>
+      <p class="mini-feedback" data-fb role="status">Steer with ← → or tap a lane to catch the right crate.</p>
+    </div>`);
+    const mc = box.querySelector('canvas'), mctx = mc.getContext('2d');
+    const promptEl = box.querySelector('[data-prompt]'), statEl = box.querySelector('[data-stat]'), fbEl = box.querySelector('[data-fb]');
+    const laneBtns = [...box.querySelectorAll('[data-lane]')];
+    let pauseTimer = 0, lastRes = null, finished = false;
+
+    function syncWave() {
+      const w = game.wave;
+      if (!w) return finishCargo();
+      statEl.textContent = `Wave ${w.round}/${w.total} · ${game.score} pts`;
+      promptEl.innerHTML = w.kind === 'sentence'
+        ? esc(w.prompt).replace('___', '<span class="mini-gap">___</span>')
+        : `Catch the <b>correct form</b>: ${esc(w.prompt)}`;
+      laneBtns.forEach((b, i) => {
+        b.textContent = w.crates[i].text;
+        b.classList.toggle('is-active', game.lane === i);
+      });
+    }
+
+    function finishCargo() {
+      if (finished) return;
+      finished = true;
+      const gainReady = 12 + game.caught * 4;
+      const gainOil = game.caught >= 3 ? 2 : 1;
+      state.addReadiness(gainReady);
+      state.oil += gainOil;
+      persist({ catches: 1 });
+      sound.right(game.caught >= 4 ? 3 : 1);
+      box.innerHTML = `<div class="mini-done"><h2>Cargo haul complete</h2>
+        <p class="means">Caught <b>${game.caught} of ${game.pool.length}</b> IELTS crates · ${game.score} points.</p>
+        <p class="mini-reward">+${gainOil} lantern oil · +${gainReady}% cove readiness</p>
+        <button type="button" class="main" data-first data-close>Back to the cove</button></div>`;
+      box.querySelector('[data-close]').addEventListener('click', () => modal && modal.close());
+    }
+
+    function onResolve(res) {
+      lastRes = res;
+      pauseTimer = 1.25;
+      if (res.ok) {
+        sound.right(game.streak);
+        fbEl.className = 'mini-feedback is-good';
+        fbEl.textContent = `Caught “${res.right}”!`;
+        const spoken = res.kind === 'sentence' ? fill(res.item.s, res.item.p) : res.item.p;
+        if (hasVoice(spoken)) voice.say(spoken);
+      } else {
+        sound.miss();
+        fbEl.className = 'mini-feedback is-bad';
+        fbEl.textContent = `Missed — caught “${res.chosen}”, wanted “${res.right}”.`;
+      }
+      if (game.over) setTimeout(finishCargo, 1150);
+    }
+
+    laneBtns.forEach((b, i) => b.addEventListener('click', () => {
+      if (pauseTimer > 0 || finished) return;
+      game.setLane(i);
+      sound.tap();
+      laneBtns.forEach((x, k) => x.classList.toggle('is-active', k === i));
+    }));
+
+    function drawCargo(dt) {
+      if (finished) return;
+      if (pauseTimer > 0) {
+        pauseTimer -= dt;
+        if (pauseTimer <= 0 && !game.over) {
+          game.nextWave();
+          lastRes = null;
+          fbEl.className = 'mini-feedback';
+          fbEl.textContent = 'Steer to catch the right IELTS crate.';
+          syncWave();
+        }
+      } else {
+        const res = game.step(dt);
+        if (res) onResolve(res);
+      }
+      // Render water, 3 channels, drifting crates, boat
+      mctx.clearRect(0, 0, mc.width, mc.height);
+      const grad = mctx.createLinearGradient(0, 0, 0, mc.height);
+      grad.addColorStop(0, '#a8d5e5'); grad.addColorStop(1, '#2b6b84');
+      mctx.fillStyle = grad; mctx.fillRect(0, 0, mc.width, mc.height);
+      for (let i = 1; i < 3; i++) {
+        mctx.strokeStyle = 'rgba(255,255,255,.35)'; mctx.setLineDash([6, 6]);
+        mctx.beginPath(); mctx.moveTo(i * 180, 0); mctx.lineTo(i * 180, mc.height); mctx.stroke();
+      }
+      mctx.setLineDash([]);
+      if (game.wave) {
+        const cy = 28 + game.wave.y * 172;
+        for (const c of game.wave.crates) {
+          const cx = c.lane * 180 + 90;
+          mctx.fillStyle = lastRes ? (c.right ? '#28734a' : c.lane === game.lane ? '#bc2130' : '#f0dfb0') : '#f0dfb0';
+          mctx.strokeStyle = '#142238'; mctx.lineWidth = 2;
+          mctx.beginPath(); mctx.roundRect(cx - 76, cy - 22, 152, 44, 8); mctx.fill(); mctx.stroke();
+          mctx.fillStyle = lastRes && (c.right || c.lane === game.lane) ? '#fff' : '#142238';
+          mctx.font = '600 13px -apple-system, sans-serif'; mctx.textAlign = 'center'; mctx.textBaseline = 'middle';
+          const label = c.text.length > 21 ? c.text.slice(0, 20) + '…' : c.text;
+          mctx.fillText(label, cx, cy);
+        }
+      }
+      // Player boat at bottom
+      const bx = game.lane * 180 + 90, by = 232;
+      mctx.fillStyle = '#bc2130'; mctx.beginPath(); mctx.moveTo(bx - 30, by); mctx.lineTo(bx + 30, by); mctx.lineTo(bx + 20, by + 16); mctx.lineTo(bx - 20, by + 16); mctx.closePath(); mctx.fill();
+      mctx.fillStyle = '#fff'; mctx.beginPath(); mctx.moveTo(bx, by - 22); mctx.lineTo(bx + 18, by - 2); mctx.lineTo(bx, by - 2); mctx.closePath(); mctx.fill();
+    }
+
+    syncWave();
+    showModal(box, {
+      label: 'Pier Cargo Catch',
+      tick: drawCargo,
+      onKey: e => {
+        if (pauseTimer > 0 || finished) return;
+        if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { e.preventDefault(); game.steer(-1); sound.tap(); laneBtns.forEach((x, k) => x.classList.toggle('is-active', k === game.lane)); }
+        else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') { e.preventDefault(); game.steer(1); sound.tap(); laneBtns.forEach((x, k) => x.classList.toggle('is-active', k === game.lane)); }
+        else if (/^[1-3]$/.test(e.key)) { e.preventDefault(); game.setLane(Number(e.key) - 1); sound.tap(); laneBtns.forEach((x, k) => x.classList.toggle('is-active', k === game.lane)); }
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const res = game.resolve(game.lane); if (res) onResolve(res); }
+      },
+    });
+  }
+
+  // ---------- Zone 2: Harbour Lantern Forge (Deep Work Rhythm) ----------
+  function openForge() {
+    if (state.oil < FORGE_OIL_COST) { toast(`Need ${FORGE_OIL_COST} lantern oil. Harvest blooms in the garden or win Cargo Catch.`); return; }
+    if (!state.spendEnergy(16)) { toast('Low energy — rest at the Harbour Kettle first.'); return; }
+    state.spendOil(FORGE_OIL_COST);
+    persist(); updateHud();
+    const game = new ForgeGame(island.items, { rounds: 4 });
+    const box = el(`<div class="mini-game">
+      <div class="mini-head"><h2>Lantern Workshop</h2><span class="mini-stat" data-stat></span></div>
+      <p class="mini-prompt" data-prompt></p>
+      <div class="forge-stage" data-stage></div>
+      <p class="mini-feedback" data-fb role="status"></p>
+    </div>`);
+    const statEl = box.querySelector('[data-stat]'), promptEl = box.querySelector('[data-prompt]'), stageEl = box.querySelector('[data-stage]'), fbEl = box.querySelector('[data-fb]');
+
+    function renderForge() {
+      const t = game.task;
+      if (!t || game.over) {
+        const gainReady = 16 + game.perfect * 4;
+        state.addReadiness(gainReady);
+        persist({ forges: 1 });
+        sound.lantern(2);
+        box.innerHTML = `<div class="mini-done"><h2>Lanterns forged</h2>
+          <p class="means">Forged ${game.pool.length} clean IELTS forms (${game.perfect} flawless) · ${game.score} points.</p>
+          <p class="mini-reward">+${gainReady}% cove readiness</p>
+          <button type="button" class="main" data-first data-close>Back to the cove</button></div>`;
+        box.querySelector('[data-close]').addEventListener('click', () => modal && modal.close());
+        return;
+      }
+      statEl.textContent = `Lantern ${t.round}/${t.total} · ${game.score} pts`;
+      if (t.step === 'inspect') {
+        promptEl.innerHTML = `<b>Step 1 — Inspect (Q / 1 / 2):</b> tap the <u>broken form</u> to strip it away.<br><span class="means">${esc(t.item.def[0].toUpperCase() + t.item.def.slice(1))}.</span>`;
+        stageEl.innerHTML = `<div class="forge-pair">${t.pair.map((o, i) => `<button type="button" class="forge-card" data-pick="${i}"><kbd>${i + 1}</kbd><span>${esc(o.text)}</span></button>`).join('')}</div>`;
+        stageEl.querySelectorAll('[data-pick]').forEach((b, i) => b.addEventListener('click', () => doInspect(i)));
+      } else {
+        promptEl.innerHTML = `<b>Step 2 — Forge (R / tap):</b> strike ${t.needStrikes - t.strikes} more time${t.needStrikes - t.strikes === 1 ? '' : 's'} to seal <b>${esc(t.item.p)}</b> into the lantern.`;
+        const pct = Math.round((t.strikes / t.needStrikes) * 100);
+        stageEl.innerHTML = `<div class="forge-anvil">
+          <div class="forge-bar"><i style="width:${pct}%"></i></div>
+          <button type="button" class="main forge-strike" data-strike>${LANTERN(t.strikes > 0)} Forge “${esc(t.item.p)}” (${t.strikes}/${t.needStrikes})</button>
+        </div>`;
+        stageEl.querySelector('[data-strike]').addEventListener('click', doStrike);
+      }
+    }
+
+    function doInspect(idx) {
+      const r = game.inspect(idx);
+      if (!r) return;
+      if (r.ok) {
+        sound.tap();
+        fbEl.className = 'mini-feedback is-good';
+        fbEl.textContent = `Stripped flawed “${r.flaw}”! Now hammer R (or tap Forge) 3 times.`;
+        renderForge();
+      } else {
+        sound.miss();
+        fbEl.className = 'mini-feedback is-bad';
+        fbEl.textContent = r.message;
+      }
+    }
+
+    function doStrike() {
+      const r = game.strike();
+      if (!r) return;
+      sound.coin(r.strikes || 3);
+      if (r.done) {
+        fbEl.className = 'mini-feedback is-good';
+        fbEl.textContent = `Sealed “${r.item.p}” (+${r.points} pts)!`;
+        if (hasVoice(r.item.p)) voice.say(r.item.p);
+        if (!r.finished) game.nextTask();
+      }
+      renderForge();
+    }
+
+    renderForge();
+    showModal(box, {
+      label: 'Lantern Workshop',
+      onKey: e => {
+        if (game.over || !game.task) return;
+        if (game.task.step === 'inspect') {
+          if (e.key === '1' || e.key === 'q' || e.key === 'Q') { e.preventDefault(); doInspect(0); }
+          else if (e.key === '2' || e.key === 'w' || e.key === 'W') { e.preventDefault(); doInspect(1); }
+        } else if (e.key === 'r' || e.key === 'R' || e.key === 'e' || e.key === 'E') {
+          if (!e.repeat) { e.preventDefault(); doStrike(); }
+        }
+      },
+    });
+  }
+
+  // ---------- Zone 3: Harbour Kettle (Rest + Listen) ----------
+  function openKettle() {
+    const res = state.rest();
+    persist(); updateHud();
+    sound.right(1);
+    const sample = island.items.find(i => !isLit(save, i.id)) || island.items[Math.floor(Math.random() * island.items.length)];
+    const fullSentence = fill(sample.s, sample.p);
+    const box = el(`<div class="mini-done">
+      <h2>Harbour Kettle</h2>
+      <p class="means">${res.brewed ? 'You brewed warm lantern-bloom tea. Energy is back at 100%.' : 'You took a quiet breather by the harbour kettle (+35% energy). Harvest blooms in the garden for a full tea brew.'}</p>
+      <div class="kettle-card">
+        <p class="ask">Phrase over tea</p>
+        <p class="kettle-phrase">${esc(sample.p)}</p>
+        <p class="means">${esc(sample.def[0].toUpperCase() + sample.def.slice(1))}.</p>
+        <p class="eg">${esc(fullSentence)}</p>
+        <div class="aids">
+          ${hasVoice(fullSentence) ? `<button type="button" class="quiet" data-say>${SPEAKER}Listen</button>` : ''}
+          <button type="button" class="quiet" data-tr aria-expanded="false">Turkish</button>
+          <p class="tr" lang="tr" hidden>${esc(sample.tr)}</p>
+        </div>
+      </div>
+      <button type="button" class="main" data-first data-close>Back to the cove</button>
+    </div>`);
+    box.querySelector('[data-say]')?.addEventListener('click', () => voice.say(fullSentence, true));
+    box.querySelector('[data-tr]').addEventListener('click', e => {
+      const p = box.querySelector('.tr'); p.hidden = !p.hidden; e.currentTarget.setAttribute('aria-expanded', String(!p.hidden));
+    });
+    box.querySelector('[data-close]').addEventListener('click', () => modal && modal.close());
+    showModal(box, { label: 'Harbour Kettle', wide: false });
+  }
+
+  // ---------- Zone 4: Grand Lighthouse Beacon Flight Finale ----------
+  function openBeaconFinale() {
+    if (!state.canFlyBeacon) {
+      toast(`Lighthouse needs 100% Cove Readiness (now ${state.readiness}%). Tend the garden, catch cargo, forge lanterns, or talk to islanders!`);
+      return;
+    }
+    const flight = new BeaconFlight();
+    const box = el(`<div class="mini-game">
+      <div class="mini-head"><h2>Grand Beacon Flight</h2><span class="mini-stat" data-stat>0% to Crown</span></div>
+      <p class="mini-prompt">Tap or press <b>Space</b> to lift your lantern gull through the golden thermals to the Lighthouse Crown!</p>
+      <div class="mini-canvas-wrap"><canvas class="mini-canvas is-flight" width="540" height="270"></canvas></div>
+      <div class="row"><button type="button" class="main" data-flap data-first>Soar up (Space)</button></div>
+    </div>`);
+    const fc = box.querySelector('canvas'), fctx = fc.getContext('2d'), statEl = box.querySelector('[data-stat]');
+    let ended = false;
+    const flap = () => { if (!ended) { flight.flap(); sound.tap(); } };
+    box.querySelector('[data-flap]').addEventListener('click', flap);
+    fc.addEventListener('pointerdown', flap);
+
+    function showReunion() {
+      ended = true;
+      state.completeBeacon();
+      persist();
+      sound.horn();
+      sound.energy(0.85);
+      box.innerHTML = `<div class="mini-done is-reunion">
+        <h2>The ${esc(island.name)} Beacon shines!</h2>
+        <div class="reunion-cast">${PORTRAIT('barnaby')}${PORTRAIT('pip')}</div>
+        <p class="means"><b>Barnaby:</b> “Not a single gull dared interrupt that flight. The beam reaches all the way to the next island.”</p>
+        <p class="means"><b>Captain Pip:</b> “MAGNIFICENT LANDING!! ${flight.sparks} golden thermals caught! You’ve earned +3 free lantern oil and lifelong VIP pier status!”</p>
+        <div class="row">
+          <button type="button" class="main" data-first data-sail>Sail a voyage now</button>
+          <button type="button" class="plain" data-close>Stay in the cove</button>
+        </div>
+      </div>`;
+      box.querySelector('[data-sail]').addEventListener('click', () => { modal && modal.close(); leave('sail'); });
+      box.querySelector('[data-close]').addEventListener('click', () => modal && modal.close());
+    }
+
+    function drawFlight(dt) {
+      if (ended) return;
+      const reached = flight.step(dt);
+      statEl.textContent = `${Math.round(flight.progress)}% to Crown · ${flight.sparks} thermals`;
+      const grad = fctx.createLinearGradient(0, 0, 0, fc.height);
+      grad.addColorStop(0, '#142238'); grad.addColorStop(0.68, '#38577a'); grad.addColorStop(1, '#d98a5f');
+      fctx.fillStyle = grad; fctx.fillRect(0, 0, fc.width, fc.height);
+      // Stars
+      fctx.fillStyle = 'rgba(255,244,210,.75)';
+      for (let i = 0; i < 18; i++) fctx.fillRect(((i * 97 - flight.progress * 2) % fc.width + fc.width) % fc.width, 14 + (i * 29) % 100, 2, 2);
+      // Sea strip
+      fctx.fillStyle = '#0d4363'; fctx.fillRect(0, fc.height - 26, fc.width, 26);
+      // Lighthouse ahead
+      const lhX = 480 + (100 - flight.progress) * 3.6;
+      if (lhX < fc.width + 60) {
+        fctx.fillStyle = '#fff'; fctx.fillRect(lhX - 14, 72, 28, 172);
+        fctx.fillStyle = '#bc2130'; fctx.fillRect(lhX - 14, 112, 28, 28); fctx.fillRect(lhX - 14, 172, 28, 28);
+        fctx.fillStyle = '#ffd86b'; fctx.beginPath(); fctx.arc(lhX, 66, 18, 0, Math.PI * 2); fctx.fill();
+      }
+      // Thermal rings
+      for (const r of flight.rings) {
+        const rx = 120 + (r.at - flight.progress) * 5.2, ry = r.y * fc.height;
+        if (rx < -20 || rx > fc.width + 20) continue;
+        fctx.strokeStyle = r.taken ? 'rgba(110,231,183,.4)' : '#ffd86b'; fctx.lineWidth = 4;
+        fctx.beginPath(); fctx.ellipse(rx, ry, 10, 26, 0, 0, Math.PI * 2); fctx.stroke();
+      }
+      // Lantern gull
+      const gy = flight.y * fc.height;
+      fctx.fillStyle = '#fff';
+      fctx.beginPath(); fctx.ellipse(120, gy, 16, 8, flight.vy * 0.4, 0, Math.PI * 2); fctx.fill();
+      fctx.strokeStyle = '#142238'; fctx.lineWidth = 2;
+      fctx.beginPath(); fctx.moveTo(108, gy - 2); fctx.quadraticCurveTo(118, gy - 16 - Math.sin(time * 14) * 6, 130, gy - 2); fctx.stroke();
+      fctx.fillStyle = '#ffd86b'; fctx.beginPath(); fctx.arc(138, gy + 5, 5.5, 0, Math.PI * 2); fctx.fill();
+      if (reached) showReunion();
+    }
+
+    showModal(box, {
+      label: 'Grand Beacon Flight',
+      tick: drawFlight,
+      onKey: e => { if ((e.key === ' ' || e.key === 'ArrowUp' || e.key === 'f' || e.key === 'F') && !e.repeat) { e.preventDefault(); flap(); } },
+    });
+  }
+
+  // ---------- Interactive NPC Dialogue (T) ----------
+  function openNpcChat(npcId) {
+    const conv = new NpcConversation(npcId, island, save);
+    const npc = conv.npc;
+    const box = el(`<div class="npc-chat">
+      <div class="npc-head">${PORTRAIT(npc.id)}<div><h2>${esc(npc.name)}</h2><p class="means">${esc(npc.role)} · ${esc(island.name)}</p></div></div>
+      <div class="npc-log" role="log" aria-live="polite"></div>
+      <form class="npc-form">
+        <label class="sr" for="npc-input">Reply to ${esc(npc.name)}</label>
+        <input id="npc-input" type="text" autocomplete="off" placeholder="Write a sentence using “${esc(conv.target.p)}”…">
+        <button type="submit" class="main">Send</button>
+      </form>
+      <div class="aids">
+        <button type="button" class="quiet" data-hint>Hint &amp; Turkish</button>
+        <button type="button" class="quiet" data-skip>Different phrase</button>
+      </div>
+    </div>`);
+    const logEl = box.querySelector('.npc-log'), input = box.querySelector('#npc-input');
+
+    function renderLog() {
+      logEl.innerHTML = conv.messages.map(m => `<div class="npc-msg is-${m.who}${m.good ? ' is-good' : ''}">
+        <p>${esc(m.text)}</p>
+        ${m.model && hasVoice(m.model) ? `<button type="button" class="quiet" data-say="${esc(m.model)}">${SPEAKER}Model sentence</button>` : ''}
+      </div>`).join('');
+      logEl.querySelectorAll('[data-say]').forEach(b => b.addEventListener('click', () => voice.say(b.dataset.say, true)));
+      logEl.scrollTop = logEl.scrollHeight;
+      input.placeholder = `Write a sentence using “${conv.target.p}”…`;
+    }
+
+    box.querySelector('.npc-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const val = input.value.trim();
+      if (!val) return;
+      input.value = '';
+      const res = await conv.send(val);
+      if (res && res.rewarded) {
+        state.oil += 2;
+        state.addReadiness(18);
+        persist({ chats: 1 });
+        sound.right(2);
+        if (res.model && hasVoice(res.model)) voice.say(res.model);
+      } else if (res) {
+        sound.tap();
+      }
+      renderLog();
+      input.focus({ preventScroll: true });
+    });
+    box.querySelector('[data-hint]').addEventListener('click', () => { conv.hint(); sound.tap(); renderLog(); input.focus({ preventScroll: true }); });
+    box.querySelector('[data-skip]').addEventListener('click', () => { conv.nextChallenge(); sound.tap(); renderLog(); input.focus({ preventScroll: true }); });
+
+    renderLog();
+    showModal(box, { label: `Chat with ${npc.name}`, wide: false });
+    setTimeout(() => input.focus({ preventScroll: true }), 40);
+  }
+
+  function enterZone(id) {
+    if (id === 'pier') openCargo();
+    else if (id === 'workshop') openForge();
+    else if (id === 'kettle') openKettle();
+    else if (id === 'lighthouse') openBeaconFinale();
+  }
+
+  // ---------- drawing the cozy village ----------
+  function worldLayout() {
+    const cw = canvas.clientWidth || innerWidth, ch = canvas.clientHeight || innerHeight;
+    const hudRect = $('.cove-hud').getBoundingClientRect();
+    const dockRect = $('.cove-dock').getBoundingClientRect();
+    const topPad = Math.max(8, hudRect.bottom + 8);
+    const botPad = Math.max(8, ch - dockRect.top + 8);
+    const availW = Math.max(240, cw - 16);
+    const availH = Math.max(200, ch - topPad - botPad);
+    const scale = Math.min(availW / W, availH / H);
+    const ox = (cw - W * scale) / 2;
+    const oy = topPad + (availH - H * scale) / 2;
+    return { cw, ch, scale, ox, oy };
+  }
+
+  function drawWorld() {
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    const { cw, ch, scale, ox, oy } = worldLayout();
+    const tw = Math.round(cw * dpr), th = Math.round(ch * dpr);
+    if (canvas.width !== tw || canvas.height !== th) {
+      canvas.width = tw; canvas.height = th;
+    }
+    // Reset transform explicitly every frame (resizing canvas clears the save stack).
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#9cc9da'; ctx.fillRect(0, 0, cw, ch);
+    ctx.translate(ox, oy); ctx.scale(scale, scale);
+
+    // Animated sea ripples
+    ctx.fillStyle = '#a9d4e3'; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = 2;
+    for (let i = 0; i < 18; i++) {
+      const wx = ((i * 113 + time * 14) % (W + 80)) - 40, wy = 24 + (i * 37) % (H - 48);
+      ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx + 16, wy - 4, wx + 32, wy); ctx.stroke();
+    }
+
+    // Island shoreline + warm sandy land
+    ctx.fillStyle = '#c4deea';
+    ctx.beginPath(); ctx.roundRect(36, 40, W - 72, H - 80, 96); ctx.fill();
+    ctx.fillStyle = '#f0dfb0'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(54, 58, W - 108, H - 116, 76); ctx.fill(); ctx.stroke();
+
+    // Inner meadow grass
+    ctx.fillStyle = '#d7e3b6';
+    ctx.beginPath(); ctx.roundRect(84, 86, W - 168, H - 172, 56); ctx.fill();
+
+    // Dirt paths connecting the 4 zones to the central garden
+    ctx.strokeStyle = '#e5cfa0'; ctx.lineWidth = 34; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(165, 165); ctx.lineTo(480, 325);
+    ctx.moveTo(795, 165); ctx.lineTo(480, 325);
+    ctx.moveTo(165, 485); ctx.lineTo(480, 325);
+    ctx.moveTo(795, 485); ctx.lineTo(480, 325);
+    ctx.stroke();
+
+    // 20 Shoreline Lanterns mirroring real island mastery!
+    for (let i = 0; i < 20; i++) {
+      const lx = 128 + i * 37, ly = 68, lit = isLit(save, island.items[i].id);
+      if (lit) {
+        ctx.fillStyle = 'rgba(245,181,48,.35)';
+        ctx.beginPath(); ctx.arc(lx, ly, 10 + Math.sin(time * 3 + i) * 1.5, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = lit ? '#f5b530' : '#fff'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    // Sparkling wildflowers
+    for (const f of flowers) {
+      const pulse = 0.75 + Math.sin(time * 3 + f.phase) * 0.25;
+      ctx.fillStyle = f.color;
+      ctx.beginPath(); ctx.arc(f.x, f.y, 4 * pulse, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#142238'; ctx.fillRect(f.x - 1, f.y - 1, 2, 2);
+    }
+
+    // Central stateful Lantern Garden
+    ctx.fillStyle = '#c8aa74'; ctx.strokeStyle = '#6c522d'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.roundRect(GARDEN.x - 8, GARDEN.y - 8, GARDEN.w + 16, GARDEN.h + 16, 14); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#142238'; ctx.font = '700 12px -apple-system, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('LANTERN GARDEN (SPACE)', GARDEN.x + GARDEN.w / 2, GARDEN.y - 16);
+    const { nearZone, nearNpc, nearTile } = nearby();
+
+    for (const t of state.tiles) {
+      const r = tileRect(t.index), cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+      ctx.fillStyle = t.stage === 'empty' ? '#9e7c4d' : '#7b5d35';
+      ctx.strokeStyle = nearTile === t.index ? '#ffd86b' : '#5c4322';
+      ctx.lineWidth = nearTile === t.index ? 3 : 1.5;
+      ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 8); ctx.fill(); ctx.stroke();
+      const crop = CROPS.find(c => c.id === t.crop);
+      if (t.stage === 'planted' && crop) {
+        ctx.fillStyle = crop.color; ctx.beginPath(); ctx.arc(cx, cy + 4, 5, 0, Math.PI * 2); ctx.fill();
+      } else if (t.stage === 'growing' && crop) {
+        const p = clamp(t.age / t.grow, 0.2, 1);
+        ctx.strokeStyle = '#3b8c6e'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(cx, cy + 12); ctx.lineTo(cx, cy + 12 - 18 * p); ctx.stroke();
+        ctx.fillStyle = crop.color; ctx.beginPath(); ctx.arc(cx, cy + 10 - 18 * p, 5 + 3 * p, 0, Math.PI * 2); ctx.fill();
+      } else if (t.stage === 'ready' && crop) {
+        const glow = 13 + Math.sin(time * 5 + t.index) * 2.5;
+        ctx.fillStyle = 'rgba(255,216,107,.45)'; ctx.beginPath(); ctx.arc(cx, cy - 2, glow, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#28734a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy + 14); ctx.lineTo(cx, cy - 4); ctx.stroke();
+        ctx.fillStyle = crop.bloom; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(cx, cy - 6, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+    }
+
+    // 4 Corner Landmark Buildings
+    for (const z of ZONES) {
+      const active = nearZone && nearZone.id === z.id;
+      ctx.save(); ctx.translate(z.x, z.y);
+      if (active) {
+        ctx.strokeStyle = '#ffd86b'; ctx.lineWidth = 3.5; ctx.setLineDash([7, 5]);
+        ctx.beginPath(); ctx.arc(0, 0, 58, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+      }
+      if (z.id === 'pier') {
+        ctx.fillStyle = '#9c6f44'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.roundRect(-48, -32, 96, 60, 8); ctx.fill(); ctx.stroke();
+        for (let i = -36; i <= 36; i += 18) { ctx.beginPath(); ctx.moveTo(i, -32); ctx.lineTo(i, 28); ctx.stroke(); }
+        ctx.fillStyle = '#bc2130'; ctx.fillRect(-16, -14, 32, 22); ctx.strokeRect(-16, -14, 32, 22);
+      } else if (z.id === 'lighthouse') {
+        if (state.canFlyBeacon) {
+          ctx.fillStyle = 'rgba(255,216,107,.32)';
+          ctx.beginPath(); ctx.arc(0, -18, 34 + Math.sin(time * 4) * 5, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = '#fff'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.moveTo(-22, 30); ctx.lineTo(-14, -34); ctx.lineTo(14, -34); ctx.lineTo(22, 30); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#bc2130'; ctx.fillRect(-18, -6, 36, 14);
+        ctx.fillStyle = state.canFlyBeacon ? '#ffd86b' : '#c4deea'; ctx.beginPath(); ctx.arc(0, -38, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      } else if (z.id === 'kettle') {
+        ctx.fillStyle = '#fff7e8'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.roundRect(-42, -20, 84, 50, 8); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#28734a'; ctx.beginPath(); ctx.moveTo(-50, -18); ctx.lineTo(0, -48); ctx.lineTo(50, -18); ctx.closePath(); ctx.fill(); ctx.stroke();
+        // Rising tea steam
+        ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.moveTo(18, -38); ctx.quadraticCurveTo(24 + Math.sin(time * 3) * 4, -52, 18, -64); ctx.stroke();
+      } else {
+        ctx.fillStyle = '#f8efe0'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.roundRect(-44, -22, 88, 52, 8); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#b87414'; ctx.beginPath(); ctx.moveTo(-52, -20); ctx.lineTo(0, -48); ctx.lineTo(52, -20); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffd86b'; ctx.fillRect(-10, -4, 20, 22); ctx.strokeRect(-10, -4, 20, 22);
+      }
+      // Label pill
+      ctx.fillStyle = '#142238';
+      ctx.beginPath(); ctx.roundRect(-64, 34, 128, 22, 11); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = '700 11.5px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(z.name, 0, 45);
+      ctx.restore();
+    }
+
+    // Walk target ripple
+    if (player.target) {
+      ctx.strokeStyle = 'rgba(188,33,48,.55)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(player.target.x, player.target.y, 10 + Math.sin(time * 8) * 3, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // Roaming NPCs
+    for (const n of npcs) {
+      const def = NPCS[n.id], bob = Math.abs(Math.sin(time * 5 + n.t)) * 3;
+      const isNear = nearNpc && nearNpc.id === n.id;
+      ctx.save(); ctx.translate(n.x, n.y - bob);
+      ctx.fillStyle = 'rgba(20,34,56,.2)'; ctx.beginPath(); ctx.ellipse(0, 18 + bob, 13, 5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = def.color; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.roundRect(-11, -4, 22, 20, 6); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#f4cfa8'; ctx.beginPath(); ctx.arc(0, -13, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = def.hat; ctx.beginPath(); ctx.roundRect(-12, -24, 24, 7, 3); ctx.fill();
+      // Name + talk badge
+      ctx.fillStyle = isNear ? '#bc2130' : '#142238';
+      ctx.beginPath(); ctx.roundRect(-36, -44, 72, 18, 9); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = '700 10.5px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(isNear ? `${def.name} (T)` : def.name, 0, -35);
+      ctx.restore();
+    }
+
+    // Player Sailor
+    const pbob = (Math.abs(player.vx) + Math.abs(player.vy) > 5) ? Math.abs(Math.sin(player.step * 10)) * 3.5 : 0;
+    ctx.save(); ctx.translate(player.x, player.y - pbob);
+    ctx.fillStyle = 'rgba(20,34,56,.25)'; ctx.beginPath(); ctx.ellipse(0, 19 + pbob, 14, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#1d4f7a'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.roundRect(-12, -5, 24, 22, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#f6d5b4'; ctx.beginPath(); ctx.arc(0, -14, 10.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(-11, -25, 22, 7, 3); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#bc2130'; ctx.fillRect(-11, -20, 22, 3);
+    ctx.fillStyle = '#142238'; ctx.beginPath(); ctx.arc(-3.5 + player.face * 1.5, -14, 1.6, 0, Math.PI * 2); ctx.arc(3.5 + player.face * 1.5, -14, 1.6, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // Sparks
+    for (const s of sparks) {
+      ctx.globalAlpha = clamp(s.life / s.max, 0, 1);
+      ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(s.x, s.y, 4, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // ---------- main loop ----------
+  function step(dt) {
+    time += dt;
+    state.tick(dt);
+    if (modalTick) { modalTick(dt); return; }
+
+    // Movement
+    let dx = 0, dy = 0;
+    if (held.has('ArrowLeft') || held.has('KeyA')) dx -= 1;
+    if (held.has('ArrowRight') || held.has('KeyD')) dx += 1;
+    if (held.has('ArrowUp') || held.has('KeyW')) dy -= 1;
+    if (held.has('ArrowDown') || held.has('KeyS')) dy += 1;
+    const speed = 215;
+    if (dx || dy) {
+      player.target = null; player.pending = null;
+      const len = Math.hypot(dx, dy);
+      player.vx = (dx / len) * speed; player.vy = (dy / len) * speed;
+      if (dx) player.face = dx > 0 ? 1 : -1;
+      player.step += dt;
+    } else if (player.target) {
+      const tx = player.target.x - player.x, ty = player.target.y - player.y, d = Math.hypot(tx, ty);
+      if (d < 8) {
+        player.target = null; player.vx = 0; player.vy = 0;
+        const act = player.pending; player.pending = null;
+        if (act) act();
+      } else {
+        player.vx = (tx / d) * speed; player.vy = (ty / d) * speed;
+        if (Math.abs(tx) > 3) player.face = tx > 0 ? 1 : -1;
+        player.step += dt;
+      }
+    } else {
+      player.vx = 0; player.vy = 0;
+    }
+    player.x = clamp(player.x + player.vx * dt, 78, W - 78);
+    player.y = clamp(player.y + player.vy * dt, 88, H - 78);
+
+    // Gentle NPC roaming
+    for (const n of npcs) {
+      n.t += dt;
+      n.x = n.homeX + Math.sin(n.t * 0.55) * 44;
+      n.y = n.homeY + Math.cos(n.t * 0.4) * 18;
+    }
+    // Sparks
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const s = sparks[i]; s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 90 * dt; s.life -= dt;
+      if (s.life <= 0) sparks.splice(i, 1);
+    }
+
+    drawWorld();
+    updateActionButtons();
+  }
+
+  function loop(t) {
+    raf = requestAnimationFrame(loop);
+    if (!last) { last = t; return; }
+    const dt = Math.min(0.05, (t - last) / 1000);
+    last = t;
+    if (!done) step(dt);
+  }
+
+  // ---------- pointer & keyboard controls (strictly separated verbs) ----------
+  function worldPoint(e) {
+    const rect = canvas.getBoundingClientRect();
+    const { scale, ox, oy } = worldLayout();
+    return {
+      x: clamp((e.clientX - rect.left - ox) / scale, 78, W - 78),
+      y: clamp((e.clientY - rect.top - oy) / scale, 88, H - 78),
+    };
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    if (modal) return;
+    const p = worldPoint(e);
+    const hitNpc = npcs.find(n => dist(p.x, p.y, n.x, n.y) < 38);
+    if (hitNpc) {
+      if (dist(player.x, player.y, hitNpc.x, hitNpc.y) < 96) openNpcChat(hitNpc.id);
+      else { player.target = { x: hitNpc.x, y: hitNpc.y + 30 }; player.pending = () => openNpcChat(hitNpc.id); }
+      return;
+    }
+    const hitZone = ZONES.find(z => dist(p.x, p.y, z.x, z.y) < 62);
+    if (hitZone) {
+      if (dist(player.x, player.y, hitZone.x, hitZone.y) < hitZone.r) enterZone(hitZone.id);
+      else { player.target = { x: hitZone.x, y: hitZone.y + 38 }; player.pending = () => enterZone(hitZone.id); }
+      return;
+    }
+    const hitTile = tileAt(p.x, p.y);
+    if (hitTile >= 0) {
+      const r = tileRect(hitTile);
+      if (dist(player.x, player.y, r.x + r.w / 2, r.y + r.h / 2) < 64) doGarden(hitTile);
+      else { player.target = { x: r.x + r.w / 2, y: r.y + r.h / 2 }; player.pending = () => doGarden(hitTile); }
+      return;
+    }
+    player.target = p;
+    player.pending = null;
+  });
+
+  root.querySelectorAll('[data-crop]').forEach((b, i) => b.addEventListener('click', () => {
+    state.selectCrop(i); sound.tap(); updateHud(); updateActionButtons();
+  }));
+  $('[data-do="primary"]').addEventListener('click', e => {
+    const b = e.currentTarget;
+    if (b.dataset.kind === 'zone') enterZone(b.dataset.id);
+    else if (b.dataset.kind === 'tile') doGarden(Number(b.dataset.id));
+  });
+  $('[data-do="talk"]').addEventListener('click', e => openNpcChat(e.currentTarget.dataset.npc));
+  $('[data-leave]').addEventListener('click', () => leave('home'));
+  $('[data-sail]').addEventListener('click', () => leave('sail'));
+
+  function onKeyDown(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (modal) {
+      if (modalKey && !(e.target && e.target.matches && e.target.matches('input,textarea'))) modalKey(e);
+      return;
+    }
+    if (e.key === 'Escape') { e.preventDefault(); return leave('home'); }
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
+      e.preventDefault(); held.add(e.code); return;
+    }
+    if (e.repeat) return; // guard against key-repeat underflow/double-trigger
+    if (/^[1-3]$/.test(e.key)) { e.preventDefault(); state.selectCrop(Number(e.key) - 1); sound.tap(); updateHud(); updateActionButtons(); }
+    else if (e.key === ' ') { e.preventDefault(); doGarden(); }
+    else if (e.key === 'e' || e.key === 'E') {
+      e.preventDefault();
+      const { nearZone } = nearby();
+      if (nearZone) enterZone(nearZone.id);
+      else toast('Walk near a cove landmark (Pier, Workshop, Kettle, or Lighthouse) and press E.');
+    } else if (e.key === 't' || e.key === 'T') {
+      e.preventDefault();
+      const { nearNpc } = nearby();
+      openNpcChat(nearNpc ? nearNpc.id : 'barnaby');
+    }
+  }
+  function onKeyUp(e) { held.delete(e.code); }
+  addEventListener('keydown', onKeyDown);
+  addEventListener('keyup', onKeyUp);
+
+  function leave(next) {
+    if (done) return;
+    done = true;
+    cancelAnimationFrame(raf);
+    removeEventListener('keydown', onKeyDown);
+    removeEventListener('keyup', onKeyUp);
+    voice.hush();
+    sound.stop();
+    persist();
+    root.remove();
+    stage.hidden = true;
+    document.body.classList.remove('at-sea');
+    cover();
+    delete window.__cove;
+    host.closed(next === 'sail' ? 'again' : 'home', { island, review: false });
+  }
+
+  updateHud();
+  drawWorld();
+  updateActionButtons();
+  last = performance.now();
+  raf = requestAnimationFrame(loop);
+  window.__cove = { state, openCargo, openForge, openKettle, openBeaconFinale, openNpcChat, doGarden, close: () => leave('home') };
+}
