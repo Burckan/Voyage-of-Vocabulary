@@ -28,6 +28,46 @@ const PAINTED_LAMPS = [
   { x: 348, y: 410, r: 44, color: '255,216,107' },
   { x: 612, y: 410, r: 44, color: '255,216,107' },
 ];
+const COZY_WINDOWS = [
+  { x: 214, y: 408, r: 44, color: '255,196,92' },
+  { x: 248, y: 408, r: 40, color: '255,212,118' },
+  { x: 706, y: 420, r: 48, color: '255,178,78' },
+  { x: 738, y: 422, r: 42, color: '255,216,112' },
+  { x: 226, y: 122, r: 46, color: '255,216,112' },
+];
+const ATMOSPHERES = [
+  { id: 'auto',   name: 'Auto',          mood: '' },
+  { id: 'sunset', name: 'Golden Sunset', mood: 'Golden sunset' },
+  { id: 'rain',   name: 'Rainy Harbour', mood: 'Rainy harbour' },
+  { id: 'night',  name: 'Starry Night',  mood: 'Starry night' },
+];
+const ATMO_ICON = id => {
+  if (id === 'sunset') return '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 11.5h12M4.5 11.5a3.5 3.5 0 0 1 7 0M8 4v2M3.8 6.2l1.2 1.2M12.2 6.2L11 7.4"/></svg>';
+  if (id === 'rain') return '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 9.5h7.2a2.3 2.3 0 0 0 .3-4.6A3.4 3.4 0 0 0 5.5 4a2.6 2.6 0 0 0-1 5.5z"/><path d="M5.5 12l-1 2M8.5 12l-1 2M11.5 12l-1 2"/></svg>';
+  if (id === 'night') return '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.8 10.6A4.8 4.8 0 0 1 6.4 3.2a4.8 4.8 0 1 0 5.4 7.4z"/><path d="M11.5 3.2v2.2M10.4 4.3h2.2"/></svg>';
+  return '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5"/><path d="M8 3a5 5 0 0 1 0 10z" fill="currentColor" stroke="none"/></svg>';
+};
+const RAIN_PUDDLES = [
+  { x: 118, y: 44, rx: 82, ry: 20 }, { x: 480, y: 32, rx: 220, ry: 16 }, { x: 842, y: 50, rx: 78, ry: 22 },
+  { x: 44, y: 204, rx: 22, ry: 82 }, { x: 40, y: 422, rx: 20, ry: 90 },
+  { x: 916, y: 212, rx: 22, ry: 90 }, { x: 918, y: 448, rx: 20, ry: 86 },
+  { x: 212, y: 604, rx: 116, ry: 16 }, { x: 520, y: 610, rx: 155, ry: 15 }, { x: 800, y: 598, rx: 96, ry: 16 },
+  { x: 158, y: 126, rx: 36, ry: 20 }, { x: 318, y: 186, rx: 22, ry: 12 },
+  { x: 636, y: 186, rx: 22, ry: 12 }, { x: 318, y: 460, rx: 22, ry: 12 },
+  { x: 642, y: 462, rx: 22, ry: 12 },
+];
+const HARBOUR_PUDDLES = [
+  { x: 318, y: 186, rx: 24, ry: 11 },
+  { x: 636, y: 186, rx: 23, ry: 10 },
+  { x: 318, y: 460, rx: 25, ry: 11 },
+  { x: 642, y: 462, rx: 24, ry: 10 },
+];
+const NIGHT_STARS = Array.from({ length: 42 }, (_, i) => ({
+  x: 16 + ((i * 139 + 29) % (W - 32)),
+  y: i < 24 ? 10 + ((i * 31) % 72) : H - 62 + ((i * 23) % 52),
+  r: i % 5 === 0 ? 2.1 : i % 2 === 0 ? 1.5 : 1.1,
+  phase: i * 0.85,
+}));
 const ISLAND_THEMES = {
   education:   { tint: 'rgba(255,216,130,.08)', mote: '#ffe38f', leaf: false, tag: 'Library breeze' },
   environment: { tint: 'rgba(84,196,120,.11)',  mote: '#86efac', leaf: true,  tag: 'Emerald grove' },
@@ -184,6 +224,7 @@ export function openCove(host, island) {
         <div class="cbar"><span>Readiness</span><i><b data-bar="ready"></b></i><em data-val="ready"></em></div>
         <div class="cbar is-pill"><span>Oil</span><strong data-val="oil"></strong><span>Blooms</span><strong data-val="blooms"></strong><span class="cbar-star" aria-label="Golden stars">★</span><strong data-val="stars"></strong></div>
         <button type="button" class="cbar is-quest" data-quests aria-label="Daily quests">Quests <strong data-val="quests">0/3</strong></button>
+        <button type="button" class="cove-atmo is-auto" data-atmo data-mode="auto" aria-label="Atmosphere: Auto. Press V to switch" title="Switch atmosphere (V)"><span data-atmo-icon aria-hidden="true">${ATMO_ICON('auto')}</span><strong data-atmo-label>Auto</strong></button>
       </div>
       <button type="button" class="cove-sail-btn" data-sail>Set sail</button>
     </div>
@@ -198,7 +239,7 @@ export function openCove(host, island) {
         <button type="button" class="cove-act is-primary" data-do="primary" hidden></button>
         <button type="button" class="cove-act is-talk" data-do="talk" hidden></button>
       </div>
-      <p class="cove-keys">Move: WASD / Arrows or tap map · Garden: Space · Zone: E · Talk: T · Quests: Q</p>
+      <p class="cove-keys">Move: WASD / Arrows or tap map · Garden: Space · Zone: E · Talk: T · Quests: Q · Sky: V</p>
     </div>
   </div>`);
 
@@ -240,6 +281,31 @@ export function openCove(host, island) {
   const MAX_DUST = 24, dustPuffs = [];
   const MAX_RIPPLES = 8, tapRipples = [];
   const MAX_FLOATERS = 20, floaters = [];
+  const MAX_RAIN = 84;
+  const rainDrops = Array.from({ length: MAX_RAIN }, (_, i) => ({
+    x: ((i * 113) % (W + 140)) - 40,
+    y: (i * 89) % H,
+    len: 14 + (i % 5) * 4.2,
+    speed: 370 + (i % 6) * 42,
+    alpha: 0.22 + (i % 4) * 0.08,
+    width: i % 3 === 0 ? 1.55 : 1.05,
+  }));
+  const MAX_RAIN_RIPPLES = 28;
+  const rainRipples = Array.from({ length: MAX_RAIN_RIPPLES }, (_, i) => {
+    const z = RAIN_PUDDLES[i % RAIN_PUDDLES.length];
+    return {
+      x: z.x + (((i * 37) % 100) / 100 - 0.5) * 2 * z.rx,
+      y: z.y + (((i * 53) % 100) / 100 - 0.5) * 2 * z.ry,
+      age: (i / MAX_RAIN_RIPPLES) * 1.15,
+      max: 0.95 + (i % 4) * 0.18,
+      maxR: 11 + (i % 5) * 3.5,
+      zoneIdx: i % RAIN_PUDDLES.length,
+    };
+  });
+  const extraMotes = Array.from({ length: 18 }, (_, i) => ({
+    x: 68 + (i * 151) % (W - 136), y: 74 + (i * 107) % (H - 148),
+    vx: 10 + (i % 5) * 3.4, phase: i * 1.37, r: 2.1 + (i % 3) * 0.95,
+  }));
   const motes = Array.from({ length: 18 }, (_, i) => ({
     x: 90 + (i * 173) % (W - 180), y: 90 + (i * 97) % (H - 180),
     vx: 7 + (i % 4) * 3.5, phase: i * 1.1, r: 2 + (i % 3) * 0.9,
@@ -296,8 +362,45 @@ export function openCove(host, island) {
   }
 
   let modal = null, modalTick = null, modalKey = null;
-  let done = false, raf = 0, last = 0, time = 0, visualNight = state.nightFactor;
+  let done = false, raf = 0, last = 0, time = 0, atmosphere = 'auto', visualNight = state.nightFactor;
   const held = new Set();
+  root.dataset.atmo = atmosphere;
+
+  const targetNight = () => (
+    atmosphere === 'sunset' ? 0.18
+      : atmosphere === 'rain' ? 0.58
+        : atmosphere === 'night' ? 0.98
+          : state.nightFactor
+  );
+
+  function setAtmosphere(mode, { announce = true } = {}) {
+    const nextId = mode === undefined
+      ? ATMOSPHERES[(ATMOSPHERES.findIndex(a => a.id === atmosphere) + 1) % ATMOSPHERES.length].id
+      : mode;
+    const spec = ATMOSPHERES.find(a => a.id === nextId);
+    if (!spec) return atmosphere;
+    atmosphere = spec.id;
+    visualNight = targetNight();
+    root.dataset.atmo = atmosphere;
+    const btn = $('[data-atmo]');
+    if (btn) {
+      btn.dataset.mode = atmosphere;
+      const toneClass = atmosphere === 'sunset' ? 'is-sunset is-golden' : `is-${atmosphere}`;
+      btn.className = `cove-atmo ${toneClass}`;
+      btn.setAttribute('aria-label', `Atmosphere: ${spec.name}. Press V to switch`);
+      const iconEl = btn.querySelector('[data-atmo-icon]');
+      const labelEl = btn.querySelector('[data-atmo-label]');
+      if (iconEl) iconEl.innerHTML = ATMO_ICON(atmosphere);
+      if (labelEl) labelEl.textContent = spec.name;
+    }
+    if (announce) {
+      sound.tap();
+      toast(`Atmosphere: ${spec.name}`);
+    }
+    updateHud();
+    if (!done && !modal) drawWorld();
+    return atmosphere;
+  }
 
   function updateHud() {
     $('[data-bar="energy"]').style.width = `${state.energy}%`;
@@ -313,12 +416,14 @@ export function openCove(host, island) {
       qBtn.classList.toggle('is-done', state.daily.claimed);
     }
     if (moodHold <= 0) {
-      const skyLabel = state.starCollector ? '★ Star Collector' : state.nightFactor >= 0.72 ? 'Lantern night' : state.nightFactor >= 0.35 ? 'Twilight glow' : 'Golden dusk';
+      const atmoSpec = ATMOSPHERES.find(a => a.id === atmosphere);
+      const skyLabel = (atmoSpec && atmoSpec.mood)
+        || (state.starCollector ? '★ Star Collector' : state.nightFactor >= 0.72 ? 'Lantern night' : state.nightFactor >= 0.35 ? 'Twilight glow' : 'Golden dusk');
       const baseMood = state.energy < 20 ? 'oops' : state.canFlyBeacon ? 'proud' : 'neutral';
       if (baseMood !== moodName) { moodName = baseMood; $('[data-face]').innerHTML = MOOD_FACE(baseMood); }
       $('[data-mood-text]').textContent = state.energy < 20 ? 'Need tea!' : skyLabel;
     }
-    if (sound && sound.energy && !modal) sound.energy(0.22 + state.nightFactor * 0.28);
+    if (sound && sound.energy && !modal) sound.energy(0.22 + visualNight * 0.28);
     root.querySelectorAll('[data-crop]').forEach((b, i) => b.setAttribute('aria-pressed', String(i === state.selectedCrop)));
   }
 
@@ -1074,7 +1179,19 @@ export function openCove(host, island) {
         ? '<p class="star-badge">★ Gold Star Collector — All 12 cove stars found!</p>'
         : `<p class="count">Cove stars found: ★ ${state.starCount}/${COVE_STARS.length} (collect all 12 for the Gold Star Collector badge)</p>`;
       box.innerHTML = `<div class="mini-done is-reunion">
-        <figure class="reunion-art"><img src="art/reunion-beacon.jpg" alt="The island lighthouse shining over the harbour" width="800" height="450" decoding="async"></figure>
+        <div class="gallery-wall" style="margin-top:0;margin-bottom:.95rem">
+          <div class="gallery-frame is-lit is-grand">
+            <span class="gallery-lamp" aria-hidden="true"></span>
+            <span class="gallery-art">
+              <img src="art/reunion-beacon.jpg" alt="The island lighthouse shining over the harbour" width="800" height="450" decoding="async">
+              <span class="gallery-sheen" aria-hidden="true"></span>
+            </span>
+            <span class="gallery-plaque">
+              <b>New Painting Mounted in Your Voyage Gallery!</b>
+              <span>${esc(island.name)} Cove Beacon · Illuminated in your Trophy Gallery</span>
+            </span>
+          </div>
+        </div>
         <h2>The ${esc(island.name)} Beacon shines!</h2>
         ${starBadge}
         <div class="reunion-cast">${PORTRAIT('barnaby')}${PORTRAIT('pip')}</div>
@@ -1332,73 +1449,130 @@ export function openCove(host, island) {
     // Reset transform explicitly every frame (resizing canvas clears the save stack).
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const nf = visualNight; // 0 = golden dusk, 1 = starry lantern-lit midnight
-    const outerSea = coveBgReady ? lerpHex('#5897a7', '#132844', nf) : lerpHex('#98c7d9', '#132844', nf);
-    const innerSea = lerpHex('#a8d3e3', '#193558', nf);
-    const shoalCol = lerpHex('#c4deea', '#244a72', nf);
-    const sandCol = lerpHex('#f1dfb1', '#bfa77a', nf);
-    const grassCol = lerpHex('#d8e4b6', '#425e57', nf);
-    const pathCol = lerpHex('#e6cfa0', '#8d7a5c', nf);
+    const calm = reduced();
+    const isSunset = atmosphere === 'sunset', isRain = atmosphere === 'rain', isNight = atmosphere === 'night';
+    const outerSea = isRain ? '#24465c'
+      : isSunset ? '#537287'
+        : isNight ? '#0d1e38'
+          : (coveBgReady ? lerpHex('#5897a7', '#132844', nf) : lerpHex('#98c7d9', '#132844', nf));
+    const innerSea = isRain ? '#2a5268' : isSunset ? '#6d99ad' : lerpHex('#a8d3e3', '#193558', nf);
+    const shoalCol = isRain ? '#38687f' : isSunset ? '#9dc2d2' : lerpHex('#c4deea', '#244a72', nf);
+    const sandCol = isRain ? '#b7a98a' : isSunset ? '#f5cf96' : lerpHex('#f1dfb1', '#bfa77a', nf);
+    const grassCol = isRain ? '#56746c' : isSunset ? '#d5c78e' : lerpHex('#d8e4b6', '#425e57', nf);
+    const pathCol = isRain ? '#8d826e' : isSunset ? '#e5be86' : lerpHex('#e6cfa0', '#8d7a5c', nf);
 
     ctx.fillStyle = outerSea; ctx.fillRect(0, 0, cw, ch);
     ctx.translate(ox, oy); ctx.scale(scale, scale);
 
     if (coveBgReady) {
-      // Hand-painted illustrated Island Cove map with live dusk-to-midnight lighting
+      // Hand-painted illustrated Island Cove map with live dusk-to-midnight & cozy atmosphere lighting
       ctx.save();
       ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
       ctx.drawImage(coveBgImg, 0, 0, W, H);
       // Distinct per-island atmospheric glaze
       ctx.fillStyle = theme.tint;
       ctx.fillRect(0, 0, W, H);
-      if (nf < 0.35) {
-        ctx.fillStyle = `rgba(255,214,132,${((1 - nf / 0.35) * 0.08).toFixed(3)})`;
+      if (isSunset) {
+        const sg = ctx.createLinearGradient(0, 0, 0, H);
+        sg.addColorStop(0, 'rgba(244,106,82,.27)');
+        sg.addColorStop(0.52, 'rgba(255,176,84,.2)');
+        sg.addColorStop(1, 'rgba(255,214,132,.12)');
+        ctx.fillStyle = sg;
         ctx.fillRect(0, 0, W, H);
-      }
-      if (nf > 0.01) {
-        ctx.fillStyle = `rgba(12,26,54,${(nf * 0.5).toFixed(3)})`;
+        // Warm low-sun coastal sheen across the upper bay
+        const sunPool = ctx.createRadialGradient(480, 26, 12, 480, 26, 260);
+        sunPool.addColorStop(0, 'rgba(255,232,160,.36)');
+        sunPool.addColorStop(1, 'rgba(255,168,94,0)');
+        ctx.fillStyle = sunPool;
+        ctx.fillRect(0, 0, W, 240);
+      } else if (isRain) {
+        const rg = ctx.createLinearGradient(0, 0, 0, H);
+        rg.addColorStop(0, 'rgba(18,40,68,.42)');
+        rg.addColorStop(0.55, 'rgba(28,56,84,.34)');
+        rg.addColorStop(1, 'rgba(20,44,68,.4)');
+        ctx.fillStyle = rg;
         ctx.fillRect(0, 0, W, H);
+      } else if (isNight) {
+        const ng = ctx.createLinearGradient(0, 0, 0, H);
+        ng.addColorStop(0, 'rgba(8,18,46,.62)');
+        ng.addColorStop(1, 'rgba(14,28,60,.52)');
+        ctx.fillStyle = ng;
+        ctx.fillRect(0, 0, W, H);
+      } else {
+        if (nf < 0.35) {
+          ctx.fillStyle = `rgba(255,214,132,${((1 - nf / 0.35) * 0.08).toFixed(3)})`;
+          ctx.fillRect(0, 0, W, H);
+        }
+        if (nf > 0.01) {
+          ctx.fillStyle = `rgba(12,26,54,${(nf * 0.5).toFixed(3)})`;
+          ctx.fillRect(0, 0, W, H);
+        }
       }
-      // Sweeping Lighthouse searchlight cone at 75%+ readiness/mastery!
+      // Twinkling starfield around the outer night sea
+      if (isNight) {
+        for (const st of NIGHT_STARS) {
+          const tw = calm ? 0.72 : 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(time * 2.6 + st.phase));
+          ctx.fillStyle = `rgba(255,248,220,${tw.toFixed(2)})`;
+          ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      // Sweeping Lighthouse searchlight cone at 75%+ readiness/mastery or in Starry Night / Rainy Harbour!
       const diorama = Math.max(state.readiness, islandLit * 5);
-      if (diorama >= 75) {
+      if (diorama >= 75 || isNight || isRain) {
         ctx.save();
         ctx.translate(728, 108);
-        ctx.rotate(Math.sin(time * 0.45) * 0.55 + 2.35);
+        ctx.rotate((calm ? 0.15 : Math.sin(time * 0.45) * 0.55) + 2.35);
         const beam = ctx.createLinearGradient(0, 0, 340, 0);
-        beam.addColorStop(0, `rgba(255,226,130,${(0.28 + nf * 0.22).toFixed(2)})`);
+        const beamA = isNight ? 0.48 : isRain ? 0.32 : 0.28 + nf * 0.22;
+        beam.addColorStop(0, `rgba(255,226,130,${beamA.toFixed(2)})`);
         beam.addColorStop(1, 'rgba(255,226,130,0)');
         ctx.fillStyle = beam;
         ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(340, -64); ctx.lineTo(340, 64); ctx.closePath(); ctx.fill();
         ctx.restore();
       }
       // Subtle animated sea glints in the perimeter water
-      ctx.strokeStyle = nf > 0.5 ? 'rgba(255,232,168,.24)' : 'rgba(255,255,255,.32)'; ctx.lineWidth = 1.8;
+      ctx.strokeStyle = isSunset ? 'rgba(255,224,158,.42)' : isRain ? 'rgba(196,226,248,.22)' : nf > 0.5 ? 'rgba(255,232,168,.24)' : 'rgba(255,255,255,.32)';
+      ctx.lineWidth = 1.8;
       for (let i = 0; i < 12; i++) {
-        const wx = ((i * 137 + time * 12) % (W + 60)) - 30, wy = i < 6 ? 18 + (i * 19) % 44 : H - 56 + (i * 13) % 40;
+        const wx = ((i * 137 + (calm ? 0 : time * 12)) % (W + 60)) - 30, wy = i < 6 ? 18 + (i * 19) % 44 : H - 56 + (i * 13) % 40;
         ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx + 14, wy - 3, wx + 28, wy); ctx.stroke();
       }
       // Warm golden light pools on the painted lighthouse, cottage, workshop & garden corners
-      const glowStrength = 0.3 + nf * 0.7;
+      const glowStrength = isNight ? 1.24 : isRain ? 1.15 : isSunset ? 0.56 : 0.3 + nf * 0.7;
       for (const lp of PAINTED_LAMPS) {
-        const rad = lp.r + nf * 22 + Math.sin(time * 3.4 + lp.x) * 3;
+        const pulse = calm ? 0 : Math.sin(time * (isNight ? 4.2 : 3.4) + lp.x) * (isNight ? 5 : 3);
+        const rad = lp.r + nf * 22 + (isRain ? 12 : 0) + pulse;
         const g = ctx.createRadialGradient(lp.x, lp.y, 4, lp.x, lp.y, rad);
-        g.addColorStop(0, `rgba(${lp.color},${(0.42 * glowStrength).toFixed(2)})`);
+        g.addColorStop(0, `rgba(${lp.color},${Math.min(0.68, 0.42 * glowStrength).toFixed(2)})`);
         g.addColorStop(1, `rgba(${lp.color},0)`);
         ctx.fillStyle = g; ctx.beginPath(); ctx.arc(lp.x, lp.y, rad, 0, Math.PI * 2); ctx.fill();
       }
+      // Extra cozy warm windows & lantern pools during Rainy Harbour & Starry Night
+      if (isRain || isNight) {
+        for (const cwLamp of COZY_WINDOWS) {
+          const pulse = calm ? 0 : Math.sin(time * 3.8 + cwLamp.x * 0.1) * 3.5;
+          const rad = cwLamp.r + (isNight ? 10 : 6) + pulse;
+          const g = ctx.createRadialGradient(cwLamp.x, cwLamp.y, 2, cwLamp.x, cwLamp.y, rad);
+          g.addColorStop(0, `rgba(${cwLamp.color},${isRain ? '0.54' : '0.46'})`);
+          g.addColorStop(0.55, `rgba(${cwLamp.color},${isRain ? '0.2' : '0.16'})`);
+          g.addColorStop(1, `rgba(${cwLamp.color},0)`);
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cwLamp.x, cwLamp.y, rad, 0, Math.PI * 2); ctx.fill();
+        }
+      }
       ctx.restore();
-      ctx.strokeStyle = nf > 0.5 ? 'rgba(255,216,107,.28)' : 'rgba(20,34,56,.22)'; ctx.lineWidth = 2;
+      ctx.strokeStyle = isNight || nf > 0.5 ? 'rgba(255,216,107,.28)' : isSunset ? 'rgba(255,190,120,.38)' : 'rgba(20,34,56,.22)';
+      ctx.lineWidth = 2;
       ctx.beginPath(); ctx.roundRect(1, 1, W - 2, H - 2, 18); ctx.stroke();
     } else {
       // Animated sea + reflections (procedural fallback while map decodes)
       ctx.fillStyle = innerSea; ctx.fillRect(0, 0, W, H);
-      ctx.strokeStyle = nf > 0.5 ? 'rgba(255,228,160,.28)' : 'rgba(255,255,255,.45)'; ctx.lineWidth = 2;
+      ctx.strokeStyle = isSunset ? 'rgba(255,226,164,.46)' : nf > 0.5 ? 'rgba(255,228,160,.28)' : 'rgba(255,255,255,.45)'; ctx.lineWidth = 2;
       for (let i = 0; i < 18; i++) {
-        const wx = ((i * 113 + time * 14) % (W + 80)) - 40, wy = 24 + (i * 37) % (H - 48);
+        const wx = ((i * 113 + (calm ? 0 : time * 14)) % (W + 80)) - 40, wy = 24 + (i * 37) % (H - 48);
         ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx + 16, wy - 4, wx + 32, wy); ctx.stroke();
       }
-      if (nf > 0.15) {
-        ctx.fillStyle = `rgba(255,244,210,${(nf * 0.7).toFixed(2)})`;
+      if (nf > 0.15 || isNight) {
+        ctx.fillStyle = `rgba(255,244,210,${(isNight ? 0.85 : nf * 0.7).toFixed(2)})`;
         for (let i = 0; i < 20; i++) {
           const sx = 18 + (i * 139) % (W - 36), sy = 16 + (i * 71) % (H - 32);
           if (sx > 60 && sx < W - 60 && sy > 60 && sy < H - 60) continue;
@@ -1419,7 +1593,7 @@ export function openCove(host, island) {
       ctx.moveTo(795, 485); ctx.lineTo(480, 325);
       ctx.stroke();
       for (const tr of TREES) {
-        const sway = Math.sin(time * 1.8 + tr.x) * 1.4;
+        const sway = calm ? 0 : Math.sin(time * 1.8 + tr.x) * 1.4;
         ctx.save(); ctx.translate(tr.x, tr.y); ctx.scale(tr.s, tr.s);
         ctx.fillStyle = 'rgba(20,34,56,.18)'; ctx.beginPath(); ctx.ellipse(2, 16, 15, 6, 0, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#6c4f33'; ctx.fillRect(-3, 5, 6, 11);
@@ -1429,10 +1603,10 @@ export function openCove(host, island) {
         ctx.beginPath(); ctx.moveTo(-12, -2); ctx.lineTo(sway * 1.3, -24); ctx.lineTo(12, -2); ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.restore();
       }
-      const lampGlow = 0.25 + nf * 0.75;
+      const lampGlow = isNight ? 1.2 : isRain ? 1.12 : 0.25 + nf * 0.75;
       for (const lp of LAMP_POSTS) {
         const g = ctx.createRadialGradient(lp.x, lp.y - 6, 4, lp.x, lp.y - 6, 46 + nf * 26);
-        g.addColorStop(0, `rgba(255,209,102,${(0.42 * lampGlow).toFixed(2)})`);
+        g.addColorStop(0, `rgba(255,209,102,${Math.min(0.68, 0.42 * lampGlow).toFixed(2)})`);
         g.addColorStop(1, 'rgba(255,209,102,0)');
         ctx.fillStyle = g; ctx.beginPath(); ctx.arc(lp.x, lp.y - 6, 46 + nf * 26, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#142238'; ctx.fillRect(lp.x - 2, lp.y - 12, 4, 16);
@@ -1441,8 +1615,39 @@ export function openCove(host, island) {
       }
     }
 
+    // Rainy Harbour puddles & expanding translucent water ripples on sea & harbour stone
+    if (isRain) {
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
+      for (const pd of HARBOUR_PUDDLES) {
+        const pg = ctx.createRadialGradient(pd.x, pd.y, 2, pd.x, pd.y, pd.rx);
+        pg.addColorStop(0, 'rgba(130,188,224,.28)');
+        pg.addColorStop(0.7, 'rgba(72,126,162,.2)');
+        pg.addColorStop(1, 'rgba(72,126,162,0)');
+        ctx.fillStyle = pg;
+        ctx.beginPath(); ctx.ellipse(pd.x, pd.y, pd.rx, pd.ry, 0, 0, Math.PI * 2); ctx.fill();
+        // Subtle warm lantern shimmer inside the wet puddle
+        ctx.fillStyle = 'rgba(255,214,120,.14)';
+        ctx.beginPath(); ctx.ellipse(pd.x + 3, pd.y - 1, pd.rx * 0.42, pd.ry * 0.34, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      for (const r of rainRipples) {
+        const u = calm ? 0.45 : clamp(r.age / r.max, 0, 1);
+        const rad = 2.2 + u * r.maxR;
+        const alpha = (calm ? 0.24 : Math.sin(u * Math.PI) * 0.48);
+        ctx.strokeStyle = `rgba(218,242,255,${alpha.toFixed(3)})`;
+        ctx.lineWidth = 1.35 - u * 0.65;
+        ctx.beginPath(); ctx.ellipse(r.x, r.y, rad, rad * 0.56, 0, 0, Math.PI * 2); ctx.stroke();
+        if (u > 0.25) {
+          const u2 = (u - 0.25) / 0.75;
+          ctx.strokeStyle = `rgba(218,242,255,${(Math.sin(u2 * Math.PI) * 0.26).toFixed(3)})`;
+          ctx.lineWidth = 0.9;
+          ctx.beginPath(); ctx.ellipse(r.x, r.y, 1.8 + u2 * r.maxR * 0.62, (1.8 + u2 * r.maxR * 0.62) * 0.56, 0, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
     // Gentle animated shoreline foam ripples hugging the outer island coast (respects reduced motion)
-    const calm = reduced();
     ctx.save();
     ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
     ctx.lineCap = 'round';
@@ -1971,29 +2176,76 @@ export function openCove(host, island) {
     }
     // Ambient per-island fireflies / drifting petals
     for (const m of motes) {
-      const mx = ((m.x + time * m.vx) % (W - 80)) + 40;
-      const my = m.y + Math.sin(time * 1.6 + m.phase) * 14;
-      ctx.globalAlpha = 0.35 + (0.35 + nf * 0.25) * (0.5 + 0.5 * Math.sin(time * 3.4 + m.phase));
-      ctx.fillStyle = theme.mote;
-      if (theme.leaf) {
-        ctx.save(); ctx.translate(mx, my); ctx.rotate(time * 1.2 + m.phase);
+      const mx = ((m.x + (calm ? 0 : time * m.vx)) % (W - 80)) + 40;
+      const my = m.y + (calm ? 0 : Math.sin(time * 1.6 + m.phase) * 14);
+      ctx.globalAlpha = 0.35 + (0.35 + nf * 0.25) * (calm ? 0.65 : 0.5 + 0.5 * Math.sin(time * 3.4 + m.phase));
+      ctx.fillStyle = isSunset ? '#ffd88a' : theme.mote;
+      if (theme.leaf && !isNight) {
+        ctx.save(); ctx.translate(mx, my); ctx.rotate(calm ? m.phase : time * 1.2 + m.phase);
         ctx.beginPath(); ctx.ellipse(0, 0, m.r * 1.6, m.r * 0.85, 0, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       } else {
         ctx.beginPath(); ctx.arc(mx, my, m.r, 0, Math.PI * 2); ctx.fill();
       }
     }
-    // Soaring coastal seagulls
-    ctx.globalAlpha = 0.78 - nf * 0.28;
+    // Extra golden sun motes in Sunset mode or glowing fireflies in Starry Night mode
+    if (isSunset || isNight) {
+      for (const em of extraMotes) {
+        const mx = ((em.x + (calm ? 0 : time * em.vx * (isSunset ? 1.15 : 0.7))) % (W - 72)) + 36;
+        const my = em.y + (calm ? 0 : Math.sin(time * (isNight ? 2.1 : 1.35) + em.phase) * 16);
+        const pulse = calm ? 0.72 : 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(time * (isNight ? 4.2 : 2.6) + em.phase));
+        const haloR = em.r * (isNight ? 5.2 : 4.2);
+        const fg = ctx.createRadialGradient(mx, my, 0.8, mx, my, haloR);
+        if (isNight) {
+          fg.addColorStop(0, `rgba(255,244,162,${(0.88 * pulse).toFixed(2)})`);
+          fg.addColorStop(0.5, `rgba(176,248,178,${(0.32 * pulse).toFixed(2)})`);
+          fg.addColorStop(1, 'rgba(176,248,178,0)');
+        } else {
+          fg.addColorStop(0, `rgba(255,232,164,${(0.75 * pulse).toFixed(2)})`);
+          fg.addColorStop(0.55, `rgba(255,168,104,${(0.28 * pulse).toFixed(2)})`);
+          fg.addColorStop(1, 'rgba(255,168,104,0)');
+        }
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = fg;
+        ctx.beginPath(); ctx.arc(mx, my, haloR, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = isNight ? '#fff8c4' : '#ffe49e';
+        ctx.beginPath(); ctx.arc(mx, my, em.r * 0.72, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // Soaring coastal seagulls (quietly tucked away during heavy rain or night)
+    ctx.globalAlpha = isRain ? 0.16 : isNight ? 0.24 : 0.78 - nf * 0.28;
     ctx.strokeStyle = '#fffdf6'; ctx.lineWidth = 2.1; ctx.lineCap = 'round';
     for (const g of gulls) {
-      const gx = ((g.x + time * g.sp) % (W + 100)) - 50;
-      const gy = g.y + Math.sin(time * 1.1 + g.phase) * 12;
-      const flap = Math.sin(time * 6.5 + g.phase) * 4;
+      const gx = ((g.x + (calm ? 0 : time * g.sp)) % (W + 100)) - 50;
+      const gy = g.y + (calm ? 0 : Math.sin(time * 1.1 + g.phase) * 12);
+      const flap = calm ? 1.5 : Math.sin(time * 6.5 + g.phase) * 4;
       ctx.beginPath();
       ctx.moveTo(gx - 9, gy - flap); ctx.quadraticCurveTo(gx - 4, gy - 4, gx, gy);
       ctx.quadraticCurveTo(gx + 4, gy - 4, gx + 9, gy - flap);
       ctx.stroke();
+    }
+    // Animated diagonal silver rain streaks & misty twilight sheen in Rainy Harbour mode
+    if (isRain) {
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
+      if (calm) {
+        const mist = ctx.createLinearGradient(0, 0, 0, H);
+        mist.addColorStop(0, 'rgba(196,222,246,.12)');
+        mist.addColorStop(1, 'rgba(140,182,214,.05)');
+        ctx.fillStyle = mist;
+        ctx.fillRect(0, 0, W, H);
+      } else {
+        ctx.lineCap = 'round';
+        for (const d of rainDrops) {
+          ctx.strokeStyle = `rgba(218,238,255,${d.alpha.toFixed(2)})`;
+          ctx.lineWidth = d.width;
+          ctx.beginPath();
+          ctx.moveTo(d.x, d.y);
+          ctx.lineTo(d.x - d.len * 0.24, d.y + d.len);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
     }
     ctx.globalAlpha = 1;
     // Rising world-space floating text popups (crisp arcade feedback)
@@ -2025,7 +2277,7 @@ export function openCove(host, island) {
   function drawRadar() {
     const rw = radarCanvas.width, rh = radarCanvas.height;
     rctx.clearRect(0, 0, rw, rh);
-    rctx.fillStyle = visualNight > 0.5 ? '#162f4f' : '#c6e2ec';
+    rctx.fillStyle = atmosphere === 'rain' ? '#24455d' : atmosphere === 'sunset' ? '#6c8d9f' : visualNight > 0.5 ? '#162f4f' : '#c6e2ec';
     rctx.beginPath(); rctx.arc(rw / 2, rh / 2, rw / 2 - 2, 0, Math.PI * 2); rctx.fill();
     const sx = (rw - 20) / W, sy = (rh - 20) / H, ox = 10, oy = 10;
     // Island silhouette
@@ -2057,12 +2309,38 @@ export function openCove(host, island) {
   function step(dt) {
     time += dt;
     state.tick(dt);
-    visualNight += (state.nightFactor - visualNight) * Math.min(1, dt * 1.4);
+    visualNight += (targetNight() - visualNight) * Math.min(1, dt * (atmosphere === 'auto' ? 1.4 : 4.5));
     if (moodHold > 0) {
       moodHold -= dt;
       if (moodHold <= 0) updateHud();
     }
     if (modalTick) { modalTick(dt); return; }
+
+    // Step pre-allocated Rainy Harbour streaks & ripples in-place (zero GC spikes, respects reduced motion)
+    if (atmosphere === 'rain' && !reduced()) {
+      for (let i = 0; i < MAX_RAIN; i++) {
+        const d = rainDrops[i];
+        d.x -= d.speed * 0.24 * dt;
+        d.y += d.speed * dt;
+        if (d.y > H + 24) {
+          d.y = -18 - ((i * 19) % 28);
+          d.x = ((d.x + 73 + (i * 29) % 80) % (W + 140)) - 20;
+        } else if (d.x < -30) {
+          d.x += W + 140;
+        }
+      }
+      for (let i = 0; i < MAX_RAIN_RIPPLES; i++) {
+        const r = rainRipples[i];
+        r.age += dt;
+        if (r.age >= r.max) {
+          r.age = 0;
+          r.zoneIdx = (r.zoneIdx + 1) % RAIN_PUDDLES.length;
+          const z = RAIN_PUDDLES[r.zoneIdx];
+          r.x = z.x + (Math.random() * 2 - 1) * z.rx;
+          r.y = z.y + (Math.random() * 2 - 1) * z.ry;
+        }
+      }
+    }
 
     // Movement (shares WORLD_BOUNDS and stepWalker with the autopilot reachability test)
     const beforeX = player.x, beforeY = player.y;
@@ -2250,6 +2528,7 @@ export function openCove(host, island) {
   });
   $('[data-do="talk"]').addEventListener('click', e => openNpcChat(e.currentTarget.dataset.npc));
   $('[data-quests]').addEventListener('click', openQuestBoard);
+  $('[data-atmo]').addEventListener('click', () => setAtmosphere());
   $('[data-leave]').addEventListener('click', () => leave('home'));
   $('[data-sail]').addEventListener('click', () => leave('sail'));
 
@@ -2278,6 +2557,9 @@ export function openCove(host, island) {
     } else if (e.key === 'q' || e.key === 'Q') {
       e.preventDefault();
       openQuestBoard();
+    } else if (e.key === 'v' || e.key === 'V') {
+      e.preventDefault();
+      setAtmosphere();
     }
   }
   function onKeyUp(e) { held.delete(e.code); }
@@ -2307,5 +2589,5 @@ export function openCove(host, island) {
   updateActionButtons();
   last = performance.now();
   raf = requestAnimationFrame(loop);
-  window.__cove = { state, updateHud, openCargo, openForge, openKettle, openBeaconFinale, openNpcChat, openQuestBoard, doGarden, close: () => leave('home') };
+  window.__cove = { state, updateHud, setAtmosphere, openCargo, openForge, openKettle, openBeaconFinale, openNpcChat, openQuestBoard, doGarden, close: () => leave('home') };
 }

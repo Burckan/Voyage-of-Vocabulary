@@ -40,6 +40,138 @@ function sailReview() {
 }
 let sheet = null; const closeSheets = () => { if (sheet) { const s = sheet; sheet = null; s.close(); } };
 
+const GALLERY_ART = {
+  education:   { sub: 'Scholar’s Headland',    sky1: '#1a3152', sky2: '#486c90', sky3: '#f2be7a', sea: '#1b4a69', acc: '#ffd86b', sun: [176, 52], motif: 'education' },
+  environment: { sub: 'Emerald Pine Sound',    sky1: '#143838', sky2: '#357a6b', sky3: '#b9e6c4', sea: '#1a5d58', acc: '#86efac', sun: [168, 56], motif: 'environment' },
+  technology:  { sub: 'Signal Horizon',        sky1: '#0f2340', sky2: '#225280', sky3: '#7dd3fc', sea: '#123a5e', acc: '#7dd3fc', sun: [174, 48], motif: 'technology' },
+  work:        { sub: 'Foundry Harbour',       sky1: '#232840', sky2: '#6a4b52', sky3: '#f5aa48', sea: '#1d3c57', acc: '#fbbf24', sun: [178, 56], motif: 'work' },
+  health:      { sub: 'Sea-Mist Sanctuary',    sky1: '#1a4250', sky2: '#478b8e', sky3: '#c8f2dc', sea: '#206570', acc: '#a7f3d0', sun: [166, 54], motif: 'health' },
+  cities:      { sub: 'Harbour Bridge Dusk',   sky1: '#211c45', sky2: '#554787', sky3: '#eba97c', sea: '#1e355c', acc: '#fde68a', sun: [182, 50], motif: 'cities' },
+  travel:      { sub: 'Tradewind Archipelago', sky1: '#2a264a', sky2: '#9c4c5c', sky3: '#fb9674', sea: '#204a6e', acc: '#fed7aa', sun: [174, 58], motif: 'travel' },
+  media:       { sub: 'Broadcast Point',       sky1: '#211e42', sky2: '#6b3c69', sky3: '#f7b87a', sea: '#1b375c', acc: '#f9a8d4', sun: [172, 50], motif: 'media' },
+};
+
+function islandFramed(isl, cove = save.cove || {}) {
+  const lit = litOn(save, isl);
+  const stars = (cove.stars && Array.isArray(cove.stars[isl.id])) ? cove.stars[isl.id].length : 0;
+  const beacon = !!(cove.beacons && cove.beacons[isl.id]);
+  return { lit, stars, beacon, unlocked: lit >= 20 || beacon || stars >= 6 };
+}
+function galleryProgress(cove = save.cove || {}) {
+  const islands = ISLANDS.map(isl => ({ isl, ...islandFramed(isl, cove) }));
+  const beacons = islands.filter(x => x.beacon).length;
+  const grandUnlocked = beacons >= 1;
+  const unlockedCount = (grandUnlocked ? 1 : 0) + islands.filter(x => x.unlocked).length;
+  return { islands, beacons, grandUnlocked, unlockedCount, totalCount: ISLANDS.length + 1 };
+}
+
+function galleryMotifSvg(id, lit) {
+  const fillMain = lit ? '#16273f' : '#111b2c';
+  const fillSoft = lit ? '#243c5e' : '#18253a';
+  const win = lit ? '#ffe082' : '#2a3a52';
+  if (id === 'education') {
+    return `<path d="M18 106q30-26 68-16t56 16z" fill="${fillSoft}"/>
+      <rect x="34" y="84" width="34" height="16" rx="2" fill="${fillMain}"/>
+      <path d="M36 84a15 11 0 0 1 30 0z" fill="${fillMain}"/>
+      <rect x="41" y="89" width="4" height="6" fill="${win}"/><rect x="49" y="89" width="4" height="6" fill="${win}"/><rect x="57" y="89" width="4" height="6" fill="${win}"/>
+      <path d="M150 118l16-3-3 6h-10z" fill="${fillMain}"/><path d="M158 115v-10l7 7z" fill="${lit ? '#fff7e0' : '#3a4b63'}"/>`;
+  }
+  if (id === 'environment') {
+    return `<path d="M10 106q36-30 82-12t54 12z" fill="${fillSoft}"/>
+      <path d="M32 95l6-16 6 16zm14 2l7-20 7 20zm16 1l5-14 5 14z" fill="${fillMain}"/>
+      <path d="M114 97v-22" stroke="${lit ? '#d9f9e6' : '#31455e'}" stroke-width="1.8"/>
+      <path d="M114 75l-7-5m7 5l8-3m-8 3l-1 9" stroke="${lit ? '#d9f9e6' : '#31455e'}" stroke-width="1.5" stroke-linecap="round"/>`;
+  }
+  if (id === 'technology') {
+    return `<path d="M14 106q34-24 76-14t52 14z" fill="${fillSoft}"/>
+      <path d="M54 98l6-28 6 28z" fill="${fillMain}"/>
+      <circle cx="60" cy="68" r="2.6" fill="${lit ? '#7dd3fc' : '#384b66'}"/>
+      ${lit ? '<path d="M51 64a11 11 0 0 1 18 0M45 59a18 18 0 0 1 30 0" fill="none" stroke="#7dd3fc" stroke-width="1.4" stroke-linecap="round" opacity=".82"/>' : ''}`;
+  }
+  if (id === 'work') {
+    return `<path d="M12 106q36-18 82-12t50 12z" fill="${fillSoft}"/>
+      <rect x="28" y="84" width="28" height="16" fill="${fillMain}"/>
+      <rect x="60" y="74" width="7" height="26" fill="${fillMain}"/>
+      <path d="M96 98V74l22-7M112 69v11" stroke="${fillMain}" stroke-width="2" fill="none"/>
+      <rect x="33" y="89" width="5" height="5" fill="${win}"/><rect x="43" y="89" width="5" height="5" fill="${win}"/>`;
+  }
+  if (id === 'health') {
+    return `<path d="M14 106q40-28 84-10t46 10z" fill="${fillSoft}"/>
+      <path d="M30 96q22-14 48 0z" fill="${fillMain}"/>
+      <rect x="44" y="82" width="20" height="13" rx="2" fill="${fillMain}"/>
+      <path d="M40 84l14-9 14 9z" fill="${lit ? '#28734a' : '#1b2b3d'}"/>
+      <rect x="51" y="87" width="6" height="6" fill="${win}"/>`;
+  }
+  if (id === 'cities') {
+    return `<path d="M10 106h136v-8q-34-12-74-8t-62 16z" fill="${fillSoft}"/>
+      <rect x="24" y="76" width="12" height="24" fill="${fillMain}"/><rect x="40" y="68" width="14" height="32" fill="${fillMain}"/><rect x="58" y="80" width="11" height="20" fill="${fillMain}"/>
+      <path d="M74 98V76m36 22V76M68 90h48M74 78q18 14 36 0" stroke="${fillMain}" stroke-width="1.8" fill="none"/>
+      <rect x="43" y="74" width="3" height="3" fill="${win}"/><rect x="48" y="74" width="3" height="3" fill="${win}"/><rect x="43" y="81" width="3" height="3" fill="${win}"/><rect x="28" y="82" width="3" height="3" fill="${win}"/>`;
+  }
+  if (id === 'travel') {
+    return `<path d="M12 106q30-24 64-10t40 10z" fill="${fillSoft}"/>
+      <path d="M126 116h34l-5 7h-24z" fill="${fillMain}"/>
+      <path d="M143 116V88m0 2l13 18h-13zm0 4l-11 14h11z" fill="${lit ? '#fff6e0' : '#32435b'}" stroke="${fillMain}" stroke-width="1"/>`;
+  }
+  return `<path d="M12 106q38-26 78-12t52 12z" fill="${fillSoft}"/>
+    <rect x="44" y="82" width="22" height="18" rx="2" fill="${fillMain}"/>
+    <path d="M55 82V66" stroke="${fillMain}" stroke-width="2.2"/>
+    <circle cx="55" cy="64" r="2.8" fill="${lit ? '#f9a8d4' : '#354761'}"/>
+    ${lit ? '<path d="M46 60a12 12 0 0 1 18 0M41 55a18 18 0 0 1 28 0" fill="none" stroke="#ffd86b" stroke-width="1.4" stroke-linecap="round" opacity=".85"/>' : ''}
+    <rect x="49" y="88" width="4" height="5" fill="${win}"/><rect x="57" y="88" width="4" height="5" fill="${win}"/>`;
+}
+
+function galleryIslandSvg(isl, { unlocked, beacon, stars }) {
+  const art = GALLERY_ART[isl.id] || GALLERY_ART.education;
+  const uid = esc(isl.id);
+  const s1 = unlocked ? art.sky1 : '#111b2b';
+  const s2 = unlocked ? art.sky2 : '#1c2b40';
+  const s3 = unlocked ? art.sky3 : '#2c3d54';
+  const sea = unlocked ? art.sea : '#122136';
+  const [sx, sy] = art.sun;
+  return `<svg class="gallery-svg" viewBox="0 0 240 150" width="240" height="150" aria-hidden="true">
+    <defs>
+      <linearGradient id="gal-sky-${uid}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${s1}"/><stop offset="58%" stop-color="${s2}"/><stop offset="100%" stop-color="${s3}"/>
+      </linearGradient>
+      <linearGradient id="gal-beam-${uid}" x1="1" y1="0" x2="0" y2="0">
+        <stop offset="0%" stop-color="${art.acc}" stop-opacity=".75"/><stop offset="100%" stop-color="${art.acc}" stop-opacity="0"/>
+      </linearGradient>
+      <radialGradient id="gal-glow-${uid}" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#fff8d6" stop-opacity=".9"/><stop offset="100%" stop-color="${art.acc}" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="240" height="150" fill="url(#gal-sky-${uid})"/>
+    <image href="art/cove-bg.jpg" x="0" y="0" width="240" height="150" preserveAspectRatio="xMidYMid slice" opacity="${unlocked ? '0.18' : '0.07'}"/>
+    ${unlocked ? `<circle cx="${sx}" cy="${sy}" r="34" fill="url(#gal-glow-${uid})" opacity=".52"/><circle cx="${sx}" cy="${sy}" r="11" fill="#fff6d4" opacity=".92"/>` : `<circle cx="${sx}" cy="${sy}" r="10" fill="#8ca2bf" opacity=".24"/>`}
+    ${unlocked && (beacon || stars >= 6) ? `<g fill="#fff5cc" opacity=".88"><circle cx="34" cy="24" r="1.4"/><circle cx="72" cy="18" r="1.1"/><circle cx="118" cy="28" r="1.5"/><circle cx="212" cy="22" r="1.3"/><circle cx="144" cy="16" r="1.1"/></g>` : ''}
+    <rect x="0" y="102" width="240" height="48" fill="${sea}"/>
+    ${unlocked ? `<path d="M${sx - 18} 108h36M${sx - 26} 118h52M${sx - 14} 129h28" stroke="${art.acc}" stroke-width="2.2" stroke-linecap="round" opacity=".48"/>` : ''}
+    <path d="M0 112q30-4 60 0t60 0 60 0 60 0M0 128q30-4 60 0t60 0 60 0 60 0" fill="none" stroke="#ffffff" stroke-width="1.2" opacity="${unlocked ? '0.24' : '0.1'}"/>
+    ${galleryMotifSvg(art.motif, unlocked)}
+    <path d="M174 106q24-18 54-10l12 10z" fill="${unlocked ? '#1a2f4d' : '#101a2a'}"/>
+    ${unlocked ? `<polygon points="198,64 78,34 78,82" fill="url(#gal-beam-${uid})"/>` : ''}
+    <path d="M192 98l3-30h6l3 30z" fill="${unlocked ? '#fffdf6' : '#25354d'}" stroke="#142238" stroke-width="1.2"/>
+    <rect x="193.5" y="77" width="9" height="6" fill="${unlocked ? '#bc2130' : '#1b283b'}"/>
+    <circle cx="198" cy="64" r="${unlocked ? 5.2 : 4}" fill="${unlocked ? '#ffd86b' : '#3a4b63'}" stroke="#142238" stroke-width="1.2"/>
+    ${unlocked && beacon ? `<circle cx="198" cy="64" r="15" fill="url(#gal-glow-${uid})" opacity=".85"/>` : ''}
+  </svg>`;
+}
+
+function galleryGrandLockedSvg() {
+  return `<svg class="gallery-svg" viewBox="0 0 240 150" width="240" height="150" aria-hidden="true">
+    <defs><linearGradient id="gal-sky-reunion" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0f1b2e"/><stop offset="65%" stop-color="#1d324f"/><stop offset="100%" stop-color="#2c4666"/></linearGradient></defs>
+    <rect width="240" height="150" fill="url(#gal-sky-reunion)"/>
+    <image href="art/cove-bg.jpg" x="0" y="0" width="240" height="150" preserveAspectRatio="xMidYMid slice" opacity="0.1"/>
+    <g fill="#cddbf0" opacity=".32"><circle cx="42" cy="26" r="1.4"/><circle cx="94" cy="18" r="1.1"/><circle cx="164" cy="24" r="1.4"/><circle cx="204" cy="34" r="1.2"/></g>
+    <rect x="0" y="102" width="240" height="48" fill="#102238"/>
+    <path d="M62 106q58-28 116 0z" fill="#142338"/>
+    <path d="M112 96l4-46h8l4 46z" fill="#253650" stroke="#0d1726" stroke-width="1.4"/>
+    <circle cx="120" cy="46" r="6" fill="#415775" stroke="#0d1726" stroke-width="1.4"/>
+    <path d="M0 118q30-4 60 0t60 0 60 0 60 0" fill="none" stroke="#ffffff" stroke-width="1.2" opacity=".12"/>
+  </svg>`;
+}
+
 const BAND_TIERS = [
   { min: 0.93, band: 'Band 9.0', title: 'Master Navigator' },
   { min: 0.78, band: 'Band 8.5', title: 'Grand Captain' },
@@ -90,7 +222,9 @@ function openIsland(island) {
   box.querySelector('[data-duel]').addEventListener('click', () => duelIsland(island));
   box.querySelectorAll('[data-say]').forEach(b => b.addEventListener('click', () => voice.say(b.dataset.say, true)));
   box.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', () => { const p = b.nextElementSibling; p.hidden = !p.hidden; b.setAttribute('aria-expanded', String(!p.hidden)); }));
-  sheet = openSheet(box, { label: island.name, onClose: () => { voice.hush(); sheet = null; } });
+  closeSheets();
+  const s = openSheet(box, { label: island.name, onClose: () => { voice.hush(); if (sheet === s) sheet = null; } });
+  sheet = s;
 }
 
 // ---------- help, sound and the class race ----------
@@ -106,7 +240,80 @@ function openHelp() {
     <p>On a computer, use 1, 2, 3 or the arrow keys, and Enter to sail. Your progress is kept on this device only.</p></div>`);
   openSheet(box, { label: 'How to play' });
 }
+function openGallery() {
+  closeSheets();
+  const cove = save.cove || {};
+  const totalLit = ITEMS.filter(i => isLit(save, i.id)).length;
+  const totalStars = ISLANDS.reduce((sum, isl) => sum + ((cove.stars && Array.isArray(cove.stars[isl.id])) ? cove.stars[isl.id].length : 0), 0);
+  const progress = galleryProgress(cove);
+  if (progress.unlockedCount > 0) {
+    if (sound.bell) sound.bell();
+    else sound.tap();
+  } else {
+    sound.tap();
+  }
+  const grandCard = `<button type="button" class="gallery-frame is-grand ${progress.grandUnlocked ? 'is-lit' : 'is-locked'}" data-reunion>
+    <span class="gallery-lamp" aria-hidden="true"></span>
+    <span class="gallery-art">
+      ${progress.grandUnlocked
+        ? '<img src="art/reunion-beacon.jpg" alt="Grand Beacon Reunion lighthouse shining over the harbour" width="800" height="450" decoding="async"><span class="gallery-sheen" aria-hidden="true"></span>'
+        : galleryGrandLockedSvg()}
+    </span>
+    <span class="gallery-plaque">
+      <b>Grand Beacon Reunion</b>
+      <small>${progress.beacons}/8 Beacons · ${totalLit}/160 lanterns · ★ ${totalStars}/96</small>
+      ${progress.grandUnlocked ? '' : '<span class="gallery-hint">Light any Cove Beacon to frame this painting</span>'}
+    </span>
+  </button>`;
+  const islandCards = progress.islands.map(({ isl, lit, stars, beacon, unlocked }) => {
+    const meta = GALLERY_ART[isl.id] || GALLERY_ART.education;
+    const status = beacon ? 'Beacon shining' : lit >= 20 ? 'Mastered' : stars >= 6 ? 'Cove framed' : 'Beacon unlit';
+    return `<button type="button" class="gallery-frame ${unlocked ? 'is-lit' : 'is-locked'}" data-island="${esc(isl.id)}">
+      <span class="gallery-lamp" aria-hidden="true"></span>
+      <span class="gallery-art">
+        ${galleryIslandSvg(isl, { unlocked, beacon, stars })}
+        ${unlocked ? '<span class="gallery-sheen" aria-hidden="true"></span>' : ''}
+      </span>
+      <span class="gallery-plaque">
+        <b>${esc(isl.name)}</b>
+        <small>${lit}/20 lanterns · ★ ${stars}/12 · ${status}</small>
+        ${unlocked ? `<span class="gallery-sub">${esc(meta.sub)}</span>` : '<span class="gallery-hint">Light 20 lanterns or the Cove Beacon to frame this painting</span>'}
+      </span>
+    </button>`;
+  }).join('');
+  const box = el(`<div>
+    <h2>Voyage Trophy Gallery</h2>
+    <p class="means">Illuminated nautical paintings framed as you master islands, collect Cove stars, and light Grand Beacons.</p>
+    <div class="row" style="align-items:center;margin-top:.7rem">
+      <span class="pass-band gallery-tally">${progress.unlockedCount}/${progress.totalCount} Paintings Framed</span>
+    </div>
+    <div class="gallery-wall">
+      <h3>Framed Nautical Collection</h3>
+      <div class="gallery-grid">${grandCard}${islandCards}</div>
+    </div>
+    <div class="row">
+      <button type="button" class="plain" data-passport>Passport</button>
+      <button type="button" class="main" data-first data-close>Back to the chart</button>
+    </div>
+  </div>`);
+  const s = openSheet(box, { label: 'Voyage Trophy Gallery', wide: true, onClose: () => { if (sheet === s) sheet = null; } });
+  sheet = s;
+  box.querySelector('[data-reunion]')?.addEventListener('click', () => {
+    const target = progress.islands.find(x => x.beacon)?.isl || nextIsland();
+    s.close();
+    if (target) openIsland(target);
+  });
+  box.querySelectorAll('[data-island]').forEach(b => b.addEventListener('click', () => {
+    const isl = ISLANDS.find(x => x.id === b.dataset.island);
+    s.close();
+    if (isl) openIsland(isl);
+  }));
+  box.querySelector('[data-passport]')?.addEventListener('click', () => { s.close(); openPassport(); });
+  box.querySelector('[data-close]')?.addEventListener('click', () => s.close());
+}
+
 function openPassport() {
+  closeSheets();
   const cove = save.cove || {};
   const totalLit = ITEMS.filter(i => isLit(save, i.id)).length;
   const totalStars = ISLANDS.reduce((sum, isl) => sum + ((cove.stars && Array.isArray(cove.stars[isl.id])) ? cove.stars[isl.id].length : 0), 0);
@@ -117,9 +324,14 @@ function openPassport() {
   const voyages = Number(save.voyages) || 0;
   const studyDays = Array.isArray(save.days) ? save.days.length : 0;
   const readiness = bandReadiness(totalLit, totalStars, beacons, duelWins);
+  const gallery = galleryProgress(cove);
   const box = el(`<div class="passport">
     <h2>Voyage Passport</h2>
     <p class="means">Your mastery stamps across all eight IELTS islands, coves and duels.</p>
+    <div class="row pass-actions">
+      <button type="button" class="plain" data-gallery>Gallery</button>
+      <span class="pass-band">${gallery.unlockedCount}/${gallery.totalCount} Paintings Framed</span>
+    </div>
     <div class="pass-summary" aria-label="IELTS readiness overview">
       <div class="is-band"><span>Estimated IELTS</span><strong>${readiness.band}</strong><small>${readiness.title}</small></div>
       <div><span>Mastery</span><strong>${readiness.pct}%</strong><small>${mastered}/8 islands</small></div>
@@ -144,7 +356,9 @@ function openPassport() {
       </button>`;
     }).join('')}</div>
   </div>`);
-  const s = openSheet(box, { label: 'Voyage Passport', wide: true });
+  const s = openSheet(box, { label: 'Voyage Passport', wide: true, onClose: () => { if (sheet === s) sheet = null; } });
+  sheet = s;
+  box.querySelector('[data-gallery]')?.addEventListener('click', () => { s.close(); openGallery(); });
   box.querySelectorAll('[data-island]').forEach(b => b.addEventListener('click', () => {
     const isl = ISLANDS.find(x => x.id === b.dataset.island);
     s.close();
@@ -155,9 +369,15 @@ function openPassport() {
 $('to-cove').addEventListener('click', () => visitCove(nextIsland()));
 $('to-duel').addEventListener('click', () => openDuelSetup(host));
 $('to-passport').addEventListener('click', openPassport);
+if ($('to-passport') && !$('to-gallery')) {
+  const galleryLink = el('<button type="button" id="to-gallery">Gallery</button>');
+  $('to-passport').insertAdjacentElement('afterend', galleryLink);
+}
+$('to-gallery')?.addEventListener('click', openGallery);
 $('to-help').addEventListener('click', openHelp);
 $('to-sound').addEventListener('click', () => { const box = el('<div><h2>Sound</h2></div>'); box.append(soundSwitches(host)); openSheet(box, { label: 'Sound' }); });
 $('to-race').addEventListener('click', () => openRaceSetup(host));
+window.__openGallery = openGallery;
 
 draw(); if (!canKeep) note('This browser does not store anything, so your lanterns will be gone when you close the page. Private windows do this.', { time: 0, actions: [{ label: 'OK' }] });
 if (document.fonts && document.fonts.load) document.fonts.load('40px "Young Serif"').catch(() => {});

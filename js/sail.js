@@ -7,6 +7,9 @@ import { RECORDED } from './voice-index.js';
 import { el, esc, plural, dayName, openSheet, cover, SPEAKER, LANTERN } from './dom.js';
 
 const LEG = 92, still = matchMedia('(prefers-reduced-motion: reduce)');
+const WEATHERS = ['clear', 'rain'], TIMES = ['auto', 'day', 'night'], CAMS = ['chase', 'close', 'aerial'];
+const TIME_LABELS = { auto: 'Auto', day: 'Day', night: 'Night' };
+const CAM_LABELS = { chase: 'Chase', close: 'Close', aerial: 'Aerial' };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const bare = t => clean(t).replace(/^(an?|the) /, '');
 const meaningOf = new Map(ITEMS.map(i => [bare(i.p), i.def]));
@@ -31,12 +34,13 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   const root = el(`<div class="voyage" lang="en">
     <div class="cloud-veil" aria-hidden="true"><i class="cloud-l"></i><i class="cloud-r"></i></div>
     <canvas aria-hidden="true"></canvas>
-    <div class="hud"><button type="button" class="round" data-pause aria-label="Pause"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button><div class="course" aria-hidden="true"></div><span class="sail-fever" data-fever aria-live="polite" hidden></span><div class="hull" role="img"></div><output class="points" aria-label="Points">0</output></div>
+    <div class="hud"><button type="button" class="round" data-pause aria-label="Pause"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button><div class="course" aria-hidden="true"></div><span class="sail-fever" data-fever aria-live="polite" hidden></span><div class="sail-env" role="group" aria-label="Sea environment"><button type="button" data-weather="clear" aria-pressed="false" title="Weather (R)">Clear</button><button type="button" data-time="auto" title="Time of day (N)">Auto</button><button type="button" data-cam="chase" title="Camera view (C)">Chase</button></div><div class="hull" role="img"></div><output class="points" aria-label="Points">0</output></div>
     <div class="sail-flash" data-sflash aria-live="polite" hidden></div>
     <section class="card" aria-live="polite"></section>
     <div class="channels" role="group" aria-label="Channels">${[0, 1, 2].map(i => `<button type="button" data-channel="${i}"><kbd>${i + 1}</kbd><span></span></button>`).join('')}</div>
   </div>`);
   const $ = q => root.querySelector(q), card = $('.card'), channels = $('.channels'), buttons = [...channels.children], stage = document.getElementById('stage'), feverBadge = $('[data-fever]');
+  const weatherBtn = $('[data-weather]'), timeBtn = $('[data-time]'), camBtn = $('[data-cam]');
   const flashPop = (text, good = true) => {
     const f = $('[data-sflash]');
     if (!f) return;
@@ -68,8 +72,61 @@ export function openVoyage(host, island, items, { review = false } = {}) {
       sound.fever?.(fever);
     }
   }
+  const envPrefs = host.settings || {};
+  let weather = WEATHERS.includes(envPrefs.weather) ? envPrefs.weather : 'clear';
+  let timeMode = TIMES.includes(envPrefs.timeMode) ? envPrefs.timeMode : 'auto';
+  let camView = CAMS.includes(envPrefs.camView) ? envPrefs.camView : 'chase';
+  function renderEnv() {
+    if (weatherBtn) {
+      const raining = weather === 'rain';
+      weatherBtn.dataset.weather = weather;
+      weatherBtn.setAttribute('aria-pressed', String(raining));
+      weatherBtn.classList.toggle('is-active', raining);
+      weatherBtn.textContent = raining ? 'Rain' : 'Clear';
+      weatherBtn.setAttribute('aria-label', `Weather: ${raining ? 'Rain' : 'Clear'} (R)`);
+    }
+    if (timeBtn) {
+      timeBtn.dataset.time = timeMode;
+      timeBtn.classList.toggle('is-active', timeMode !== 'auto');
+      timeBtn.textContent = TIME_LABELS[timeMode];
+      timeBtn.setAttribute('aria-label', `Time: ${TIME_LABELS[timeMode]} (N)`);
+    }
+    if (camBtn) {
+      camBtn.dataset.cam = camView;
+      camBtn.classList.toggle('is-active', camView !== 'chase');
+      camBtn.textContent = CAM_LABELS[camView];
+      camBtn.setAttribute('aria-label', `Camera: ${CAM_LABELS[camView]} (C)`);
+    }
+  }
+  function saveEnv() {
+    if (!host.settings) return;
+    host.settings.weather = weather;
+    host.settings.timeMode = timeMode;
+    host.settings.camView = camView;
+    host.keepSettings?.();
+  }
+  function setWeather(mode, now = false) {
+    weather = mode === 'rain' ? 'rain' : 'clear';
+    saveEnv();
+    renderEnv();
+    world.setWeather?.(weather, now);
+    sound.rain?.(!done && !paused && weather === 'rain');
+  }
+  function setTimeMode(mode, now = false) {
+    timeMode = TIMES.includes(mode) ? mode : 'auto';
+    saveEnv();
+    renderEnv();
+    world.setTimeMode?.(timeMode, now);
+  }
+  function setCameraView(mode, now = false) {
+    camView = CAMS.includes(mode) ? mode : 'chase';
+    saveEnv();
+    renderEnv();
+    world.setCameraView?.(camView, now);
+  }
   boat.wantBelly = 0.6;
   world.mood(0, true); sound.start(); sound.energy(0.2);
+  renderEnv(); world.setWeather?.(weather, true); world.setTimeMode?.(timeMode, true); world.setCameraView?.(camView, true); sound.rain?.(weather === 'rain');
 
   // ---------- the bar at the top ----------
   function hud() {
@@ -228,7 +285,7 @@ export function openVoyage(host, island, items, { review = false } = {}) {
     else if (phase === 'aground') { want = 0; const stop = gateS + 3.4; if (boat.s < stop) boat.speed = Math.min(boat.speed, 5 + (stop - boat.s) * 6); else boat.speed = 0; }
     else if (phase === 'arrive') { const d = world.harbour - 34 - boat.s; want = clamp(d * 0.62, 0, 27); if (d < 60) boat.wantBelly = 0.25; if (d < 1.2) harbour(); }
     boat.speed += (want - boat.speed) * Math.min(1, dt * (phase === 'go' ? 3.4 : phase === 'arrive' ? 5 : 2.2)); boat.s += boat.speed * dt;
-    const x = phase === 'arrive' || phase === 'harbour' || phase === 'done' ? 3.5 : aim, dx = (x - boat.x) * Math.min(1, dt * (boat.speed > 14 ? 5 : 2.6)); boat.x += dx; boat.lean += (clamp(dx / Math.max(dt, 0.001) / 9, -1, 1) - boat.lean) * Math.min(1, dt * 6);
+    const x = phase === 'arrive' || phase === 'harbour' || phase === 'done' ? 3.5 : aim, dx = (x - boat.x) * Math.min(1, dt * (boat.speed > 14 ? 5.9 : 3.1)); boat.x += dx; boat.lean += (clamp(dx / Math.max(dt, 0.001) / 9, -1, 1) - boat.lean) * Math.min(1, dt * 7.1);
     if (phase === 'open') for (const c of world.coins) if (!c.taken && Math.abs(c.s - boat.s - 0.6) < 1.8 && Math.abs(c.x - boat.x) < 1.9) {
       c.taken = true; coinsTaken++; voyage.points += 10;
       const takenNow = world.coins.filter(q => q.taken).length, fullWave = takenNow === world.coins.length && world.coins.length >= 5;
@@ -246,31 +303,43 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   }
   // ---------- pause, keys and touch ----------
   function pause() {
-    if (paused || done) return; voice.hush(); sound.stop();
+    if (paused || done) return; voice.hush(); sound.rain?.(false); sound.stop();
     const box = el(`<div><h2>Paused</h2><p class="means">${host.stored ? 'Phrases you have typed are saved.' : 'This device is not saving your lanterns.'}</p></div>`); box.append(soundSwitches(host), el('<div class="row"><button type="button" class="main" data-first data-on>Sail on</button><button type="button" class="plain" data-leave>Leave the voyage</button></div>'));
-    let leave = false; paused = openSheet(box, { label: 'Paused', onClose: () => { paused = null; if (leave) close('home'); else { sound.start(); if (fever) sound.fever?.(true); } } });
+    let leave = false; paused = openSheet(box, { label: 'Paused', onClose: () => { paused = null; if (leave) close('home'); else { sound.start(); if (fever) sound.fever?.(true); sound.rain?.(weather === 'rain'); } } });
     box.querySelector('[data-on]').addEventListener('click', () => paused.close()); box.querySelector('[data-leave]').addEventListener('click', () => { leave = true; paused.close(); });
   }
   const steer = d => { if (phase === 'open') lane = clamp(lane + d, 0, 2); else if (phase === 'read') { const n = chosen < 0 ? (d < 0 ? 0 : 2) : clamp(chosen + d, 0, 2); if (n !== chosen) choose(n); } };
   function keys(e) {
-    if (paused || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('.veil')) return; const typing = e.target.matches && e.target.matches('input');
+    if (paused || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('.veil')) return;
+    const active = document.activeElement;
+    const typing = (e.target && e.target.matches && e.target.matches('input, textarea, select, [contenteditable]'))
+      || (active && active.matches && active.matches('input, textarea, select, [contenteditable]'));
     if (e.repeat && !/^Arrow/.test(e.key) && (!typing || e.key === 'Enter')) return e.preventDefault(); // a key held down counts once
     if (e.key === 'Escape') { e.preventDefault(); return pause(); } if (typing) return;
     if (/^[1-3]$/.test(e.key)) { e.preventDefault(); choose(Number(e.key) - 1); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); steer(e.key === 'ArrowLeft' ? -1 : 1); }
     else if ((e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowUp') && !(e.target.matches && e.target.matches('button'))) { e.preventDefault(); if (chosen >= 0) go(); }
+    else if (phase !== 'type' && !(phase === 'harbour' && current && !current.over) && e.key.length === 1) {
+      const ch = e.key.toLowerCase();
+      if (ch === 'r') { e.preventDefault(); sound.tap(); setWeather(weather === 'rain' ? 'clear' : 'rain'); }
+      else if (ch === 'n') { e.preventDefault(); sound.tap(); setTimeMode(TIMES[(TIMES.indexOf(timeMode) + 1) % TIMES.length]); }
+      else if (ch === 'c') { e.preventDefault(); sound.tap(); setCameraView(CAMS[(CAMS.indexOf(camView) + 1) % CAMS.length]); }
+    }
   }
   let down = null; const canvas = $('canvas');
   root.addEventListener('pointerdown', e => { down = e.target === canvas ? [e.clientX, e.clientY] : null; });
   root.addEventListener('pointerup', e => { if (!down) return; const dx = e.clientX - down[0], dy = e.clientY - down[1]; down = null; if (Math.abs(dx) > 28 && Math.abs(dx) > Math.abs(dy)) steer(dx < 0 ? -1 : 1); else if (Math.abs(dx) < 12 && Math.abs(dy) < 12) { const third = clamp(Math.floor((e.clientX / innerWidth) * 3), 0, 2); if (phase === 'open') lane = third; else choose(third); } });
   buttons.forEach((b, i) => b.addEventListener('click', () => choose(i))); $('[data-pause]').addEventListener('click', pause);
-  const hidden = () => { if (phase !== 'done') { if (document.hidden) pause(); } else if (document.hidden) sound.stop(); else sound.start(); };
+  weatherBtn?.addEventListener('click', e => { sound.tap(); setWeather(weather === 'rain' ? 'clear' : 'rain'); if (e.detail) weatherBtn.blur(); });
+  timeBtn?.addEventListener('click', e => { sound.tap(); setTimeMode(TIMES[(TIMES.indexOf(timeMode) + 1) % TIMES.length]); if (e.detail) timeBtn.blur(); });
+  camBtn?.addEventListener('click', e => { sound.tap(); setCameraView(CAMS[(CAMS.indexOf(camView) + 1) % CAMS.length]); if (e.detail) camBtn.blur(); });
+  const hidden = () => { if (phase !== 'done') { if (document.hidden) pause(); } else if (document.hidden) { sound.rain?.(false); sound.stop(); } else { sound.start(); sound.rain?.(weather === 'rain'); } };
   addEventListener('keydown', keys); addEventListener('resize', resize); document.addEventListener('visibilitychange', hidden); if (window.visualViewport) { visualViewport.addEventListener('resize', measure); visualViewport.addEventListener('scroll', measure); }
 
   function close(next) {
-    if (done) return; done = true; cancelAnimationFrame(raf); setFever(false); voice.hush(); sound.stop(); removeEventListener('keydown', keys); removeEventListener('resize', resize); document.removeEventListener('visibilitychange', hidden); if (window.visualViewport) { visualViewport.removeEventListener('resize', measure); visualViewport.removeEventListener('scroll', measure); }
+    if (done) return; done = true; cancelAnimationFrame(raf); setFever(false); voice.hush(); sound.rain?.(false); sound.stop(); removeEventListener('keydown', keys); removeEventListener('resize', resize); document.removeEventListener('visibilitychange', hidden); if (window.visualViewport) { visualViewport.removeEventListener('resize', measure); visualViewport.removeEventListener('scroll', measure); }
     world.dispose(); root.remove(); stage.hidden = true; document.body.classList.remove('at-sea'); cover(); delete window.__voyage; save.here = island.id; host.keep(); host.closed(next, { island, review });
   }
   resize(); nextGate(); last = performance.now(); raf = requestAnimationFrame(loop);
-  window.__voyage = { voyage, world, step, choose, go, pushOff, close, get phase() { return phase; }, get gate() { return gate; }, get typing() { return current; }, get time() { return time; }, get fever() { return fever; } }; // for tests
+  window.__voyage = { voyage, world, step, choose, go, pushOff, close, setWeather, setTimeMode, setCameraView, get weather() { return weather; }, get timeMode() { return timeMode; }, get camView() { return camView; }, get phase() { return phase; }, get gate() { return gate; }, get typing() { return current; }, get time() { return time; }, get fever() { return fever; } }; // for tests
 }

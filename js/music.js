@@ -48,11 +48,19 @@ function makeKit(ctx) {
   // The sea: four seconds of dark noise whose end melts into its beginning.
   const n = ctx.sampleRate * 4, over = ctx.sampleRate; kit.sea = ctx.createBuffer(2, n, ctx.sampleRate);
   for (let c = 0; c < 2; c++) { const raw = new Float32Array(n + over), d = kit.sea.getChannelData(c); let v = 0; for (let i = 0; i < raw.length; i++) { v += (random() - v) * 0.09; raw[i] = v; } for (let i = 0; i < n; i++) { const k = i < over ? i / over : 1; d[i] = raw[i] * Math.sqrt(k) + (i < over ? raw[n + i] * Math.sqrt(1 - k) : 0); } }
+  // Warm ocean rain bed (two-pole smoothed, never harsh static white noise) + soft raindrop impulse.
+  kit.rainBed = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) { const raw = new Float32Array(n + over), d = kit.rainBed.getChannelData(c); let v1 = 0, v2 = 0; for (let i = 0; i < raw.length; i++) { v1 += (random() - v1) * 0.16; v2 += (v1 - v2) * 0.22; raw[i] = v2; } for (let i = 0; i < n; i++) { const k = i < over ? i / over : 1; d[i] = raw[i] * Math.sqrt(k) + (i < over ? raw[n + i] * Math.sqrt(1 - k) : 0); } }
+  const dropLen = Math.floor(ctx.sampleRate * 0.045); kit.drop = ctx.createBuffer(1, dropLen, ctx.sampleRate);
+  { const d = kit.drop.getChannelData(0); let v = 0; for (let i = 0; i < dropLen; i++) { const t = i / ctx.sampleRate, att = Math.min(1, t / 0.0025); v += (random() - v) * 0.28; d[i] = v * att * Math.exp(-t * 95); } }
   return kit;
 }
 export function createSound(getContext) {
   let ctx = null, kit = null, kitFor = null, out = null, dry = null, wet = null, fxOut = null, sea = null, timer = null, step = 0, next = 0, level = 0, target = 0.25, quiet = 1, singing = false, feverOn = false, feverMix = 0;
-  const s = { music: true, effects: true };
+  let rainOn = false, rainBus = null, rainBed = null, rainLfo = null, rainTimer = null;
+  const RAIN_VOL = 0.042;
+  const state = { music: true, effects: true };
+  const canRain = () => state.music && state.effects;
   const ready = () => {
     ctx = getContext(); if (!ctx) return false;
     if (kitFor !== ctx) {
@@ -65,6 +73,82 @@ export function createSound(getContext) {
     }
     return true;
   };
+  function syncRainGain() {
+    if (!rainBus || !ctx) return;
+    const goal = rainOn && canRain() ? RAIN_VOL * quiet : 0;
+    rainBus.gain.cancelScheduledValues(ctx.currentTime);
+    rainBus.gain.setTargetAtTime(goal, ctx.currentTime, 0.18);
+  }
+  function rainDrop(at) {
+    if (!rainBus || !ctx || !kit) return;
+    const t = Math.max(ctx.currentTime, at);
+    if (Math.random() < 0.22) {
+      // Soft water-plip harmonic droplet
+      const o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+      const f0 = 560 + Math.random() * 440;
+      o.type = 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f0 * (1.28 + Math.random() * 0.25), t + 0.036);
+      f.type = 'lowpass'; f.frequency.value = 1550; f.Q.value = 0.5;
+      const v = 0.18 + Math.random() * 0.16;
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0004, t + 0.042);
+      o.connect(f); f.connect(g);
+      let end = g;
+      if (ctx.createStereoPanner) { end = ctx.createStereoPanner(); end.pan.value = (Math.random() * 2 - 1) * 0.65; g.connect(end); }
+      end.connect(rainBus); o.start(t); o.stop(t + 0.048);
+      return;
+    }
+    const src = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), lp = ctx.createBiquadFilter(), g = ctx.createGain();
+    src.buffer = kit.drop;
+    bp.type = 'bandpass'; bp.frequency.value = 640 + Math.random() * 1150; bp.Q.value = 2.0 + Math.random() * 1.8;
+    lp.type = 'lowpass'; lp.frequency.value = 1850; lp.Q.value = 0.5;
+    g.gain.value = 0.45 + Math.random() * 0.5;
+    src.connect(bp); bp.connect(lp); lp.connect(g);
+    let end = g;
+    if (ctx.createStereoPanner) { end = ctx.createStereoPanner(); end.pan.value = (Math.random() * 2 - 1) * 0.72; g.connect(end); }
+    end.connect(rainBus); src.start(t);
+  }
+  function rainTick() {
+    if (!rainOn || !canRain() || !rainBus || !ctx || ctx.state !== 'running') return;
+    const count = 2 + (Math.random() < 0.55 ? 1 : 0);
+    for (let i = 0; i < count; i++) rainDrop(ctx.currentTime + Math.random() * 0.13);
+  }
+  function startRain() {
+    if (rainBus || !canRain() || !ready()) return;
+    rainBus = ctx.createGain();
+    rainBus.gain.setValueAtTime(0.0001, ctx.currentTime);
+    rainBus.connect(fxOut || ctx.destination);
+    rainBus.gain.setTargetAtTime(RAIN_VOL * quiet, ctx.currentTime, 0.35);
+    // Warm filtered coastal rain patter bed (bandpass + lowpass, gently modulated so it breathes)
+    const bed = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), lp = ctx.createBiquadFilter(), bg = ctx.createGain();
+    const lfo = ctx.createOscillator(), lfoDepth = ctx.createGain();
+    bed.buffer = kit.rainBed; bed.loop = true;
+    bp.type = 'bandpass'; bp.frequency.value = 920; bp.Q.value = 0.65;
+    lp.type = 'lowpass'; lp.frequency.value = 1800; lp.Q.value = 0.5;
+    bg.gain.value = 0.52;
+    lfo.frequency.value = 0.09; lfoDepth.gain.value = 160;
+    lfo.connect(lfoDepth); lfoDepth.connect(bp.frequency);
+    bed.connect(bp); bp.connect(lp); lp.connect(bg); bg.connect(rainBus);
+    bed.start(); lfo.start();
+    rainBed = bed; rainLfo = lfo;
+    rainTimer = setInterval(rainTick, 130);
+  }
+  function stopRain(keepWanted = false) {
+    if (!keepWanted) rainOn = false;
+    clearInterval(rainTimer); rainTimer = null;
+    if (rainBus) {
+      const rb = rainBus, bed = rainBed, lfo = rainLfo;
+      rainBus = null; rainBed = null; rainLfo = null;
+      if (ctx) { rb.gain.cancelScheduledValues(ctx.currentTime); rb.gain.setTargetAtTime(0, ctx.currentTime, 0.14); }
+      setTimeout(() => { try { bed?.stop(); lfo?.stop(); } catch (_) {} try { rb.disconnect(); } catch (_) {} }, 800);
+    }
+  }
+  function syncRain() {
+    if (rainOn && canRain()) {
+      if (!rainBus) startRain();
+      else syncRainGain();
+    } else if (rainBus) {
+      stopRain(true);
+    }
+  }
   function play(buffer, t, volume, side = 0, echo = 0.3) {
     const src = ctx.createBufferSource(), g = ctx.createGain(); let end = g; src.buffer = buffer; g.gain.value = volume; src.connect(g);
     if (side && ctx.createStereoPanner) { end = ctx.createStereoPanner(); end.pan.value = side; g.connect(end); }
@@ -126,19 +210,28 @@ export function createSound(getContext) {
   }
   function wash(at, length, volume, from, to, q = 0.8) { const t = ctx.currentTime + at, n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); n.buffer = kit.sea; n.loop = true; f.type = 'bandpass'; f.Q.value = q; f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + length); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(volume, t + length * 0.18); g.gain.exponentialRampToValueAtTime(0.0006, t + length); n.connect(f); f.connect(g); g.connect(fxOut || ctx.destination); n.start(t, Math.random() * 3); n.stop(t + length + 0.05); }
   function thump(at, volume) { const b = ctx.createBufferSource(), g = ctx.createGain(); b.buffer = kit.dum; g.gain.value = volume; b.connect(g); g.connect(fxOut || ctx.destination); b.start(ctx.currentTime + at); }
-  const effect = f => (...a) => { if (s.effects && ready() && ctx.state === 'running') f(...a); };
-  return Object.assign(s, {
+  const effect = f => (...a) => { if (state.effects && ready() && ctx.state === 'running') f(...a); };
+  const api = {
+    get music() { return state.music; },
+    set music(v) { state.music = !!v; syncRain(); },
+    get effects() { return state.effects; },
+    set effects(v) { state.effects = !!v; syncRain(); },
     start() {
-      if (timer || !s.music || !ready()) return;
+      if (timer || !state.music || !ready()) return;
       out = ctx.createGain(); out.gain.value = 0; out.connect(fxOut || ctx.destination); out.gain.linearRampToValueAtTime(1.05 * quiet, ctx.currentTime + 1.4);
       dry = ctx.createGain(); dry.connect(out); wet = ctx.createConvolver(); wet.buffer = kit.room; wet.connect(out);
       sea = ctx.createBufferSource(); sea.buffer = kit.sea; sea.loop = true; const g = ctx.createGain(), swell = ctx.createOscillator(), depth = ctx.createGain(); g.gain.value = 0.17; swell.frequency.value = 0.13; depth.gain.value = 0.08; swell.connect(depth); depth.connect(g.gain); sea.connect(g); g.connect(out); sea.start(); swell.start(); sea.swell = swell;
       next = ctx.currentTime + 0.15; step = 0; singing = false; level = 0; feverMix = 0; timer = setInterval(tick, 60);
     },
-    stop() { clearInterval(timer); timer = null; feverOn = false; feverMix = 0; if (out) { const o = out, w = sea; out = null; o.gain.cancelScheduledValues(ctx.currentTime); o.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(() => { try { w.stop(); w.swell.stop(); } catch (_) {} o.disconnect(); }, 1100); } },
+    stop() { clearInterval(timer); timer = null; feverOn = false; feverMix = 0; stopRain(false); if (out) { const o = out, w = sea; out = null; o.gain.cancelScheduledValues(ctx.currentTime); o.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(() => { try { w.stop(); w.swell.stop(); } catch (_) {} o.disconnect(); }, 1100); } },
+    rain(on) {
+      rainOn = !!on;
+      if (rainOn) syncRain();
+      else stopRain(false);
+    },
     energy(v) { target = v; },
     fever(on) { feverOn = !!on; if (!feverOn) feverMix = Math.min(feverMix, 0.15); },
-    duck(on) { quiet = on ? 0.3 : 1; if (out) { out.gain.cancelScheduledValues(ctx.currentTime); out.gain.setTargetAtTime(1.05 * quiet, ctx.currentTime, 0.15); } },
+    duck(on) { quiet = on ? 0.3 : 1; if (out) { out.gain.cancelScheduledValues(ctx.currentTime); out.gain.setTargetAtTime(1.05 * quiet, ctx.currentTime, 0.15); } syncRainGain(); },
     tap: effect(() => ping(520, 0, 0.07, 0.05)),
     sail: effect(() => { wash(0, 0.7, 0.9, 300, 1300); }),
     right: effect(n => { const base = 67 + Math.min(5, Math.max(0, n || 0)); [0, 4, 7, 12].forEach((k, i) => warmPing(hz(base + k), i * 0.068, 0.38, 0.072 - i * 0.005, { cutoff: 2600 })); }),
@@ -149,5 +242,6 @@ export function createSound(getContext) {
     miss: effect(() => { ping(330, 0, 0.18, 0.07); ping(262, 0.12, 0.3, 0.07); }),
     horn: effect(() => { for (const f of [146.8, 220, 293.7]) ping(f, 0, 1.5, 0.05, 'sawtooth', 0.995); }),
     bell: effect(() => { [[293.7, 0.068, 1.95], [587.3, 0.048, 1.45], [880, 0.026, 1.05], [1174.7, 0.015, 0.72], [1480, 0.008, 0.4]].forEach(([f, v, len]) => ping(f, 0, len, v, 'sine', 0.9985)); }),
-  });
+  };
+  return api;
 }
