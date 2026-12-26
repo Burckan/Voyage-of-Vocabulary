@@ -1,6 +1,6 @@
 // The game as an app: "Install the app" button, a copy for use without a connection (sw.js) and updates.
 import { el, openSheet, note } from './dom.js';
-export const APP_BUILD = '6582810502';
+export const APP_BUILD = '4f72ef5f7d';
 const ua = navigator.userAgent, isIOS = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), isMacSafari = !isIOS && /Macintosh/.test(ua) && /Version\/[\d.]+.*Safari/.test(ua) && !/Chrome|Chromium|Edg|Firefox/.test(ua);
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const button = document.getElementById('to-install'); let prompt = null;

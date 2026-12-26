@@ -10,6 +10,24 @@ import { hasVoice } from './voice.js';
 import { el, esc, openSheet, cover, SPEAKER, LANTERN } from './dom.js';
 
 const W = 960, H = 640;
+let coveBgImg = null, coveBgReady = false;
+function ensureCoveBg() {
+  if (coveBgImg) return;
+  coveBgImg = new Image();
+  coveBgImg.decoding = 'async';
+  coveBgImg.onload = () => { coveBgReady = true; };
+  coveBgImg.src = 'art/cove-bg.jpg';
+}
+const PAINTED_LAMPS = [
+  { x: 728, y: 112, r: 72, color: '255,216,107' },
+  { x: 300, y: 404, r: 52, color: '255,209,102' },
+  { x: 672, y: 406, r: 50, color: '255,209,102' },
+  { x: 744, y: 444, r: 46, color: '255,209,102' },
+  { x: 348, y: 236, r: 44, color: '255,216,107' },
+  { x: 612, y: 236, r: 44, color: '255,216,107' },
+  { x: 348, y: 410, r: 44, color: '255,216,107' },
+  { x: 612, y: 410, r: 44, color: '255,216,107' },
+];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -64,13 +82,13 @@ function drawStarShape(ctx, x, y, outer, inner, rot = 0) {
 }
 
 const ZONES = [
-  { id: 'pier', name: 'Pier Dock', action: 'Cargo Catch', x: 165, y: 155, r: 95, color: '#2b6b84', badge: 'E' },
-  { id: 'lighthouse', name: 'Grand Lighthouse', action: 'Beacon Flight', x: 795, y: 150, r: 98, color: '#bc2130', badge: 'E' },
-  { id: 'kettle', name: 'Harbour Kettle', action: 'Rest & Listen', x: 165, y: 490, r: 92, color: '#28734a', badge: 'E' },
-  { id: 'workshop', name: 'Lantern Workshop', action: 'Lantern Forge', x: 795, y: 490, r: 96, color: '#b87414', badge: 'E' },
+  { id: 'pier', name: 'Pier Dock', action: 'Cargo Catch', x: 226, y: 120, r: 96, color: '#2b6b84', badge: 'E' },
+  { id: 'lighthouse', name: 'Grand Lighthouse', action: 'Beacon Flight', x: 728, y: 146, r: 98, color: '#bc2130', badge: 'E' },
+  { id: 'kettle', name: 'Harbour Kettle', action: 'Rest & Listen', x: 232, y: 412, r: 94, color: '#28734a', badge: 'E' },
+  { id: 'workshop', name: 'Lantern Workshop', action: 'Lantern Forge', x: 718, y: 424, r: 96, color: '#b87414', badge: 'E' },
 ];
 
-const GARDEN = { x: 356, y: 238, w: 248, h: 174, pad: 8 };
+const GARDEN = { x: 362, y: 244, w: 236, h: 160, pad: 7 };
 function tileRect(index) {
   const col = index % GRID_COLS, row = Math.floor(index / GRID_COLS);
   const cw = (GARDEN.w - GARDEN.pad * (GRID_COLS + 1)) / GRID_COLS;
@@ -89,11 +107,10 @@ function tileAt(x, y) {
   return -1;
 }
 
-const PORTRAIT = id => id === 'barnaby'
-  ? `<svg class="npc-face" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#142238"/><circle cx="24" cy="26" r="11" fill="#f3d2b3"/><path d="M12 18h24l-2-7H14z" fill="#2c4a6e"/><rect x="10" y="17" width="28" height="3.5" rx="1.5" fill="#f5b530"/><circle cx="20" cy="25" r="1.7" fill="#142238"/><circle cx="28" cy="25" r="1.7" fill="#142238"/><path d="M16 31c3 5 13 5 16 0" fill="#dfe4ea"/><path d="M20 30h8" stroke="#142238" stroke-width="1.8" stroke-linecap="round"/></svg>`
-  : `<svg class="npc-face" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#bc2130"/><circle cx="24" cy="26" r="11" fill="#f5cca8"/><path d="M12 19c4-9 20-9 24 0z" fill="#142238"/><path d="M15 16h18" stroke="#ffd86b" stroke-width="2.5"/><circle cx="20" cy="24" r="2" fill="#142238"/><circle cx="28" cy="24" r="2" fill="#142238"/><path d="M19 30q5 5 10 0" fill="none" stroke="#142238" stroke-width="2" stroke-linecap="round"/></svg>`;
+const PORTRAIT = id => `<img class="npc-face" src="art/npc-${id === 'barnaby' ? 'barnaby' : 'pip'}.jpg" alt="" width="56" height="56" decoding="async">`;
 
 export function openCove(host, island) {
+  ensureCoveBg();
   const { save, sound, voice } = host;
   const state = new CoveState(island.id, save.cove);
   const islandLit = litOn(save, island);
@@ -151,7 +168,7 @@ export function openCove(host, island) {
   // ---------- world actors ----------
   const player = { x: 480, y: 455, vx: 0, vy: 0, face: 1, step: 0, target: null, pending: null };
   const npcs = [
-    { id: 'barnaby', x: 645, y: 215, homeX: 650, homeY: 215, dir: 1, t: 0, bubble: 2.5, line: 0 },
+    { id: 'barnaby', x: 644, y: 274, homeX: 644, homeY: 274, dir: 1, t: 0, bubble: 2.5, line: 0 },
     { id: 'pip', x: 295, y: 315, homeX: 285, homeY: 325, dir: -1, t: 1.8, bubble: 4.5, line: 0 },
   ];
   const flowers = Array.from({ length: 22 }, (_, i) => {
@@ -575,6 +592,7 @@ export function openCove(host, island) {
         ? '<p class="star-badge">★ Gold Star Collector — All 12 cove stars found!</p>'
         : `<p class="count">Cove stars found: ★ ${state.starCount}/${COVE_STARS.length} (collect all 12 for the Gold Star Collector badge)</p>`;
       box.innerHTML = `<div class="mini-done is-reunion">
+        <figure class="reunion-art"><img src="art/reunion-beacon.jpg" alt="The island lighthouse shining over the harbour" width="800" height="450" decoding="async"></figure>
         <h2>The ${esc(island.name)} Beacon shines!</h2>
         ${starBadge}
         <div class="reunion-cast">${PORTRAIT('barnaby')}${PORTRAIT('pip')}</div>
@@ -719,7 +737,7 @@ export function openCove(host, island) {
     // Reset transform explicitly every frame (resizing canvas clears the save stack).
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const nf = visualNight; // 0 = golden dusk, 1 = starry lantern-lit midnight
-    const outerSea = lerpHex('#98c7d9', '#132844', nf);
+    const outerSea = coveBgReady ? lerpHex('#5897a7', '#132844', nf) : lerpHex('#98c7d9', '#132844', nf);
     const innerSea = lerpHex('#a8d3e3', '#193558', nf);
     const shoalCol = lerpHex('#c4deea', '#244a72', nf);
     const sandCol = lerpHex('#f1dfb1', '#bfa77a', nf);
@@ -729,95 +747,127 @@ export function openCove(host, island) {
     ctx.fillStyle = outerSea; ctx.fillRect(0, 0, cw, ch);
     ctx.translate(ox, oy); ctx.scale(scale, scale);
 
-    // Animated sea + reflections
-    ctx.fillStyle = innerSea; ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = nf > 0.5 ? 'rgba(255,228,160,.28)' : 'rgba(255,255,255,.45)'; ctx.lineWidth = 2;
-    for (let i = 0; i < 18; i++) {
-      const wx = ((i * 113 + time * 14) % (W + 80)) - 40, wy = 24 + (i * 37) % (H - 48);
-      ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx + 16, wy - 4, wx + 32, wy); ctx.stroke();
-    }
-    // Dusk/midnight stars twinkling in the surrounding water as night falls
-    if (nf > 0.15) {
-      ctx.fillStyle = `rgba(255,244,210,${(nf * 0.7).toFixed(2)})`;
-      for (let i = 0; i < 20; i++) {
-        const sx = 18 + (i * 139) % (W - 36), sy = 16 + (i * 71) % (H - 32);
-        if (sx > 60 && sx < W - 60 && sy > 60 && sy < H - 60) continue;
-        ctx.fillRect(sx, sy, 2.2, 2.2);
+    if (coveBgReady) {
+      // Hand-painted illustrated Island Cove map with live dusk-to-midnight lighting
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
+      ctx.drawImage(coveBgImg, 0, 0, W, H);
+      if (nf < 0.35) {
+        ctx.fillStyle = `rgba(255,214,132,${((1 - nf / 0.35) * 0.09).toFixed(3)})`;
+        ctx.fillRect(0, 0, W, H);
       }
-    }
-
-    // Island shoreline + warm sandy land + dusk-to-night meadow
-    ctx.fillStyle = shoalCol;
-    ctx.beginPath(); ctx.roundRect(36, 40, W - 72, H - 80, 96); ctx.fill();
-    ctx.fillStyle = sandCol; ctx.strokeStyle = '#142238'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.roundRect(54, 58, W - 108, H - 116, 76); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = grassCol;
-    ctx.beginPath(); ctx.roundRect(84, 86, W - 168, H - 172, 56); ctx.fill();
-
-    // Dirt paths connecting the 4 zones to the central garden
-    ctx.strokeStyle = pathCol; ctx.lineWidth = 34; ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(165, 165); ctx.lineTo(480, 325);
-    ctx.moveTo(795, 165); ctx.lineTo(480, 325);
-    ctx.moveTo(165, 485); ctx.lineTo(480, 325);
-    ctx.moveTo(795, 485); ctx.lineTo(480, 325);
-    ctx.stroke();
-
-    // Perimeter hand-crafted coastal pine trees
-    for (const tr of TREES) {
-      const sway = Math.sin(time * 1.8 + tr.x) * 1.4;
-      ctx.save(); ctx.translate(tr.x, tr.y); ctx.scale(tr.s, tr.s);
-      ctx.fillStyle = 'rgba(20,34,56,.18)'; ctx.beginPath(); ctx.ellipse(2, 16, 15, 6, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#6c4f33'; ctx.fillRect(-3, 5, 6, 11);
-      ctx.fillStyle = lerpHex('#3d7a54', '#1d473d', nf); ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.moveTo(-16, 8); ctx.lineTo(sway, -18); ctx.lineTo(16, 8); ctx.closePath(); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = lerpHex('#4f9164', '#265c4f', nf);
-      ctx.beginPath(); ctx.moveTo(-12, -2); ctx.lineTo(sway * 1.3, -24); ctx.lineTo(12, -2); ctx.closePath(); ctx.fill(); ctx.stroke();
+      if (nf > 0.01) {
+        ctx.fillStyle = `rgba(12,26,54,${(nf * 0.5).toFixed(3)})`;
+        ctx.fillRect(0, 0, W, H);
+      }
+      // Subtle animated sea glints in the perimeter water
+      ctx.strokeStyle = nf > 0.5 ? 'rgba(255,232,168,.24)' : 'rgba(255,255,255,.32)'; ctx.lineWidth = 1.8;
+      for (let i = 0; i < 12; i++) {
+        const wx = ((i * 137 + time * 12) % (W + 60)) - 30, wy = i < 6 ? 18 + (i * 19) % 44 : H - 56 + (i * 13) % 40;
+        ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx + 14, wy - 3, wx + 28, wy); ctx.stroke();
+      }
+      // Warm golden light pools on the painted lighthouse, cottage, workshop & garden corners
+      const glowStrength = 0.3 + nf * 0.7;
+      for (const lp of PAINTED_LAMPS) {
+        const rad = lp.r + nf * 22 + Math.sin(time * 3.4 + lp.x) * 3;
+        const g = ctx.createRadialGradient(lp.x, lp.y, 4, lp.x, lp.y, rad);
+        g.addColorStop(0, `rgba(${lp.color},${(0.42 * glowStrength).toFixed(2)})`);
+        g.addColorStop(1, `rgba(${lp.color},0)`);
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(lp.x, lp.y, rad, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.restore();
-    }
-
-    // 6 Wrought-iron path lantern posts that warm up and cast golden pools as dusk turns to night
-    const lampGlow = 0.25 + nf * 0.75;
-    for (const lp of LAMP_POSTS) {
-      const g = ctx.createRadialGradient(lp.x, lp.y - 6, 4, lp.x, lp.y - 6, 46 + nf * 26);
-      g.addColorStop(0, `rgba(255,209,102,${(0.42 * lampGlow).toFixed(2)})`);
-      g.addColorStop(1, 'rgba(255,209,102,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(lp.x, lp.y - 6, 46 + nf * 26, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#142238'; ctx.fillRect(lp.x - 2, lp.y - 12, 4, 16);
-      ctx.fillStyle = '#ffd86b'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.arc(lp.x, lp.y - 14, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = nf > 0.5 ? 'rgba(255,216,107,.28)' : 'rgba(20,34,56,.22)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.roundRect(1, 1, W - 2, H - 2, 18); ctx.stroke();
+    } else {
+      // Animated sea + reflections (procedural fallback while map decodes)
+      ctx.fillStyle = innerSea; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = nf > 0.5 ? 'rgba(255,228,160,.28)' : 'rgba(255,255,255,.45)'; ctx.lineWidth = 2;
+      for (let i = 0; i < 18; i++) {
+        const wx = ((i * 113 + time * 14) % (W + 80)) - 40, wy = 24 + (i * 37) % (H - 48);
+        ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx + 16, wy - 4, wx + 32, wy); ctx.stroke();
+      }
+      if (nf > 0.15) {
+        ctx.fillStyle = `rgba(255,244,210,${(nf * 0.7).toFixed(2)})`;
+        for (let i = 0; i < 20; i++) {
+          const sx = 18 + (i * 139) % (W - 36), sy = 16 + (i * 71) % (H - 32);
+          if (sx > 60 && sx < W - 60 && sy > 60 && sy < H - 60) continue;
+          ctx.fillRect(sx, sy, 2.2, 2.2);
+        }
+      }
+      ctx.fillStyle = shoalCol;
+      ctx.beginPath(); ctx.roundRect(36, 40, W - 72, H - 80, 96); ctx.fill();
+      ctx.fillStyle = sandCol; ctx.strokeStyle = '#142238'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.roundRect(54, 58, W - 108, H - 116, 76); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = grassCol;
+      ctx.beginPath(); ctx.roundRect(84, 86, W - 168, H - 172, 56); ctx.fill();
+      ctx.strokeStyle = pathCol; ctx.lineWidth = 34; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(165, 165); ctx.lineTo(480, 325);
+      ctx.moveTo(795, 165); ctx.lineTo(480, 325);
+      ctx.moveTo(165, 485); ctx.lineTo(480, 325);
+      ctx.moveTo(795, 485); ctx.lineTo(480, 325);
+      ctx.stroke();
+      for (const tr of TREES) {
+        const sway = Math.sin(time * 1.8 + tr.x) * 1.4;
+        ctx.save(); ctx.translate(tr.x, tr.y); ctx.scale(tr.s, tr.s);
+        ctx.fillStyle = 'rgba(20,34,56,.18)'; ctx.beginPath(); ctx.ellipse(2, 16, 15, 6, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#6c4f33'; ctx.fillRect(-3, 5, 6, 11);
+        ctx.fillStyle = lerpHex('#3d7a54', '#1d473d', nf); ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(-16, 8); ctx.lineTo(sway, -18); ctx.lineTo(16, 8); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = lerpHex('#4f9164', '#265c4f', nf);
+        ctx.beginPath(); ctx.moveTo(-12, -2); ctx.lineTo(sway * 1.3, -24); ctx.lineTo(12, -2); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
+      const lampGlow = 0.25 + nf * 0.75;
+      for (const lp of LAMP_POSTS) {
+        const g = ctx.createRadialGradient(lp.x, lp.y - 6, 4, lp.x, lp.y - 6, 46 + nf * 26);
+        g.addColorStop(0, `rgba(255,209,102,${(0.42 * lampGlow).toFixed(2)})`);
+        g.addColorStop(1, 'rgba(255,209,102,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(lp.x, lp.y - 6, 46 + nf * 26, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#142238'; ctx.fillRect(lp.x - 2, lp.y - 12, 4, 16);
+        ctx.fillStyle = '#ffd86b'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.arc(lp.x, lp.y - 14, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
     }
 
     // 20 Shoreline Lanterns mirroring real island mastery!
     for (let i = 0; i < 20; i++) {
-      const lx = 128 + i * 37, ly = 68, lit = isLit(save, island.items[i].id);
+      const lx = 290 + i * 19.5, ly = 58, lit = isLit(save, island.items[i].id);
       if (lit) {
-        ctx.fillStyle = 'rgba(245,181,48,.42)';
-        ctx.beginPath(); ctx.arc(lx, ly, 11 + Math.sin(time * 3 + i) * 1.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(245,181,48,.48)';
+        ctx.beginPath(); ctx.arc(lx, ly, 10 + Math.sin(time * 3 + i) * 1.5, 0, Math.PI * 2); ctx.fill();
       }
       ctx.fillStyle = lit ? '#f5b530' : '#fff'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(lx, ly, 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
 
-    // Sparkling wildflowers
-    for (const f of flowers) {
-      const pulse = 0.75 + Math.sin(time * 3 + f.phase) * 0.25;
-      ctx.fillStyle = f.color;
-      ctx.beginPath(); ctx.arc(f.x, f.y, 4 * pulse, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#142238'; ctx.fillRect(f.x - 1, f.y - 1, 2, 2);
+    // Sparkling wildflowers (only on procedural fallback; painted map already has lush meadow flora)
+    if (!coveBgReady) {
+      for (const f of flowers) {
+        const pulse = 0.75 + Math.sin(time * 3 + f.phase) * 0.25;
+        ctx.fillStyle = f.color;
+        ctx.beginPath(); ctx.arc(f.x, f.y, 4 * pulse, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#142238'; ctx.fillRect(f.x - 1, f.y - 1, 2, 2);
+      }
     }
 
     // Central stateful Lantern Garden
-    ctx.fillStyle = lerpHex('#c8aa74', '#866e48', nf); ctx.strokeStyle = '#5c4322'; ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.roundRect(GARDEN.x - 8, GARDEN.y - 8, GARDEN.w + 16, GARDEN.h + 16, 14); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = nf > 0.5 ? '#fff3d1' : '#142238'; ctx.font = '700 12px -apple-system, sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('LANTERN GARDEN (SPACE)', GARDEN.x + GARDEN.w / 2, GARDEN.y - 16);
+    if (!coveBgReady) {
+      ctx.fillStyle = lerpHex('#c8aa74', '#866e48', nf); ctx.strokeStyle = '#5c4322'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.roundRect(GARDEN.x - 8, GARDEN.y - 8, GARDEN.w + 16, GARDEN.h + 16, 14); ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(20,34,56,.82)';
+    ctx.beginPath(); ctx.roundRect(GARDEN.x + GARDEN.w / 2 - 96, GARDEN.y - 29, 192, 20, 10); ctx.fill();
+    ctx.fillStyle = '#fff3d1'; ctx.font = '700 11px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('LANTERN GARDEN (SPACE)', GARDEN.x + GARDEN.w / 2, GARDEN.y - 19);
     const { nearZone, nearNpc, nearTile } = nearby();
 
     for (const t of state.tiles) {
       const r = tileRect(t.index), cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-      ctx.fillStyle = t.stage === 'empty' ? '#9e7c4d' : '#7b5d35';
-      ctx.strokeStyle = nearTile === t.index ? '#ffd86b' : '#5c4322';
+      ctx.fillStyle = coveBgReady
+        ? (t.stage === 'empty' ? 'rgba(64,42,20,.26)' : 'rgba(54,36,16,.44)')
+        : (t.stage === 'empty' ? '#9e7c4d' : '#7b5d35');
+      ctx.strokeStyle = nearTile === t.index ? '#ffd86b' : coveBgReady ? 'rgba(255,234,190,.42)' : '#5c4322';
       ctx.lineWidth = nearTile === t.index ? 3 : 1.5;
       ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 8); ctx.fill(); ctx.stroke();
       const crop = CROPS.find(c => c.id === t.crop);
@@ -867,43 +917,48 @@ export function openCove(host, island) {
         ctx.strokeStyle = '#ffd86b'; ctx.lineWidth = 3.5; ctx.setLineDash([7, 5]);
         ctx.beginPath(); ctx.arc(0, 0, 58, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
       }
-      if (z.id === 'pier') {
-        ctx.fillStyle = '#9c6f44'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.roundRect(-48, -32, 96, 60, 8); ctx.fill(); ctx.stroke();
-        for (let i = -36; i <= 36; i += 18) { ctx.beginPath(); ctx.moveTo(i, -32); ctx.lineTo(i, 28); ctx.stroke(); }
-        ctx.fillStyle = '#bc2130'; ctx.fillRect(-16, -14, 32, 22); ctx.strokeRect(-16, -14, 32, 22);
-      } else if (z.id === 'lighthouse') {
-        if (state.canFlyBeacon || nf > 0.4) {
-          ctx.fillStyle = `rgba(255,216,107,${(0.24 + (state.canFlyBeacon ? 0.2 : 0)).toFixed(2)})`;
-          ctx.beginPath(); ctx.arc(0, -34, 34 + Math.sin(time * 4) * 5, 0, Math.PI * 2); ctx.fill();
+      if (!coveBgReady) {
+        if (z.id === 'pier') {
+          ctx.fillStyle = '#9c6f44'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.roundRect(-48, -32, 96, 60, 8); ctx.fill(); ctx.stroke();
+          for (let i = -36; i <= 36; i += 18) { ctx.beginPath(); ctx.moveTo(i, -32); ctx.lineTo(i, 28); ctx.stroke(); }
+          ctx.fillStyle = '#bc2130'; ctx.fillRect(-16, -14, 32, 22); ctx.strokeRect(-16, -14, 32, 22);
+        } else if (z.id === 'lighthouse') {
+          if (state.canFlyBeacon || nf > 0.4) {
+            ctx.fillStyle = `rgba(255,216,107,${(0.24 + (state.canFlyBeacon ? 0.2 : 0)).toFixed(2)})`;
+            ctx.beginPath(); ctx.arc(0, -34, 34 + Math.sin(time * 4) * 5, 0, Math.PI * 2); ctx.fill();
+          }
+          ctx.fillStyle = '#fff'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.moveTo(-22, 30); ctx.lineTo(-14, -34); ctx.lineTo(14, -34); ctx.lineTo(22, 30); ctx.closePath(); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#bc2130'; ctx.fillRect(-18, -6, 36, 14);
+          ctx.fillStyle = state.canFlyBeacon ? '#ffd86b' : '#c4deea'; ctx.beginPath(); ctx.arc(0, -38, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        } else if (z.id === 'kettle') {
+          ctx.fillStyle = lerpHex('#fff7e8', '#dfd0b8', nf); ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.roundRect(-42, -20, 84, 50, 8); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#28734a'; ctx.beginPath(); ctx.moveTo(-50, -18); ctx.lineTo(0, -48); ctx.lineTo(50, -18); ctx.closePath(); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = nf > 0.2 ? '#ffd86b' : '#9ed4e6';
+          ctx.fillRect(-28, -4, 16, 16); ctx.strokeRect(-28, -4, 16, 16);
+          ctx.fillRect(12, -4, 16, 16); ctx.strokeRect(12, -4, 16, 16);
+          ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2.5;
+          ctx.beginPath(); ctx.moveTo(18, -38); ctx.quadraticCurveTo(24 + Math.sin(time * 3) * 4, -52, 18, -64); ctx.stroke();
+        } else {
+          ctx.fillStyle = lerpHex('#f8efe0', '#d9c8ae', nf); ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.roundRect(-44, -22, 88, 52, 8); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#b87414'; ctx.beginPath(); ctx.moveTo(-52, -20); ctx.lineTo(0, -48); ctx.lineTo(52, -20); ctx.closePath(); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#ffd86b'; ctx.fillRect(-10, -4, 20, 22); ctx.strokeRect(-10, -4, 20, 22);
+          ctx.fillRect(-32, -2, 13, 13); ctx.strokeRect(-32, -2, 13, 13);
+          ctx.fillRect(19, -2, 13, 13); ctx.strokeRect(19, -2, 13, 13);
         }
-        ctx.fillStyle = '#fff'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.moveTo(-22, 30); ctx.lineTo(-14, -34); ctx.lineTo(14, -34); ctx.lineTo(22, 30); ctx.closePath(); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#bc2130'; ctx.fillRect(-18, -6, 36, 14);
-        ctx.fillStyle = state.canFlyBeacon ? '#ffd86b' : '#c4deea'; ctx.beginPath(); ctx.arc(0, -38, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      } else if (z.id === 'kettle') {
-        ctx.fillStyle = lerpHex('#fff7e8', '#dfd0b8', nf); ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.roundRect(-42, -20, 84, 50, 8); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#28734a'; ctx.beginPath(); ctx.moveTo(-50, -18); ctx.lineTo(0, -48); ctx.lineTo(50, -18); ctx.closePath(); ctx.fill(); ctx.stroke();
-        // Glowing warm cottage windows
-        ctx.fillStyle = nf > 0.2 ? '#ffd86b' : '#9ed4e6';
-        ctx.fillRect(-28, -4, 16, 16); ctx.strokeRect(-28, -4, 16, 16);
-        ctx.fillRect(12, -4, 16, 16); ctx.strokeRect(12, -4, 16, 16);
-        ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.moveTo(18, -38); ctx.quadraticCurveTo(24 + Math.sin(time * 3) * 4, -52, 18, -64); ctx.stroke();
-      } else {
-        ctx.fillStyle = lerpHex('#f8efe0', '#d9c8ae', nf); ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.roundRect(-44, -22, 88, 52, 8); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#b87414'; ctx.beginPath(); ctx.moveTo(-52, -20); ctx.lineTo(0, -48); ctx.lineTo(52, -20); ctx.closePath(); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#ffd86b'; ctx.fillRect(-10, -4, 20, 22); ctx.strokeRect(-10, -4, 20, 22);
-        ctx.fillRect(-32, -2, 13, 13); ctx.strokeRect(-32, -2, 13, 13);
-        ctx.fillRect(19, -2, 13, 13); ctx.strokeRect(19, -2, 13, 13);
+      } else if (z.id === 'lighthouse' && state.canFlyBeacon) {
+        ctx.fillStyle = 'rgba(255,216,107,.35)';
+        ctx.beginPath(); ctx.arc(0, -34, 42 + Math.sin(time * 4) * 7, 0, Math.PI * 2); ctx.fill();
       }
       // Label pill
-      ctx.fillStyle = '#142238';
-      ctx.beginPath(); ctx.roundRect(-64, 34, 128, 22, 11); ctx.fill();
+      ctx.fillStyle = active ? '#bc2130' : 'rgba(20,34,56,.9)';
+      ctx.beginPath(); ctx.roundRect(-66, 48, 132, 22, 11); ctx.fill();
+      ctx.strokeStyle = active ? '#ffd86b' : 'rgba(255,255,255,.22)'; ctx.lineWidth = 1.4; ctx.stroke();
       ctx.fillStyle = '#fff'; ctx.font = '700 11.5px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(z.name, 0, 45);
+      ctx.fillText(z.name, 0, 59);
       ctx.restore();
     }
 
@@ -1153,6 +1208,7 @@ export function openCove(host, island) {
   function leave(next) {
     if (done) return;
     done = true;
+    if (modal) { const m = modal; modal = null; m.close(); }
     cancelAnimationFrame(raf);
     removeEventListener('keydown', onKeyDown);
     removeEventListener('keyup', onKeyUp);

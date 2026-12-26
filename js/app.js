@@ -7,6 +7,7 @@ import { createVoice, hasVoice } from './voice.js';
 import { createSound } from './music.js';
 import { openVoyage, soundSwitches } from './sail.js';
 import { openCove } from './cove.js';
+import { openDuelSetup } from './duel.js';
 import { openRaceSetup } from './race.js';
 import { el, esc, plural, dayName, openSheet, note, SPEAKER, LANTERN } from './dom.js';
 import './install.js';
@@ -24,7 +25,7 @@ let lost = null;
 function keepProgress() { const ok = keep(); if (ok && lost) { lost(); lost = null; } else if (!ok && !lost && canKeep) lost = note('Your lanterns cannot be saved: this device is out of space. Keep this page open and free some space.', { time: 0, actions: [{ label: 'OK' }] }); host.stored = ok; return ok; }
 
 const host = {
-  save, settings, sound, voice, day, keep: keepProgress, stored: canKeep,
+  save, settings, sound, voice, day, keep: keepProgress, keepSettings, stored: canKeep,
   dueCount: () => dueItems(save, ITEMS, day()).length,
   setSound(k, on) { settings[k] = on; keepSettings(); if (k === 'voice') { voice.on = on; if (!on) voice.hush(); } else { sound[k] = on; if (k === 'music' && !on) sound.stop(); } },
   closed(next, { island, review }) { draw(); if (next === 'again') review ? sailReview() : sail(island); else if (next === 'cove') visitCove(island); else $('log').querySelector('button')?.focus({ preventScroll: true }); },
@@ -80,6 +81,7 @@ function openHelp() {
   openSheet(box, { label: 'How to play' });
 }
 $('to-cove').addEventListener('click', () => visitCove(nextIsland()));
+$('to-duel').addEventListener('click', () => openDuelSetup(host));
 $('to-help').addEventListener('click', openHelp);
 $('to-sound').addEventListener('click', () => { const box = el('<div><h2>Sound</h2></div>'); box.append(soundSwitches(host)); openSheet(box, { label: 'Sound' }); });
 $('to-race').addEventListener('click', () => openRaceSetup(host));

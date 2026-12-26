@@ -8,7 +8,7 @@ const dir = (d, ok = () => true) => fs.readdirSync(at(d)).filter(f => !f.startsW
 const swap = (t, re, to) => { if (!re.test(t)) throw new Error('Not found: ' + re); return t.replace(re, (_, a, b) => a + to + b); };
 const voice = dir('voice', f => f.endsWith('.mp3')).map(f => f.slice(6, -4));
 const next = { 'js/voice-index.js': `// Made by build/release.mjs: the recordings in voice/.\nexport const RECORDED = ${JSON.stringify(voice)};\n` };
-const shell = ['index.html', 'app.css', 'manifest.webmanifest', ...dir('js'), ...dir('fonts'), ...dir('icons')];
+const shell = ['index.html', 'app.css', 'manifest.webmanifest', ...dir('js'), ...dir('fonts'), ...dir('icons'), ...dir('art')];
 const ID = /(APP_BUILD = ')[0-9a-f]+(')/, SW_ID = /(const BUILD = ')[0-9a-f]+(')/;
 const sum = (data, n) => crypto.createHash('sha256').update(data).digest('hex').slice(0, n), bytes = f => next[f] || fs.readFileSync(at(f));
 const LIST = name => new RegExp(`(const ${name} = )[\\[{][^\\]}]*[\\]}](;)`), sw = read('sw.js');
