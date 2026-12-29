@@ -1,7 +1,9 @@
 // One voyage: ten gates at sea, then the harbour, where every phrase is typed from memory.
 import { ITEMS } from './words.js';
-import { Voyage, Later, LIFEBUOYS, checkTyped, clean, fill, firstLetters, isLit, litOn, meet, settle } from './rules.js';
+import { Voyage, Later, LIFEBUOYS, shuffle, pickPhrases, checkTyped, clean, fill, firstLetters, isLit, litOn, meet, settle } from './rules.js';
 import { createWorld, CHANNELS } from './world.js';
+import { readShipSpec } from './models3d.js';
+import { newCoveSave } from './cove-rules.js';
 import { hasVoice } from './voice.js';
 import { RECORDED } from './voice-index.js';
 import { el, esc, plural, dayName, openSheet, cover, SPEAKER, LANTERN } from './dom.js';
@@ -29,12 +31,38 @@ export function soundSwitches(host) {
   return box;
 }
 
-export function openVoyage(host, island, items, { review = false } = {}) {
-  const { save, sound, voice, day } = host, voyage = new Voyage(items, save), later = new Later();
+const BOSS_GATES = 6, BOSS_OIL = 5, BOSS_NAME = 'THE FOG LEVIATHAN';
+
+// 29.12.2026 — A boss takes six distinct collocations, even if the normal
+// learning queue supplied five phrases or would repeat an unfamiliar phrase.
+function bossVoyage(items, island, save) {
+  const pool = [...new Map([...items, ...shuffle(island.items)].map(item => [item.id, item])).values()];
+  const voyage = new Voyage(pool.slice(0, BOSS_GATES), save);
+  voyage.queue = voyage.items.map(item => ({ item, kind: 'sentence', tries: 0 }));
+  voyage.total = voyage.queue.length;
+  return voyage;
+}
+
+export function openVoyage(host, island, items, options = {}) {
+  const { save, sound, voice, day } = host, later = new Later();
+  // The chart passes its chosen items. Standalone entries can pass just options.
+  if (!Array.isArray(items)) {
+    options = items || options;
+    items = pickPhrases(save, island.items, day());
+  }
+  const { review = false, mode } = options, bossMode = mode === 'boss';
+  const voyage = bossMode ? bossVoyage(items, island, save) : new Voyage(items, save);
+  let bossHp = bossMode ? 100 : 0, fighting = bossMode;
+  const bossHud = bossMode ? `<div class="boss-hud">
+    <div class="boss-head"><span class="boss-name">${BOSS_NAME}</span>
+      <span class="boss-phase"><span data-boss-phase>Phase 1</span>&nbsp;·&nbsp;<span data-boss-hp>HP 100%</span></span></div>
+    <div class="boss-bar" role="progressbar" aria-label="Leviathan health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i></i></div>
+  </div>` : '';
   const root = el(`<div class="voyage" lang="en">
     <div class="cloud-veil" aria-hidden="true"><i class="cloud-l"></i><i class="cloud-r"></i></div>
     <canvas aria-hidden="true"></canvas>
     <div class="hud"><button type="button" class="round" data-pause aria-label="Pause"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button><div class="course" aria-hidden="true"></div><span class="sail-fever" data-fever aria-live="polite" hidden></span><div class="sail-env" role="group" aria-label="Sea environment"><button type="button" data-weather="clear" aria-pressed="false" title="Weather (R)">Clear</button><button type="button" data-time="auto" title="Time of day (N)">Auto</button><button type="button" data-cam="chase" title="Camera view (C)">Chase</button></div><div class="hull" role="img"></div><output class="points" aria-label="Points">0</output></div>
+    ${bossHud}
     <div class="sail-flash" data-sflash aria-live="polite" hidden></div>
     <section class="card" aria-live="polite"></section>
     <div class="channels" role="group" aria-label="Channels">${[0, 1, 2].map(i => `<button type="button" data-channel="${i}"><kbd>${i + 1}</kbd><span></span></button>`).join('')}</div>
@@ -56,7 +84,7 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   else root.querySelector('.cloud-veil')?.remove();
 
   const lights = i => (i.island === island.id ? i.n - 1 : -1);
-  const world = makeWorld($('canvas'), { island: island.id, lit: island.items.map(i => isLit(save, i.id)), reducedMotion: still.matches }), boat = world.boat;
+  const world = makeWorld($('canvas'), { island: island.id, ship: readShipSpec(host.save), lit: island.items.map(i => isLit(save, i.id)), reducedMotion: still.matches }), boat = world.boat;
   let phase = 'start', gate = null, gateS = 0, chosen = -1, lane = 1, time = 0, since = 0, need = 5, paused = null, raf = 0, last = 0, coinsTaken = 0, done = false, dockFrom = 0, slow = 0, frames = 0, resultLit = [], typedRound = [], fever = false;
   const view = { mode: 'sail', fast: 0 };
   function setFever(on, streak = voyage.streak) {
@@ -65,7 +93,7 @@ export function openVoyage(host, island, items, { review = false } = {}) {
     stage.classList.toggle('is-fever', fever);
     if (feverBadge) {
       feverBadge.hidden = !fever;
-      feverBadge.textContent = fever ? `★ TRADEWIND FEVER ${streak}×` : '';
+      feverBadge.textContent = fever ? (bossMode ? `★ ${streak}×` : `★ TRADEWIND FEVER ${streak}×`) : '';
     }
     if (changed) {
       world.setFever(fever);
@@ -128,6 +156,33 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   world.mood(0, true); sound.start(); sound.energy(0.2);
   renderEnv(); world.setWeather?.(weather, true); world.setTimeMode?.(timeMode, true); world.setCameraView?.(camView, true); sound.rain?.(weather === 'rain');
 
+  if (bossMode) {
+    world.setBoss(true, { hpRatio: 1, name: BOSS_NAME });
+    sound.boss?.(true);
+  }
+  function broadside() {
+    const remaining = Math.max(0, voyage.total - voyage.passed), ratio = remaining / voyage.total;
+    bossHp = Math.round(100 * ratio);
+    world.fireBroadside(0, { crit: remaining === 0 || voyage.streak % 3 === 0 });
+    sound.cannon?.();
+    world.setBoss(true, { hpRatio: ratio, name: BOSS_NAME });
+    if (!remaining) {
+      fighting = false; sound.boss?.(false);
+      const cove = save.cove ||= newCoveSave();
+      cove.oil = (Number(cove.oil) || 0) + BOSS_OIL;
+      cove.bossWins = (Number(cove.bossWins) || 0) + 1;
+    }
+    // Use the game clock so a pause also holds back the impact and HP bar.
+    later.in(still.matches ? 0 : 0.56, () => {
+      $('.boss-bar i').style.width = bossHp + '%';
+      $('.boss-bar').setAttribute('aria-valuenow', String(bossHp));
+      $('[data-boss-hp]').textContent = `HP ${bossHp}%`;
+      $('[data-boss-phase]').textContent = !remaining ? 'Defeated' : remaining > 4 ? 'Phase 1' : remaining > 2 ? 'Phase 2' : 'Phase 3';
+      if (!remaining) {
+        sound.horn(); flashPop(`+${BOSS_OIL} Cove oil`);
+      }
+    });
+  }
   // ---------- the bar at the top ----------
   function hud() {
     $('.points').textContent = voyage.points; const h = $('.hull'); h.setAttribute('aria-label', plural(voyage.hull, 'lifebuoy') + ' left');
@@ -137,9 +192,36 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   function measure() {
     const vv = window.visualViewport, h = vv ? vv.height : innerHeight, top = vv ? vv.offsetTop : 0;
     root.style.setProperty('--top', top + 'px'); root.style.setProperty('--seen', h + 'px'); root.classList.toggle('has-keys', innerHeight - h > 140);
-    const c = card.getBoundingClientRect(), b = channels.getBoundingClientRect(), low = card.classList.contains('is-low');
+    const low = card.classList.contains('is-low');
+    if (bossMode) {
+      card.style.top = '';
+      const hud = $('.boss-hud'), landscape = innerWidth > innerHeight && innerHeight <= 480;
+      const env = $('.sail-env');
+      if (landscape && env.parentElement !== root) root.append(env);
+      if (!landscape && env.parentElement === root) $('.hull').before(env);
+      const small = hud.clientWidth < 345;
+      $('.boss-name').style.fontSize = small ? '0.72rem' : '';
+      $('.boss-phase').style.fontSize = small ? '0.61rem' : '';
+      $('.boss-phase').style.paddingInline = small ? '0.32rem' : '';
+      const sentence = $('.sentence');
+      if (sentence && !hud.hidden) sentence.style.fontSize = h < 700 ? '1rem' : '';
+      if (card.classList.contains('is-result') || low) {
+        card.style.maxHeight = Math.max(140, h - (hud.hidden ? 135 : hud.getBoundingClientRect().bottom + 20)) + 'px';
+        card.style.overflowY = 'auto';
+      } else { card.style.maxHeight = ''; card.style.overflowY = ''; }
+      if (!hud.hidden && !low && !card.hidden) {
+        const bar = hud.getBoundingClientRect(), rect = card.getBoundingClientRect();
+        if (bar.left < rect.right) card.style.top = (bar.bottom + 6) + 'px';
+        // Leave the answers reachable even with a long translation or zoomed text.
+        if (!channels.hidden) {
+          card.style.maxHeight = Math.max(90, channels.getBoundingClientRect().top - card.getBoundingClientRect().top - 12) + 'px';
+          card.style.overflowY = 'auto';
+        }
+      }
+    }
+    const c = card.getBoundingClientRect(), b = channels.getBoundingClientRect();
     if (innerWidth >= 700 && /is-(typing|result|low)/.test(card.className)) return world.setInset(0, 0); // the card stands at the side
-    world.setInset(low ? 0 : clamp(c.bottom - 20, 0, h * 0.7), low ? clamp(innerHeight - c.top, 0, h * 0.7) : (channels.hidden ? 0 : clamp(innerHeight - b.top, 0, h * 0.5)) + Math.max(0, innerHeight - h - top));
+    world.setInset(low ? 0 : clamp(c.bottom + (bossMode ? 4 : -20), 0, h * 0.7), low ? clamp(innerHeight - c.top, 0, h * 0.7) : (channels.hidden ? 0 : clamp(innerHeight - b.top, 0, h * 0.5)) + Math.max(0, innerHeight - h - top));
   }
   const resize = () => { if (!channels.hidden) fitWords(); world.resize(innerWidth, innerHeight, Math.min(2, devicePixelRatio || 1)); measure(); if (paused) step(0); };
   function show(html, cls = '') { card.className = 'card ' + cls; card.innerHTML = html; card.hidden = !html; wire(card); measure(); }
@@ -160,8 +242,10 @@ export function openVoyage(host, island, items, { review = false } = {}) {
     gateS = boat.s + (voyage.passed || voyage.missed.size ? LEG * 0.72 : LEG * 0.82); chosen = -1; phase = 'read'; since = time; lane = 1;
     world.setGate(gateS, gate.options); world.setHarbour(gateS + voyage.queue.length * LEG + 150); world.mood((voyage.passed / Math.max(voyage.total, voyage.passed + voyage.queue.length)) * 3.7);
     need = 2.2 + [gate.text, ...gate.options].join(' ').split(' ').length * 0.24;
+    if (bossMode) need *= 0.8;
     const again = gate.tries ? '<p class="again">This one is back. Get it right and the hull is repaired.</p>' : '';
-    const first = !save.voyages && !voyage.passed && !voyage.missed.size && gate.kind === 'sentence' ? '<p class="again">Tap a channel to try its phrase. Tap it again to sail through.</p>' : '';
+    const first = !save.voyages && !voyage.passed && !voyage.missed.size && gate.kind === 'sentence'
+      ? (bossMode ? '<p class="again">Tap to try. Tap again to fire.</p>' : '<p class="again">Tap a channel to try its phrase. Tap it again to sail through.</p>') : '';
     show(gate.kind === 'sentence' ? `<p class="sentence">${esc(gate.text).replace('___', '<span class="gap"></span>')}</p>${again || first}<div class="aids">${turkish(gate.item)}</div>`
       : `<p class="ask">Which form is correct?</p><p class="sentence"><span class="gap"></span></p><p class="means">${esc(gate.item.def)}</p>${again}<div class="aids">${turkish(gate.item)}</div>`, gate.kind === 'form' ? 'is-form' : '');
     buttons.forEach((b, i) => { b.className = ''; b.disabled = false; b.lastElementChild.textContent = gate.options[i]; b.setAttribute('aria-pressed', 'false'); }); channels.hidden = false; fitWords(); hud(); measure();
@@ -180,6 +264,7 @@ export function openVoyage(host, island, items, { review = false } = {}) {
     buttons.forEach((b, i) => { b.classList.toggle('is-right', i === g.right); b.classList.toggle('is-wrong', i === chosen && !res.right); });
     const whole = g.kind === 'sentence' ? fill(g.item.s, g.item.p) : g.item.p;
     if (res.right) {
+      if (bossMode) broadside();
       const wasFever = fever, feverActive = res.streak >= 5, feverIgnite = feverActive && !wasFever;
       if (feverActive) setFever(true, res.streak);
       meet(save, g.item.id, day()); host.keep(); phase = 'open'; since = time; sound.right(voyage.streak); boat.wantBelly = feverActive ? 1.28 : 1.2; boat.speed = Math.max(boat.speed, feverActive ? 32.5 : voyage.streak >= 3 ? 31 : 28.5); sound.energy(feverActive || voyage.streak >= 3 ? 1 : 0.7); world.sparkle(boat.x, 3, -boat.s - 3, '#ffd76a', feverActive ? 40 : voyage.streak >= 3 ? 34 : 26, feverActive ? 7.2 : voyage.streak >= 3 ? 6.8 : 6);
@@ -209,11 +294,12 @@ export function openVoyage(host, island, items, { review = false } = {}) {
       const list = []; let at = lane; for (let i = 0; i < 5; i++) { if (i === 1 || i === 3) at = clamp(at + (at === 1 ? (voyage.passed + i) % 2 ? 1 : -1 : at === 0 ? 1 : -1), 0, 2); list.push({ x: CHANNELS[at], s: gateS + 20 + i * 8 }); } world.setCoins(list);
     } else {
       setFever(false);
-      phase = 'aground'; since = time; world.raiseReef(chosen, gateS + 6.2); later.in(0.18, () => { sound.crash(); world.shake(1.1); world.splash(boat.x, boat.s + 2, 42, 6.5); world.setDamage(LIFEBUOYS - voyage.hull); world.splinter(boat.x, boat.s + 0.4); }); sound.energy(0.04); boat.wantBelly = 0.1;
+      if (bossMode) world.bossStrike();
+      phase = 'aground'; since = time; world.raiseReef(chosen, gateS + 6.2); later.in(0.18, () => { sound.crash(); if (!bossMode) world.shake(1.1); world.splash(boat.x, boat.s + 2, 42, 6.5); world.setDamage(LIFEBUOYS - voyage.hull); world.splinter(boat.x, boat.s + 0.4); }); sound.energy(0.04); boat.wantBelly = 0.1;
       const known = meaningOf.get(bare(res.chosen)), pick = esc(res.chosen);
       const why = g.kind === 'form' ? `We do not say <s>${pick}</s>.` : known ? `<b>${pick[0].toUpperCase() + pick.slice(1)}</b> means “${esc(known)}”.` : `<s>${pick}</s> does not fit here.`;
       later.in(0.95, () => { channels.hidden = true;
-        show(`<h2>Aground</h2><p class="why">${why}</p><p class="answer">${esc(g.item.p)}</p><p class="means">${esc(g.item.def)}</p>${g.kind === 'sentence' ? `<p class="whole">${esc(fill(g.item.s, '{'))}</p>`.replace('{', `<b>${esc(g.item.p)}</b>`) : ''}<div class="aids">${listen(whole)}${turkish(g.item)}</div>${res.towed ? '<p class="again">That was your last lifebuoy, so a tug takes you to the harbour.</p>' : ''}<button type="button" class="main" data-off data-first>${res.towed ? 'Go to the harbour' : 'Sail on'}</button>`, 'is-low is-wrong');
+        show(`<h2>${bossMode ? 'Tentacle strike!' : 'Aground'}</h2><p class="why">${why}</p><p class="answer">${esc(g.item.p)}</p><p class="means">${esc(g.item.def)}</p>${g.kind === 'sentence' ? `<p class="whole">${esc(fill(g.item.s, '{'))}</p>`.replace('{', `<b>${esc(g.item.p)}</b>`) : ''}<div class="aids">${listen(whole)}${turkish(g.item)}</div>${res.towed ? '<p class="again">That was your last lifebuoy, so a tug takes you to the harbour.</p>' : ''}<button type="button" class="main" data-off data-first>${res.towed ? 'Go to the harbour' : 'Sail on'}</button>`, 'is-low is-wrong');
         $('[data-off]').addEventListener('click', pushOff); $('[data-off]').focus({ preventScroll: true }); voice.say(whole); });
     }
     hud();
@@ -221,7 +307,15 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   function pushOff() { if (phase !== 'aground' || paused) return; voice.hush(); world.sinkReef(); world.setCoins([]); sound.sail(); boat.wantBelly = 0.9; lane = lane === 1 ? (voyage.passed % 2 ? 0 : 2) : 1; show(''); phase = 'open'; since = time - 1.6; if (voyage.towed) { phase = 'open'; world.setHarbour(boat.s + 230); } }
 
   function arrive() {
-    phase = 'arrive'; channels.hidden = true; gate = null; hud(); show(`<p class="ask">${esc(island.name)}</p><p class="sentence">Land ahead.</p>`, 'is-brief'); sound.horn(); sound.energy(0.7); world.mood(4); world.setHarbour(boat.s + 165); dockFrom = boat.s;
+    phase = 'arrive'; channels.hidden = true; gate = null; hud();
+    if (bossMode) {
+      fighting = false; sound.boss?.(false); world.setBoss(false); $('.boss-hud').hidden = true;
+      show(bossHp === 0
+        ? `<h2>Boss Conquered!</h2><p class="means">Six hits cleared the fog. You earned ${BOSS_OIL} Cove oil. Recall the phrases in the harbour to light their lanterns.</p>`
+        : '<h2>The Leviathan escaped</h2><p class="means">Practise the phrases in the harbour and try the crossing again.</p>', 'is-brief');
+    } else show(`<p class="ask">${esc(island.name)}</p><p class="sentence">Land ahead.</p>`, 'is-brief');
+    if (!bossMode || bossHp > 0) sound.horn();
+    sound.energy(0.7); world.mood(4); world.setHarbour(boat.s + 165); dockFrom = boat.s;
   }
 
   // ---------- in the harbour ----------
@@ -266,13 +360,13 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   function finish() {
     phase = 'done'; const lit = litOn(save, island), all = lit === 20 && resultLit.some(i => i.island === island.id), tomorrow = voyage.harbour.filter(i => !isLit(save, i.id)); save.voyages++; if (!save.days.includes(day())) save.days = [...save.days, day()].slice(-400); save.here = island.id; host.keep();
     sound.energy(all ? 1 : 0.6); if (all) { sound.horn(); let n = 0; const party = () => { if (n++ > 9) return; later.in(0.42, party); world.sparkle((Math.random() - 0.5) * 30, 13 + Math.random() * 7, -world.harbour + 6, ['#ffd76a', '#f79aa1', '#9fe3ff'][n % 3], 46, 8, 0.9, 5); }; party(); }
-    const title = all ? `${esc(island.name)} is yours` : resultLit.length ? `${plural(resultLit.length, 'new lantern')}` : 'Safe in the harbour';
+    const title = bossMode ? (bossHp === 0 ? 'Boss Conquered!' : 'Back from the storm') : all ? `${esc(island.name)} is yours` : resultLit.length ? `${plural(resultLit.length, 'new lantern')}` : 'Safe in the harbour';
     const soon = voyage.harbour.map(i => save.words[i.id].due).filter(Boolean).sort()[0], next = soon ? dayName(soon, day()) : '';
-    const more = review ? host.dueCount() : 20 - lit;
-    show(`<h2>${title}</h2><p class="means">${review ? '' : `${lit} of 20 lanterns ${lit === 1 ? 'shines' : 'shine'} on ${esc(island.name)}. `}${voyage.points} points${coinsTaken ? `, ${plural(coinsTaken, 'coin')}` : ''}.</p>
+    const more = bossMode || (review ? host.dueCount() : 20 - lit);
+    show(`<h2>${title}</h2>${bossMode && bossHp === 0 ? `<p class="again">Fog Leviathan defeated · +${BOSS_OIL} Cove oil</p>` : ''}<p class="means">${review ? '' : `${lit} of 20 lanterns ${lit === 1 ? 'shines' : 'shine'} on ${esc(island.name)}. `}${voyage.points} points${coinsTaken ? `, ${plural(coinsTaken, 'coin')}` : ''}.</p>
       <ul class="caught">${voyage.harbour.map(i => `<li>${LANTERN(isLit(save, i.id))}<span>${esc(i.p)}</span>${hasVoice(i.p) ? `<button type="button" class="quiet" data-say="${esc(i.p)}" aria-label="Listen to ${esc(i.p)}">${SPEAKER}</button>` : ''}</li>`).join('')}</ul>
       <p class="again">${!tomorrow.length ? (!next ? 'You know these phrases by heart.' : next === 'tomorrow' ? 'Type these phrases again tomorrow and they will stay with you.' : `They come back for review ${next}.`) : tomorrow.length === voyage.harbour.length ? 'These lanterns wait for you tomorrow.' : 'Come back tomorrow: type the phrases again and light the dark lanterns.'}</p>
-      <div class="row"><button type="button" class="main" data-first data-more>${review ? (more ? 'Review more' : 'Back to the chart') : more ? 'Next five phrases' : 'Back to the chart'}</button><button type="button" class="plain" data-cove>Explore cove</button>${more ? '<button type="button" class="plain" data-home>Back to the chart</button>' : ''}</div>`, 'is-result');
+      <div class="row"><button type="button" class="main" data-first data-more>${bossMode ? 'Battle again' : review ? (more ? 'Review more' : 'Back to the chart') : more ? 'Next five phrases' : 'Back to the chart'}</button><button type="button" class="plain" data-cove>Explore cove</button>${more ? '<button type="button" class="plain" data-home>Back to the chart</button>' : ''}</div>`, 'is-result');
     $('[data-more]').addEventListener('click', () => close(more ? 'again' : 'home')); $('[data-cove]').addEventListener('click', () => close('cove')); $('[data-home]')?.addEventListener('click', () => close('home')); $('[data-more]').focus({ preventScroll: true });
   }
 
@@ -303,9 +397,9 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   }
   // ---------- pause, keys and touch ----------
   function pause() {
-    if (paused || done) return; voice.hush(); sound.rain?.(false); sound.stop();
+    if (paused || done) return; voice.hush(); if (bossMode) sound.boss?.(false); sound.rain?.(false); sound.stop();
     const box = el(`<div><h2>Paused</h2><p class="means">${host.stored ? 'Phrases you have typed are saved.' : 'This device is not saving your lanterns.'}</p></div>`); box.append(soundSwitches(host), el('<div class="row"><button type="button" class="main" data-first data-on>Sail on</button><button type="button" class="plain" data-leave>Leave the voyage</button></div>'));
-    let leave = false; paused = openSheet(box, { label: 'Paused', onClose: () => { paused = null; if (leave) close('home'); else { sound.start(); if (fever) sound.fever?.(true); sound.rain?.(weather === 'rain'); } } });
+    let leave = false; paused = openSheet(box, { label: 'Paused', onClose: () => { paused = null; if (leave) close('home'); else { sound.start(); if (fighting) sound.boss?.(true); if (fever) sound.fever?.(true); sound.rain?.(weather === 'rain'); } } });
     box.querySelector('[data-on]').addEventListener('click', () => paused.close()); box.querySelector('[data-leave]').addEventListener('click', () => { leave = true; paused.close(); });
   }
   const steer = d => { if (phase === 'open') lane = clamp(lane + d, 0, 2); else if (phase === 'read') { const n = chosen < 0 ? (d < 0 ? 0 : 2) : clamp(chosen + d, 0, 2); if (n !== chosen) choose(n); } };
@@ -337,9 +431,9 @@ export function openVoyage(host, island, items, { review = false } = {}) {
   addEventListener('keydown', keys); addEventListener('resize', resize); document.addEventListener('visibilitychange', hidden); if (window.visualViewport) { visualViewport.addEventListener('resize', measure); visualViewport.addEventListener('scroll', measure); }
 
   function close(next) {
-    if (done) return; done = true; cancelAnimationFrame(raf); setFever(false); voice.hush(); sound.rain?.(false); sound.stop(); removeEventListener('keydown', keys); removeEventListener('resize', resize); document.removeEventListener('visibilitychange', hidden); if (window.visualViewport) { visualViewport.removeEventListener('resize', measure); visualViewport.removeEventListener('scroll', measure); }
-    world.dispose(); root.remove(); stage.hidden = true; document.body.classList.remove('at-sea'); cover(); delete window.__voyage; save.here = island.id; host.keep(); host.closed(next, { island, review });
+    if (done) return; done = true; cancelAnimationFrame(raf); setFever(false); voice.hush(); if (bossMode) sound.boss?.(false); sound.rain?.(false); sound.stop(); removeEventListener('keydown', keys); removeEventListener('resize', resize); document.removeEventListener('visibilitychange', hidden); if (window.visualViewport) { visualViewport.removeEventListener('resize', measure); visualViewport.removeEventListener('scroll', measure); }
+    world.dispose(); root.remove(); stage.hidden = true; document.body.classList.remove('at-sea'); cover(); delete window.__voyage; save.here = island.id; host.keep(); host.closed(next, { island, review, mode });
   }
   resize(); nextGate(); last = performance.now(); raf = requestAnimationFrame(loop);
-  window.__voyage = { voyage, world, step, choose, go, pushOff, close, setWeather, setTimeMode, setCameraView, get weather() { return weather; }, get timeMode() { return timeMode; }, get camView() { return camView; }, get phase() { return phase; }, get gate() { return gate; }, get typing() { return current; }, get time() { return time; }, get fever() { return fever; } }; // for tests
+  window.__voyage = { voyage, world, bossMode, get bossHp() { return bossHp; }, step, choose, go, pushOff, close, setWeather, setTimeMode, setCameraView, get weather() { return weather; }, get timeMode() { return timeMode; }, get camView() { return camView; }, get phase() { return phase; }, get gate() { return gate; }, get typing() { return current; }, get time() { return time; }, get fever() { return fever; } }; // for tests
 }

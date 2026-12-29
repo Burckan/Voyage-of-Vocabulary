@@ -57,6 +57,7 @@ function makeKit(ctx) {
 }
 export function createSound(getContext) {
   let ctx = null, kit = null, kitFor = null, out = null, dry = null, wet = null, fxOut = null, sea = null, timer = null, step = 0, next = 0, level = 0, target = 0.25, quiet = 1, singing = false, feverOn = false, feverMix = 0;
+  let bossOn = false, strings = null;
   let rainOn = false, rainBus = null, rainBed = null, rainLfo = null, rainTimer = null;
   const RAIN_VOL = 0.042;
   const state = { music: true, effects: true };
@@ -173,10 +174,37 @@ export function createSound(getContext) {
     end.connect(dry); const e = ctx.createGain(); e.gain.value = 0.55; end.connect(e); e.connect(wet);
     o.start(start); o.stop(start + length + 0.03);
   }
+  // 29.12.2026 — Bowed bass shares the six-eight clock and the voice ducking
+  // bus. A short release silences even notes already scheduled by tick().
+  function boss(on) {
+    bossOn = !!on;
+    if (!bossOn && strings) {
+      const bus = strings;
+      strings = null;
+      bus.gain.setTargetAtTime(0, ctx.currentTime, 0.025);
+      setTimeout(() => bus.disconnect(), 180);
+    }
+  }
+  function lowStrings(n, at, strong) {
+    if (!strings) { strings = ctx.createGain(); strings.connect(dry); }
+    const f = ctx.createBiquadFilter(), g = ctx.createGain(), amplitude = strong ? 0.035 : 0.024;
+    f.type = 'lowpass'; f.Q.value = 0.56;
+    f.frequency.setValueAtTime(280, at); f.frequency.linearRampToValueAtTime(590, at + 0.11);
+    f.frequency.exponentialRampToValueAtTime(200, at + 0.49);
+    g.gain.setValueAtTime(0.0001, at); g.gain.linearRampToValueAtTime(amplitude, at + 0.085);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.58);
+    f.connect(g); g.connect(strings);
+    for (const cents of [-4, 5]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth'; o.frequency.value = hz(n - 12); o.detune.value = cents;
+      o.connect(f); o.start(at); o.stop(at + 0.61);
+    }
+  }
   function beat(t) { // one eighth note
     const h = step % 6;
     if (h === 0) { if (!singing && target > 0.52) { singing = true; step = Math.ceil(step / 48) * 48; } else if (singing && (target < 0.1 || (target <= 0.52 && step % 12 === 0))) singing = false; }
     const bars = Math.floor(step / 6), bar = BARS[bars % BARS.length], chord = bar.chord, touch = () => 0.9 + Math.random() * 0.2, human = () => t + Math.random() * 0.008;
+    if (bossOn && state.music && (h === 0 || h === 3)) lowStrings(chord[0], t, h === 0);
     if (level > 0.34 || THIN[h]) play(kit.cittern[chord[PICK[bars % 2][h]]], human(), (0.11 + level * 0.07) * ACCENT[h] * touch(), -0.3);
     if (h === 0) play(kit.bass[chord[0]], t, 0.25 + level * 0.08, 0, 0.08); else if (h === 3 && level > 0.35) play(kit.bass[chord[0] + 7], t, 0.14 + level * 0.06, 0, 0.08);
     if (h === 0 && level > 0.55) for (const n of chord.slice(1, 4)) reed(n, t, EIGHTH * 5.6, 0.007 + level * 0.005, -0.1);
@@ -223,7 +251,8 @@ export function createSound(getContext) {
       sea = ctx.createBufferSource(); sea.buffer = kit.sea; sea.loop = true; const g = ctx.createGain(), swell = ctx.createOscillator(), depth = ctx.createGain(); g.gain.value = 0.17; swell.frequency.value = 0.13; depth.gain.value = 0.08; swell.connect(depth); depth.connect(g.gain); sea.connect(g); g.connect(out); sea.start(); swell.start(); sea.swell = swell;
       next = ctx.currentTime + 0.15; step = 0; singing = false; level = 0; feverMix = 0; timer = setInterval(tick, 60);
     },
-    stop() { clearInterval(timer); timer = null; feverOn = false; feverMix = 0; stopRain(false); if (out) { const o = out, w = sea; out = null; o.gain.cancelScheduledValues(ctx.currentTime); o.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(() => { try { w.stop(); w.swell.stop(); } catch (_) {} o.disconnect(); }, 1100); } },
+    boss,
+    stop() { boss(false); clearInterval(timer); timer = null; feverOn = false; feverMix = 0; stopRain(false); if (out) { const o = out, w = sea; out = null; o.gain.cancelScheduledValues(ctx.currentTime); o.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(() => { try { w.stop(); w.swell.stop(); } catch (_) {} o.disconnect(); }, 1100); } },
     rain(on) {
       rainOn = !!on;
       if (rainOn) syncRain();
@@ -236,6 +265,15 @@ export function createSound(getContext) {
     sail: effect(() => { wash(0, 0.7, 0.9, 300, 1300); }),
     right: effect(n => { const base = 67 + Math.min(5, Math.max(0, n || 0)); [0, 4, 7, 12].forEach((k, i) => warmPing(hz(base + k), i * 0.068, 0.38, 0.072 - i * 0.005, { cutoff: 2600 })); }),
     repair: effect(() => { [[67, 0.36, 0.064], [71, 0.42, 0.066], [74, 0.48, 0.068], [79, 0.72, 0.072]].forEach(([m, len, vol], i) => warmPing(hz(m), i * 0.075, len, vol, { cutoff: 3100 })); ping(hz(91), 0.225, 0.52, 0.022, 'sine'); }),
+    cannon: effect(() => {
+      thump(0, 0.6);
+      wash(0, 0.19, 1.05, 2350, 270, 0.56);
+      ping(128, 0, 0.71, 0.32, 'sine', 0.31);
+      wash(0.035, 1.24, 0.84, 460, 78, 1.15);
+      warmPing(582, 0.047, 0.48, 0.049, { type: 'sawtooth', slide: 0.96, cutoff: 1760, attack: 0.006 });
+      ping(1174, 0.09, 0.65, 0.034, 'triangle', 0.991);
+      thump(0.56, 0.35);
+    }),
     crash: effect(() => { thump(0, 0.5); thump(0.09, 0.28); wash(0.02, 1.1, 0.8, 900, 260); ping(110, 0, 0.35, 0.08, 'sawtooth', 0.6); }),
     coin: effect(n => { const idx = Math.min(5, Math.max(0, n || 0)), f = hz(79 + [0, 2, 4, 7, 9, 12][idx]); ping(f, 0, 0.24, 0.064, 'sine'); ping(f * 2, 0.028, 0.16 + idx * 0.015, 0.022 + idx * 0.002, 'sine'); }),
     lantern: effect(n => { [0, 7, 12, 16].forEach((k, i) => ping(hz(67 + [0, 2, 4, 5, 7][n % 5] + k), i * 0.05, 1.1 - i * 0.12, 0.075, 'sine')); }),

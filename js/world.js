@@ -1,6 +1,7 @@
 // The 3D world: sea, boat, gates and islands. Everything is drawn from code, there are no model or picture files.
 // The boat sails towards -z. `s` is the distance sailed, `x` the distance to the right of the middle channel.
 import * as T from './three.js';
+import { buildCustomShip, buildIslandLandmark3D, buildLighthouseBeam, buildStormLeviathan } from './models3d.js';
 
 export const CHANNELS = [-5.4, 0, 5.4];
 export const TEAM_COLORS = ['#d8343f', '#2f7fd0', '#f0b429', '#2c9a62'];
@@ -37,7 +38,7 @@ const GEO = {
   box: new T.BoxGeometry(1, 1, 1), cyl: new T.CylinderGeometry(1, 1, 1, 8), cyl6: new T.CylinderGeometry(0.75, 1, 1, 6), cone: new T.ConeGeometry(1, 1, 7),
   pyr: new T.ConeGeometry(1, 1, 4), ball: new T.IcosahedronGeometry(1, 1), rock: new T.IcosahedronGeometry(1, 0), dome: new T.SphereGeometry(1, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2), ring: new T.TorusGeometry(1, 0.28, 6, 12),
 };
-const SHARED_GEOS = new Set(Object.values(GEO));
+
 const POLE_X = [-8.1, -2.7, 2.7, 8.1];
 class Kit {
   constructor() { this.p = []; this.c = []; this.g = []; this.m = new T.Matrix4(); this.q = new T.Quaternion(); this.e = new T.Euler(); this.v = new T.Vector3(); this.k = new T.Vector3(); }
@@ -91,12 +92,13 @@ const skyMaterial = () => new T.ShaderMaterial({
 });
 const SHORES = 7, HULLS = 4;
 const waterMaterial = () => new T.ShaderMaterial({
-  uniforms: { uTime: { value: 0 }, uDeep: { value: new T.Color() }, uShallow: { value: new T.Color() }, uFog: { value: new T.Color() }, uSkyLow: { value: new T.Color() }, uSkyTop: { value: new T.Color() }, uSun: { value: new T.Color() }, uDir: { value: new T.Vector3() },
+  transparent: true,
+  uniforms: { uManta: { value: new T.Vector3() }, uTime: { value: 0 }, uDeep: { value: new T.Color() }, uShallow: { value: new T.Color() }, uFog: { value: new T.Color() }, uSkyLow: { value: new T.Color() }, uSkyTop: { value: new T.Color() }, uSun: { value: new T.Color() }, uDir: { value: new T.Vector3() },
     uFar: { value: new T.Vector3(70, 260, 0) }, uShore: { value: Array.from({ length: SHORES }, () => new T.Vector3(0, 0, -1)) }, uHull: { value: Array.from({ length: HULLS }, () => new T.Vector3(0, 0, -1)) }, uWake: { value: new Float32Array(HULLS) }, uSurge: { value: 0 }, uFever: { value: 0 }, uRain: { value: 0 }, uNight: { value: 0 }, uLightning: { value: 0 } },
   vertexShader: `uniform float uTime; varying vec3 vW;
     float wave(vec2 p){ return 0.34*sin(p.x*0.22+p.y*0.13+uTime*0.9) + 0.2*sin(-p.x*0.16+p.y*0.31+uTime*1.25) + 0.11*sin(p.x*0.53-p.y*0.41+uTime*1.9); }
     void main(){ vec4 w = modelMatrix * vec4(position, 1.0); w.y += wave(w.xz); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-  fragmentShader: `precision highp float; varying vec3 vW; uniform float uTime, uSurge, uFever, uRain, uNight, uLightning; uniform vec3 uDeep, uShallow, uFog, uSkyLow, uSkyTop, uSun, uDir, uFar; uniform vec3 uShore[${SHORES}]; uniform vec3 uHull[${HULLS}]; uniform float uWake[${HULLS}];
+  fragmentShader: `precision highp float; varying vec3 vW; uniform float uTime, uSurge, uFever, uRain, uNight, uLightning; uniform vec3 uManta, uDeep, uShallow, uFog, uSkyLow, uSkyTop, uSun, uDir, uFar; uniform vec3 uShore[${SHORES}]; uniform vec3 uHull[${HULLS}]; uniform float uWake[${HULLS}];
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
     void main(){
@@ -152,7 +154,8 @@ const waterMaterial = () => new T.ShaderMaterial({
       c = mix(c, foamCol, clamp(foam, 0.0, 1.0) * 0.85);
       c += vec3(1.0, 0.84, 0.38) * wakeFoam * uFever * (0.22 + 0.14 * sin(vW.x * 2.1 + vW.z * 1.6 - uTime * 5.2));
       c = mix(c, uFog, smoothstep(uFar.x, uFar.y, dist));
-      gl_FragColor = vec4(c, 1.0);
+      float shadow = 1.0 - smoothstep(3.0, 7.0, length(vW.xz - uManta.xz));
+      gl_FragColor = vec4(c, 1.0 - 0.42 * shadow);
       #include <colorspace_fragment>
     }`,
 });
@@ -210,12 +213,9 @@ function tick(x, cx, cy, k, color = PEN) { // the teacher's red tick, which is a
   x.save(); x.translate(cx, cy); x.scale(k, k); x.strokeStyle = color; x.lineCap = 'round'; x.lineJoin = 'round'; x.lineWidth = 15;
   x.beginPath(); x.moveTo(-46, -6); x.quadraticCurveTo(-28, 14, -14, 46); x.quadraticCurveTo(10, -18, 56, -56); x.stroke(); x.restore();
 }
-function drawSail(tex, { color = '#f6f1e2', label = '', damage = 0 } = {}) {
-  const { c, x, t } = tex, W = c.width, H = c.height;
-  x.fillStyle = color; x.fillRect(0, 0, W, H);
-  x.strokeStyle = 'rgba(25,33,43,.10)'; x.lineWidth = 2; for (let i = 1; i < 6; i++) { x.beginPath(); x.moveTo((W * i) / 6, 0); x.lineTo((W * i) / 6, H); x.stroke(); }
-  if (label) { x.fillStyle = '#fff'; x.font = `${H * 0.62}px "Young Serif", Georgia, serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(label, W / 2, H * 0.53); }
-  else tick(x, W / 2 - 4, H / 2 + 4, 1.35);
+function markDamage(map, original, damage) {
+  const x = map.image.getContext('2d'), W = 256, H = 256;
+  x.putImageData(original, 0, 0);
   // Progressive pirate-battle sail wear (mends cleanly when the hull is repaired)
   if (damage >= 1) {
     x.save();
@@ -231,7 +231,7 @@ function drawSail(tex, { color = '#f6f1e2', label = '', damage = 0 } = {}) {
     }
     x.restore();
   }
-  t.needsUpdate = true;
+  map.needsUpdate = true;
 }
 function drawBanner(tex, text, mark) { // mark: undefined, 'tick' or 'strike'
   const { c, x, t } = tex, W = c.width, H = c.height;
@@ -252,29 +252,6 @@ function drawBanner(tex, text, mark) { // mark: undefined, 'tick' or 'strike'
 }
 
 // ---------- the boat ----------
-function hullGeometry(stripe) {
-  const k = new Kit(), st = [[-2.7, 0.05, 1.3], [-1.75, 0.6, 1.06], [-0.4, 0.95, 0.9], [0.9, 0.95, 0.88], [2.05, 0.7, 1.02]];
-  const row = ([z, w, top]) => [[w, top, z], [w * 0.99, top - 0.26, z], [w * 0.84, 0.18, z], [0, -0.4, z * 0.9]];
-  const cols = [rgb(stripe), rgb('#f7f5ee'), rgb('#1f3350')];
-  for (let i = 0; i < st.length - 1; i++) {
-    const a = row(st[i]), b = row(st[i + 1]);
-    for (let j = 0; j < 3; j++) { const m = p => [-p[0], p[1], p[2]]; k.quad(a[j], b[j], b[j + 1], a[j + 1], cols[j]); k.quad(m(b[j]), m(a[j]), m(a[j + 1]), m(b[j + 1]), cols[j]); }
-    const d = ([z, w, top], s) => [s * w * 0.93, top - 0.2, z]; k.quad(d(st[i], -1), d(st[i + 1], -1), d(st[i + 1], 1), d(st[i], 1), mul(rgb('#b98a56'), i % 2 ? 1 : 0.92));
-  }
-  const e = row(st[4]), m = p => [-p[0], p[1], p[2]]; for (let j = 0; j < 3; j++) k.quad(m(e[j]), m(e[j + 1]), e[j + 1], e[j], cols[j]);
-  const wood = '#7a5232';
-  k.put('cyl', wood, [0, 2.9, -0.55], [0.085, 4.6, 0.085]).put('cyl', wood, [0, 4.72, -0.55], [0.06, 3.7, 0.06], [0, 0, Math.PI / 2]).put('cyl', wood, [0, 1.6, -3.0], [0.05, 1.5, 0.05], [-1.15, 0, 0]);
-  k.put('box', wood, [0, 0.86, 1.25], [1.4, 0.1, 0.34]).put('box', '#8f6238', [0, 0.86, 0.1], [1.6, 0.1, 0.3]);
-  k.put('cyl', '#33415a', [0.62, 1.42, 1.95], [0.035, 0.9, 0.035]).put('box', '#ffe2a0', [0.62, 1.98, 1.95], [0.2, 0.26, 0.2], [0, 0, 0], [2.4, 1.5, 0.6]).put('pyr', '#33415a', [0.62, 2.18, 1.95], [0.2, 0.14, 0.2], [0, Math.PI / 4, 0]);
-  return k.build();
-}
-function sailorGeometry() {
-  const k = new Kit();
-  k.put('cyl6', '#22406b', [0, 0.42, 0], [0.25, 0.7, 0.21]).put('ball', '#e9b48d', [0, 1.0, 0], 0.23).put('ring', PEN, [0, 0.79, 0], [0.17, 0.17, 0.2], [Math.PI / 2, 0, 0]);
-  k.put('cyl', '#f7f5ee', [0, 1.17, 0], [0.24, 0.13, 0.24]).put('cyl', '#22406b', [0, 1.1, -0.1], [0.22, 0.04, 0.24]);
-  k.put('cyl', '#22406b', [0.26, 0.55, -0.12], [0.07, 0.46, 0.07], [-0.7, 0, 0.35]).put('cyl', '#22406b', [-0.26, 0.55, -0.12], [0.07, 0.46, 0.07], [-0.7, 0, -0.35]);
-  return k.build();
-}
 function breachGeometry(side) {
   const k = new Kit();
   const s = side;
@@ -283,40 +260,31 @@ function breachGeometry(side) {
   k.put('box', '#4a2f1a', [s * 0.99, 0.52, side > 0 ? -0.14 : 0.24], [0.07, 0.08, 0.42], [-0.25, -s * 0.24, -0.15]);
   return k.build();
 }
-const SU = 9, SV = 7;
-function buildBoat(mat, team) {
-  const root = new T.Group(), body = new T.Group(); root.add(body);
-  body.add(new T.Mesh(hullGeometry(team ? team.color : PEN), mat));
+// 29.12.2026 — Preserve race physics and damage overlays while the shipyard
+// model owns the rig, steering, captain and sail art.
+function buildBoat(mat, team, spec, reducedMotion) {
+  const model = buildCustomShip(T, spec, { teamColor: team?.color, teamLabel: team?.label });
+  const root = new T.Group(), body = model.group; root.add(body);
   const scar1 = new T.Mesh(breachGeometry(1), mat), scar2 = new T.Mesh(breachGeometry(-1), mat);
   scar1.visible = scar2.visible = false;
   body.add(scar1, scar2);
-  const man = new T.Mesh(sailorGeometry(), mat); man.position.set(-0.05, 0.72, 1.5); body.add(man);
-  const g = new T.PlaneGeometry(1, 1, SU - 1, SV - 1), tex = canvasTexture(256, 256);
-  drawSail(tex, team ? { color: team.color, label: team.label } : {});
-  const sail = new T.Mesh(g, new T.MeshLambertMaterial({ map: tex.t, side: T.DoubleSide, emissive: '#ffffff', emissiveMap: tex.t, emissiveIntensity: 0.28 })); body.add(sail);
-  const flagG = new T.PlaneGeometry(1.1, 0.34, 5, 1), flag = new T.Mesh(flagG, new T.MeshLambertMaterial({ color: team ? team.color : PEN, side: T.DoubleSide, emissive: team ? team.color : PEN, emissiveIntensity: 0.25 })); flag.position.set(0, 5.25, -0.55); body.add(flag);
-  const mastLamp = new T.Mesh(GEO.ball, new T.MeshBasicMaterial({ color: '#b58d46' })); mastLamp.position.set(0, 4.92, -0.55); mastLamp.scale.set(0.17, 0.17, 0.17); body.add(mastLamp);
-  const sternLamp = new T.Mesh(GEO.box, new T.MeshBasicMaterial({ color: '#ffe69e', transparent: true, opacity: 0 })); sternLamp.position.set(0.62, 1.98, 1.95); sternLamp.scale.set(0.22, 0.28, 0.22); body.add(sternLamp);
-  const glow = { x: 0.62, y: 1.98, z: 1.95 }, mastGlow = { x: 0, y: 4.92, z: -0.55 };
-  const b = { root, body, sail, flag, mastLamp, sternLamp, tex, glow, mastGlow, x: 0, s: 0, h: 0, roll: 0, pitch: 0, belly: 0.4, wantBelly: 0.4, speed: 0, wake: 0, lean: 0, yaw: 0, lift: 0, damage: 0,
+  const map = model.sailMat.map, original = team ? null : map.image.getContext('2d').getImageData(0, 0, 256, 256);
+  const b = { root, body, model, sail: model.sail, flag: model.pennant, mastLamp: model.mastLamp, sternLamp: model.lantern,
+    glow: model.lantern.position, mastGlow: model.mastLamp.position,
+    x: 0, s: 0, h: 0, roll: 0, pitch: 0, belly: 0.4, wantBelly: 0.4, speed: 0, wake: 0, lean: 0, yaw: 0, lift: 0, damage: 0, recoil: 0, feverMix: 0,
     setDamage(lvl) {
       const next = clamp(Math.round(lvl), 0, 3);
       if (next === b.damage) return;
       b.damage = next;
       scar1.visible = next >= 1;
       scar2.visible = next >= 2;
-      drawSail(tex, team ? { color: team.color, label: team.label, damage: next } : { damage: next });
+      if (original) markDamage(map, original, next);
     },
-    pose(dt, t, extraBelly = 0) {
-      b.belly += (b.wantBelly + extraBelly + Math.sin(t * 2.3) * 0.05 - b.belly) * Math.min(1, dt * 3.5);
-      const p = g.attributes.position;
-      for (let j = 0; j < SV; j++) for (let i = 0; i < SU; i++) {
-        const u = i / (SU - 1), v = j / (SV - 1), n = j * SU + i, w = 3.1 + v * 0.35, bow = Math.sin(Math.PI * clamp(v * 0.86 + 0.07, 0, 1)) * (1 - (2 * u - 1) ** 2 * 0.72);
-        p.setXYZ(n, (0.5 - u) * w * -1 * (1 - b.belly * 0.05), 4.66 - v * 2.95 + (b.belly < 0.2 ? Math.sin(u * 9 + t * 5) * 0.03 : 0), -0.62 - bow * b.belly * 1.25 - (0.2 - Math.min(0.2, b.belly)) * Math.sin(v * 7 + t * 4) * 0.5);
-      }
-      p.needsUpdate = true; g.computeVertexNormals();
-      const f = flagG.attributes.position; for (let i = 0; i < 12; i++) { const u = (i % 6) / 5; f.setXYZ(i, u * 0.25 * Math.sin(t * 3), (i < 6 ? 0.17 : -0.17) * (1 - u * 0.75) + Math.sin(u * 5 - t * 9) * 0.05, -u * 1.05); } f.needsUpdate = true;
-      man.rotation.z = -b.roll * 0.8 + Math.sin(t * 1.7) * 0.03;
+    pose(dt, t, fever) {
+      b.feverMix = fever;
+      b.belly += (b.wantBelly + fever*0.24 + Math.sin(t*2.3)*0.05 - b.belly) * Math.min(1, dt*3.5);
+      model.update(reducedMotion ? 0 : t, b);
+      b.recoil = Math.max(0, b.recoil - dt*3.8);
     } };
   return b;
 }
@@ -349,83 +317,33 @@ function house(k, x, y, z, w, h, d, wall, roof, turn = 0) {
   put('box', wall, [0, h / 2, 0], [w, h, d]); put('pyr', roof, [0, h + w * 0.26, 0], [w * 0.8, w * 0.55, d * 0.8], Math.PI / 4);
   put('box', '#5c3b26', [0, 0.38, d / 2 + 0.02], [w * 0.2, 0.76, 0.05]); for (const q of [-0.3, 0.3]) put('box', '#7f97ad', [w * q, h * 0.62, d / 2 + 0.02], [w * 0.17, h * 0.24, 0.05], 0, LAMP);
 }
-// The landmark tells the topic of the island. `y` is the ground under it. Moving parts are returned as groups.
-const LANDMARK = {
-  education(k, y) { // a library with columns, a dome and a bell tower
-    const w = '#f3ecdc'; k.put('box', '#d9cdb4', [0, y + 0.35, 0], [10, 0.7, 6.4]).put('box', w, [0, y + 2.6, -0.5], [8.4, 3.8, 4.6]);
-    for (let i = 0; i < 6; i++) { k.put('cyl', '#fffaf0', [-3.5 + i * 1.4, y + 2.4, 2.35], [0.24, 3.4, 0.24]); if (i < 5) k.put('box', '#8aa1b8', [-2.8 + i * 1.4, y + 2.3, 1.84], [0.6, 1.9, 0.06], [0, 0, 0], LAMP); }
-    k.put('box', w, [0, y + 4.45, 2.1], [8.9, 0.6, 1.7]).put('pyr', '#c9694f', [0, y + 5.45, 1.6], [6.2, 1.5, 1.7], [0, Math.PI / 4, 0]).put('cyl', w, [0, y + 5.2, -1], [2.2, 1.6, 2.2]).put('dome', '#3f8f84', [0, y + 5.95, -1], [2.35, 2.1, 2.35]).put('ball', '#f0b429', [0, y + 8.2, -1], 0.28);
-    k.put('box', w, [6.6, y + 3.6, -0.5], [2.1, 7.2, 2.1]).put('box', '#26384f', [6.6, y + 6.2, 0.58], [1.1, 1.1, 0.06], [0, 0, 0], LAMP).put('pyr', '#c9694f', [6.6, y + 8.3, -0.5], [1.9, 2.2, 1.9], [0, Math.PI / 4, 0]);
-  },
-  environment(k, y, g) { // a forest with two wind turbines
-    for (let i = 0; i < 24; i++) { const a = rand(i) * 6.28, r = 2 + rand(i + 40) * 9; pine(k, Math.cos(a) * r, y - 0.4 - r * 0.12, Math.sin(a) * r * 0.75, 1.1 + rand(i + 9) * 0.8, i); }
-    for (const [x, z, s] of [[-5.5, -2, 1], [5, -3.5, 1.2]]) {
-      k.put('cyl6', '#f5f7f8', [x, y + 4.6 * s, z], [0.3 * s, 10 * s, 0.3 * s]).put('box', '#e6eaec', [x, y + 9.7 * s, z + 0.2], [0.55 * s, 0.5 * s, 1.1 * s]);
-      const b = new Kit(); for (let i = 0; i < 3; i++) { const a = (i / 3) * 6.283; b.put('box', '#ffffff', [Math.sin(a) * 2 * s, Math.cos(a) * 2 * s, 0], [0.34 * s, 3.9 * s, 0.08], [0, 0, -a]); } b.put('ball', PEN, [0, 0, 0.05], 0.32 * s);
-      g.push({ kit: b, at: [x, y + 9.7 * s, z + 0.95 * s], spin: 1.1 / s });
-    }
-  },
-  technology(k, y, g) { // glass dome, radio mast and dish
-    k.put('cyl', '#dfe5ea', [-3, y + 0.5, 0], [4, 1.2, 4]).put('ball', '#7fc4dd', [-3, y + 1.4, 0], [3.6, 3.3, 3.6], [0.3, 0.5, 0], [0.25, 0.75, 1.0]);
-    for (let i = 0; i < 7; i++) k.put('cyl6', i % 2 ? '#ffffff' : PEN, [4.4, y + 0.9 + i * 1.5, -1], [0.55 - i * 0.055, 1.5, 0.55 - i * 0.055]); k.put('ball', '#ff5a5a', [4.4, y + 11.4, -1], 0.26, [0, 0, 0], [3, 0.3, 0.3]);
-    k.put('box', '#cfd8df', [3.4, y + 1, 3], [3.4, 2, 2.4]); for (let i = 0; i < 3; i++) k.put('box', '#6d8aa5', [2.4 + i, y + 1.15, 4.22], [0.62, 0.8, 0.05], [0, 0, 0], [0.4, 1.4, 1.8]);
-    const d = new Kit(); d.put('dome', '#f2f4f5', [0, 0, 0], [1.7, 0.75, 1.7], [Math.PI / 2 + 0.5, 0, 0]).put('cyl', '#33415a', [0, 0.35, 0.8], [0.06, 1.2, 0.06], [1.1, 0, 0]); g.push({ kit: d, at: [3.4, y + 3.1, 3], turn: 0.25 });
-  },
-  work(k, y, g) { // workshops with a saw-tooth roof, a chimney and a crane
-    for (let i = 0; i < 3; i++) { const x = -5.6 + i * 3.4; k.put('box', i % 2 ? '#c46f4e' : '#b6603f', [x, y + 1.5, -1], [3.4, 3, 6]).put('box', '#5c6b7c', [x + 0.35, y + 3.45, -1], [3.1, 0.2, 6], [0, 0, 0.46]); for (let j = 0; j < 2; j++) k.put('box', '#91a7ba', [x - 0.8 + j * 1.6, y + 1.7, 2.03], [0.95, 1.2, 0.06], [0, 0, 0], LAMP); }
-    k.put('cyl6', '#a65638', [-7.8, y + 4, -2.5], [0.8, 8, 0.8]).put('cyl', '#f3ecdc', [-7.8, y + 7.4, -2.5], [0.68, 0.7, 0.68]);
-    k.put('box', '#e2a21f', [6.2, y + 4.6, 0.5], [0.8, 9.2, 0.8]).put('box', '#26384f', [6.2, y + 0.4, 0.5], [2.6, 0.8, 2.6]);
-    const c = new Kit(); c.put('box', '#f0b429', [0, 0, 2.6], [0.55, 0.55, 8.4]).put('box', '#26384f', [0, -0.1, -1.6], [1.1, 1.0, 1]).put('cyl', '#33415a', [0, -1.6, 5.8], [0.04, 3.2, 0.04]).put('box', PEN, [0, -3.5, 5.8], [1.3, 0.9, 1.3]).put('box', '#8fa9bd', [0, 0.55, 0.2], [0.9, 0.8, 0.9], [0, 0, 0], LAMP); g.push({ kit: c, at: [6.2, y + 9.4, 0.5], swing: 0.5 });
-  },
-  health(k, y) { // a white clinic with a green cross, a garden and a pool
-    const w = '#fbfbf7', cross = '#1f9d63'; k.put('box', w, [0, y + 2.3, -1], [7.4, 4.6, 4.2]).put('box', w, [-5.4, y + 1.5, 0], [4, 3, 5]).put('box', w, [5.4, y + 1.5, 0], [4, 3, 5]).put('box', '#8fc8b1', [0, y + 4.75, -1], [7.8, 0.3, 4.6]).put('box', '#8fc8b1', [-5.4, y + 3.1, 0], [4.3, 0.24, 5.3]).put('box', '#8fc8b1', [5.4, y + 3.1, 0], [4.3, 0.24, 5.3]);
-    k.put('box', w, [0, y + 6.2, -1], [2.7, 2.7, 0.7]).put('box', cross, [0, y + 6.2, -0.6], [1.9, 0.62, 0.1], [0, 0, 0], [0.1, 0.9, 0.5]).put('box', cross, [0, y + 6.2, -0.6], [0.62, 1.9, 0.1], [0, 0, 0], [0.1, 0.9, 0.5]);
-    for (let r = 0; r < 2; r++) for (let i = 0; i < 5; i++) k.put('box', '#7f9fb5', [-2.8 + i * 1.4, y + 1.5 + r * 1.7, 1.13], [0.8, 0.9, 0.05], [0, 0, 0], LAMP);
-    for (const s of [-1, 1]) { for (let i = 0; i < 3; i++) k.put('box', '#7f9fb5', [s * (4.2 + i * 1.2), y + 1.6, 2.53], [0.75, 1, 0.05], [0, 0, 0], LAMP); k.put('ball', '#5fa765', [s * 2.2, y + 0.7, 4.2], [0.9, 0.8, 0.9]).put('ball', '#e27a92', [s * 3.5, y + 0.5, 4.9], [0.6, 0.5, 0.6]); }
-  },
-  cities(k, y) { // towers with lit windows and an elevated tram line
-    const list = [[-6, -1, 5.5, 2.2], [-3.4, -2.4, 9, 2.3], [-0.6, -0.8, 7, 2.1], [2, -2.6, 11.5, 2.4], [4.6, -1, 6.4, 2.1], [6.9, -2.2, 8.4, 1.9], [-4.6, 1.8, 3.8, 2], [3.4, 1.7, 4.6, 2]], cols = ['#6f89a8', '#d9b48a', '#8c6f9c', '#4f7c9b', '#c9785f', '#7fa08c'];
-    list.forEach(([x, z, h, w], i) => { k.put('box', cols[i % 6], [x, y + h / 2, z], [w, h, w]).put('box', '#f3ecdc', [x, y + h + 0.1, z], [w * 1.06, 0.2, w * 1.06]); for (let r = 0; r * 1.05 < h - 1; r++) for (let c = 0; c < 3; c++) if (rand(i * 17 + r * 5 + c) > 0.25) k.put('box', '#dfe9f0', [x + (c - 1) * w * 0.3, y + 0.8 + r * 1.05, z + w / 2 + 0.02], [w * 0.18, 0.55, 0.04], [0, 0, 0], LAMP); });
-    k.put('box', '#5c6b7c', [0, y + 1.7, 4.2], [19, 0.3, 1.2]); for (let i = -3; i <= 3; i++) k.put('box', '#8795a5', [i * 2.9, y + 0.7, 4.2], [0.4, 2, 0.6]); for (const x of [-2.2, 0.4]) k.put('box', PEN, [x, y + 2.35, 4.2], [2.4, 0.95, 0.95]).put('box', '#dfe9f0', [x, y + 2.5, 4.7], [2, 0.4, 0.05], [0, 0, 0], LAMP);
-  },
-  travel(k, y, g) { // palms, parasols and a hot-air balloon
-    for (let i = 0; i < 11; i++) { const a = rand(i + 3) * 6.28, r = 3 + rand(i + 20) * 7; palm(k, Math.cos(a) * r, y - 0.6 - r * 0.08, Math.sin(a) * r * 0.7, 1.1 + rand(i) * 0.6, i); }
-    [[-4, 6, PEN], [0.5, 7, '#2f7fd0'], [4.6, 6.2, '#f0b429']].forEach(([x, z, c]) => k.put('cyl', '#f7f5ee', [x, y - 0.6, z], [0.06, 2.6, 0.06]).put('cone', c, [x, y + 0.8, z], [1.5, 0.7, 1.5]).put('cone', '#fbfaf4', [x, y + 1.02, z], [0.8, 0.42, 0.8]));
-    house(k, 0, y - 0.1, 0, 5, 2.6, 4, '#fbeed3', '#d86a4a');
-    const b = new Kit(); for (let i = 0; i < 5; i++) b.put('ball', i % 2 ? '#fbfaf4' : PEN, [0, 2.6 + (i - 2) * 0.62, 0], [2.5 * Math.cos((i - 2) * 0.42), 0.72, 2.5 * Math.cos((i - 2) * 0.42)], [0, 0, 0], i === 1 ? [0.5, 0.3, 0.1] : null); b.put('box', '#8f6238', [0, -0.9, 0], [0.9, 0.7, 0.9]); for (const [x, z] of [[-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]]) b.put('cyl', '#7a5232', [x, 0.1, z], [0.03, 1.6, 0.03]); g.push({ kit: b, at: [7, y + 9, -3], float: 1 });
-  },
-  media(k, y, g) { // a television tower, a studio with a screen and a dish
-    k.put('cyl6', '#e6eaec', [0, y + 5, -2], [0.95, 10, 0.95]).put('ball', '#8fb4cc', [0, y + 10.4, -2], [1.9, 1.5, 1.9], [0, 0.4, 0], [1.4, 1.0, 0.5]).put('cyl', PEN, [0, y + 12.8, -2], [0.24, 1.5, 0.24]).put('cyl', '#ffffff', [0, y + 14.2, -2], [0.17, 1.5, 0.17]).put('cyl', PEN, [0, y + 15.6, -2], [0.1, 1.4, 0.1]).put('ball', '#ff5a5a', [0, y + 16.4, -2], 0.22, [0, 0, 0], [3, 0.3, 0.3]);
-    k.put('box', '#33415a', [-4.6, y + 1.7, 1], [5, 3.4, 4]).put('box', '#a9d8ef', [-4.6, y + 1.9, 3.03], [3.9, 2.2, 0.06], [0, 0, 0], [0.5, 1.1, 1.5]).put('box', PEN, [-4.6, y + 3.55, 1], [5.2, 0.3, 4.2]); k.put('box', '#f3ecdc', [4.6, y + 1.3, 1], [4.4, 2.6, 3.6]); for (let i = 0; i < 3; i++) k.put('box', '#7f97ad', [3.3 + i * 1.3, y + 1.4, 2.83], [0.75, 0.95, 0.05], [0, 0, 0], LAMP);
-    const d = new Kit(); d.put('dome', '#f2f4f5', [0, 0, 0], [1.6, 0.7, 1.6], [Math.PI / 2 + 0.5, 0, 0]).put('cyl', '#33415a', [0, 0.35, 0.8], [0.06, 1.2, 0.06], [1.1, 0, 0]); g.push({ kit: d, at: [4.6, y + 3.9, 1], turn: 0.3 });
-  },
-};
+const LANDMARKS = ['education', 'environment', 'technology', 'work', 'health', 'cities', 'travel', 'media'];
 // Twenty lanterns: ten along the quay, ten up on the terrace behind it.
 const LANTERNS = Array.from({ length: 20 }, (_, i) => { const front = i < 10, k = (front ? i : i - 10) / 9, a = mix(front ? 2.62 : 2.75, front ? 0.52 : 0.39, k), r = R * (front ? 0.83 : 0.6); return [Math.cos(a) * r, Math.sin(a) * r]; });
 
 function buildIsland(id, mat) {
-  const root = new T.Group(), k = new Kit(), seed = Object.keys(LANDMARK).indexOf(id) * 3.1 + 1, moving = [], h = (x, z) => hill(x, z, seed);
+  const root = new T.Group(), k = new Kit(), seed = LANDMARKS.indexOf(id) * 3.1 + 1, h = (x, z) => hill(x, z, seed);
   landGeometry(k, h, R, seed, 13, 40);
-  const top = h(0, -7), parts = []; const mark = new Kit(); LANDMARK[id](mark, 0, parts);
-  k.put('cyl', '#cfc6b2', [0, top - 1.1, -7], [10.5, 2.6, 8.2]); // the terrace under the landmark
-  const lm = new T.Mesh(mark.build(), mat); lm.position.set(0, top + 0.1, -7); root.add(lm);
-  for (const p of parts) { const m = new T.Mesh(p.kit.build(), mat); m.position.set(p.at[0], top + 0.1 + p.at[1], -7 + p.at[2]); root.add(m); moving.push({ ...p, m, y: m.position.y }); }
+  const top = h(0, -7), landmark = buildIslandLandmark3D(T, id);
+  k.put('cyl', '#cfc6b2', [0, top - 1.1, -7], [10.5, 2.6, 8.2]);
+  landmark.group.position.set(0, top + 0.18, -7); root.add(landmark.group);
   for (let i = 0; i < 26; i++) { const a = rand(i * 2 + seed) * 6.283, r = R * (0.45 + rand(i + seed * 3) * 0.42), x = Math.cos(a) * r, z = Math.sin(a) * r; if (z > 1 || Math.abs(x) < 10.5 && z > -15) continue; (id === 'travel' ? palm : pine)(k, x, h(x, z) - 0.1, z, 0.9 + rand(i) * 0.7, i); }
   [[-9.5, 11, '#fbf4e4', '#c9694f', 0.25], [-6.2, 13.6, '#f3d9b5', '#4d6f93', 0.1], [6.4, 13.4, '#dfe9ea', '#c9694f', -0.12], [9.7, 11, '#fbf4e4', '#5d8c6a', -0.3], [-13, 8, '#e9c6b0', '#4d6f93', 0.5], [13, 8, '#fbf4e4', '#c9694f', -0.5]].forEach(([x, z, w, r, t], i) => house(k, x, h(x, z) - 0.05, z, 2.3, 1.7 + (i % 2) * 0.5, 2.1, w, r, t));
   // the pier and its lighthouse
   k.put('box', '#a77d50', [0, 1.05, R + 3], [2.6, 0.24, 15]); for (let i = 0; i < 6; i++) for (const s of [-1.1, 1.1]) k.put('cyl', '#6d4c31', [s, 0.2, R - 3 + i * 2.6], [0.14, 2.6, 0.14]);
   const [lx, lz] = [15.5, R - 3]; k.put('rock', '#8a8a92', [lx, 0, lz], [3.4, 1.7, 3]); for (let i = 0; i < 5; i++) k.put('cyl6', i % 2 ? '#fbfaf4' : PEN, [lx, 2 + i * 1.35, lz], [1.15 - i * 0.12, 1.36, 1.15 - i * 0.12]); k.put('cyl', '#26384f', [lx, 8.2, lz], [0.95, 0.2, 0.95]).put('cyl', '#ffe2a0', [lx, 8.8, lz], [0.5, 1, 0.5], [0, 0, 0], [3, 2.1, 0.9]).put('cone', '#26384f', [lx, 9.7, lz], [0.85, 0.85, 0.85]);
+  const beam = buildLighthouseBeam(T); beam.group.position.set(lx, 8.8, lz); root.add(beam.group);
   // lantern posts
   const spots = LANTERNS.map(([x, z]) => [x, h(x, z), z]);
   spots.forEach(([x, y, z]) => k.put('cyl', '#33415a', [x, y + 0.75, z], [0.07, 1.7, 0.07]).put('box', '#26384f', [x, y + 1.62, z], [0.42, 0.07, 0.42]).put('pyr', '#26384f', [x, y + 2.27, z], [0.36, 0.24, 0.36], [0, Math.PI / 4, 0]));
   root.add(new T.Mesh(k.build(), mat));
-  const glass = new T.InstancedMesh(GEO.box, new T.MeshBasicMaterial(), 20), m4 = new T.Matrix4(), dark = new T.Color('#56657a'), warm = new T.Color('#ffd98a'), glows = new Glows(22), HALO = new T.Color('#ffae4d');
+  const glass = new T.InstancedMesh(GEO.box.clone(), new T.MeshBasicMaterial(), 20), m4 = new T.Matrix4(), dark = new T.Color('#56657a'), warm = new T.Color('#ffd98a'), glows = new Glows(22), HALO = new T.Color('#ffae4d');
   spots.forEach(([x, y, z], i) => { m4.makeScale(0.32, 0.52, 0.32); m4.setPosition(x, y + 1.92, z); glass.setMatrixAt(i, m4); glass.setColorAt(i, dark); }); root.add(glass, glows.points);
   const lit = new Array(20).fill(0); // 0 dark, else the strength of the light
   const isle = { root, spots, lit,
     light(i, now = false) { if (!lit[i]) lit[i] = now ? 1 : 0.01; glass.setColorAt(i, warm); glass.instanceColor.needsUpdate = true; },
     update(dt, t, night) {
-      for (let i = 0; i < moving.length; i++) { const p = moving[i]; if (p.spin) p.m.rotation.z = t * p.spin; if (p.turn) p.m.rotation.y = t * p.turn; if (p.swing) p.m.rotation.y = Math.sin(t * 0.25) * p.swing - 0.4; if (p.float) { p.m.position.y = p.y + Math.sin(t * 0.6) * 0.7; p.m.rotation.y = t * 0.12; } }
+      landmark.update(t); beam.update(t, night);
       for (let i = 0; i < spots.length; i++) {
         const sp = spots[i];
         if (lit[i] && lit[i] < 1) lit[i] = Math.min(1, lit[i] + dt * 0.9);
@@ -444,7 +362,7 @@ function isletGeometry(kind) {
   if (kind === 0) { palm(k, 0, 1.3, 0, 1.3, 2); palm(k, 1.3, 1.1, 0.6, 1, 5); }
   if (kind === 1) for (let i = 0; i < 6; i++) { const a = i * 1.1, q = 0.6 + i * 0.42; pine(k, Math.cos(a) * q, h(Math.cos(a) * q, Math.sin(a) * q) - 0.1, Math.sin(a) * q, 0.9 + rand(i) * 0.6, i); }
   if (kind === 2) { k.put('rock', '#8f9097', [0, 1.4, 0], [2.2, 2.8, 1.9]).put('rock', '#7d7e87', [1.9, 0.9, 0.9], [1.3, 1.6, 1.2]).put('rock', '#a2a3a9', [-1.8, 0.8, 0.5], [1.2, 1.3, 1.3]); }
-  if (kind === 3) { house(k, 0, h(0, 0) - 0.3, 0, 1.9, 1.5, 1.8, '#fbf4e4', '#c9694f', 0.3); pine(k, 2.2, h(2.2, 0.8) - 0.1, 0.8, 1, 3); pine(k, -2, h(-2, 1) - 0.1, 1, 1.2, 4); }
+  if (kind === 3) k.put('cyl', '#cfc6b2', [0, 3.39, 0], [4.5, 4.62, 3.83]);
   return { geo: k.build(), r };
 }
 
@@ -456,9 +374,10 @@ function buildGate(mat) {
     for (let j = 0; j < 7; j++) k.put('cyl', j % 2 ? '#fbfaf4' : '#26384f', [x, 1.2 + j * 0.86, 0], [0.13, 0.88, 0.13]); k.put('ball', '#f0b429', [x, 7.2, 0], 0.27);
   }
   root.add(new T.Mesh(k.build(), mat));
+  const orbGeo = GEO.ball.clone(), ringGeo = GEO.ring.clone();
   const poles = POLE_X.map(x => {
-    const orb = new T.Mesh(GEO.ball, new T.MeshBasicMaterial({ color: '#c99630' })); orb.position.set(x, 7.2, 0); orb.scale.set(0.32, 0.32, 0.32);
-    const ring = new T.Mesh(GEO.ring, new T.MeshBasicMaterial({ color: '#b58424' })); ring.position.set(x, 0.76, 0); ring.rotation.x = Math.PI / 2; ring.scale.set(0.68, 0.68, 0.45);
+    const orb = new T.Mesh(orbGeo, new T.MeshBasicMaterial({ color: '#c99630' })); orb.position.set(x, 7.2, 0); orb.scale.set(0.32, 0.32, 0.32);
+    const ring = new T.Mesh(ringGeo, new T.MeshBasicMaterial({ color: '#b58424' })); ring.position.set(x, 0.76, 0); ring.rotation.x = Math.PI / 2; ring.scale.set(0.68, 0.68, 0.45);
     root.add(orb, ring);
     return { x, orb, ring, glow: 0, want: 0, kind: 0 };
   });
@@ -486,30 +405,201 @@ function buildGate(mat) {
   return { root, sails, poles, arches, glows, selected: -1, locked: false, sunk: 0 };
 }
 
+// Created on demand on entering a boss voyage. All shots, fragments and the
+// shock ring live in the scene from then on, even between volleys.
+function buildBattle(scene, boat, reducedMotion) {
+  const boss = buildStormLeviathan(T), root = new T.Group(); scene.add(root); root.add(boss.group);
+  const gold = new T.Color('#ffd35b'), amethyst = new T.Color('#be89ff');
+  const shots = [], core = boss.core.position;
+  const shell = new T.IcosahedronGeometry(0.38, 1), metal = new T.MeshBasicMaterial({ color: '#ffdc68' });
+  const halo = new T.MeshBasicMaterial({ color: '#ffb139', transparent: true, opacity: 0.3, blending: T.AdditiveBlending, depthWrite: false });
+  for (let i = 0; i < 3; i++) {
+    const ball = new T.Mesh(shell, metal), glow = new T.Mesh(shell, halo);
+    glow.scale.setScalar(1.85); ball.add(glow); ball.visible = false; root.add(ball);
+    shots.push({ ball, start: new T.Vector3(), side: 0 });
+  }
+  const shock = new T.Mesh(new T.TorusGeometry(1, 0.048, 6, 44),
+    new T.MeshBasicMaterial({ color: gold, transparent: true, depthWrite: false, blending: T.AdditiveBlending }));
+  const debris = new T.InstancedMesh(new T.IcosahedronGeometry(1,0), new T.MeshBasicMaterial(), 72);
+  const dust = new T.Object3D(), vectors = [];
+  for (let i = 0; i < 72; i++) {
+    const angle = i*2.4, v = 4+rand(i+1)*14;
+    vectors.push(new T.Vector3(Math.cos(angle)*v, Math.sin(angle)*v+4, rand(i*4)*13-3));
+    debris.setColorAt(i,i%3 ? gold : amethyst);
+  }
+  debris.frustumCulled = false; debris.visible = shock.visible = false; root.add(shock,debris);
+  const hit = new T.Vector3(), target = new T.Vector3();
+  let hp = 1, shownHp = 1, rise = 0, flight = -1, slam = -1, pulse = 0, burst = -1, count = 0, crit = false;
+  let distance = 0, flank = 0;
+  root.visible = false;
+  function set(active, hpRatio, name) {
+    if (active && !root.visible) {
+      rise = distance = pulse = flank = 0; shownHp = hp = 1; flight = slam = burst = -1;
+      for (let i = 0; i < shots.length; i++) shots[i].ball.visible = false;
+      boss.group.visible = true; shock.visible = debris.visible = false;
+    }
+    root.visible = active;
+    if (!active) { boat.recoil = 0; return; }
+    if (name) boss.group.name = name;
+    if (Number.isFinite(hpRatio)) hp = clamp(hpRatio,0,1);
+    if (flight < 0) shownHp = hp;
+  }
+  function fire(fromSide, critical) {
+    if (!root.visible || flight >= 0 || !boss.group.visible) return;
+    crit = critical; count = crit ? 3 : fromSide === 0 ? 2 : 1;
+    boat.recoil = reducedMotion ? 0 : 1;
+    flight = 0;
+    for (let i = 0; i < count; i++) {
+      const shot = shots[i], side = i === 2 ? 0 : (fromSide ? Math.sign(fromSide) : -1)*(i ? -1 : 1);
+      shot.side = side;
+      shot.start.set(side*(boat.model.cannons.length ? 1.61 : 0.96),1.36,side ? -0.4 : -2.7).applyMatrix4(boat.body.matrixWorld);
+      shot.ball.position.copy(shot.start); shot.ball.visible = !reducedMotion;
+    }
+  }
+  function impact(world) {
+    flight = -1; shownHp = hp;
+    for (let i = 0; i < shots.length; i++) shots[i].ball.visible = false;
+    if (reducedMotion) { boss.group.visible = hp > 0; return; }
+    pulse = 1; burst = 0; hit.copy(target);
+    debris.count = hp === 0 ? 72 : crit ? 42 : 22;
+    shock.visible = debris.visible = true;
+    world.sparkle(hit.x,hit.y,hit.z,gold,hp === 0 ? 145 : 38,hp === 0 ? 18 : 9,1.44,7);
+    world.sparkle(hit.x,hit.y,hit.z,amethyst,hp === 0 ? 64 : 24,11,1.04,6);
+    if (hp === 0) {
+      for (let i = -1; i <= 1; i++) world.sparkle(hit.x+i*8,hit.y+4,hit.z-2,gold,60,12,1.56,5);
+      world.splash(hit.x,-hit.z,72,10);
+    }
+  }
+  function update(dt, t, gateS, world) {
+    if (!root.visible) return;
+    rise = reducedMotion ? 1 : Math.min(1,rise+dt*0.82);
+    // Stay beyond the question banners, then close in for the exchange of fire.
+    const desired = Math.max(32,gateS-boat.s+23);
+    distance = distance && !reducedMotion ? mix(distance,desired,Math.min(1,dt*3.4)) : desired;
+    const pos = boss.group.position;
+    const room = clamp((world.camera.aspect-0.62)*1.7,0,1);
+    flank = mix(flank, room*clamp((gateS-boat.s)/16,0,1), reducedMotion ? 1 : Math.min(1,dt*5));
+    pos.set(boat.x*0.34+flank*21, (ease(rise)-1)*14 + Math.sin(t*1.64)*0.53, -boat.s-distance);
+    target.copy(pos).add(core);
+    pulse = Math.max(0,pulse-dt*2.8);
+    if (flight >= 0) {
+      flight += dt;
+      const u = Math.min(1,flight/0.56), arc = 4*u*(1-u);
+      if (!reducedMotion) for (let i = 0; i < count; i++) {
+        const shot = shots[i], p = shot.ball.position;
+        p.lerpVectors(shot.start,target,u); p.y += arc*(i === 2 ? 9 : 5.5); p.x += shot.side*arc*2.8;
+        shot.ball.scale.setScalar(0.93+u*0.56);
+        world.sparkle(p.x,p.y,p.z,gold,2,1.5,0.78,1.8);
+      }
+      if (u === 1) impact(world);
+    }
+    if (burst >= 0) {
+      burst += dt;
+      const u = Math.min(1,burst/(shownHp === 0 ? 1.32 : 0.75));
+      hit.z -= boat.speed*dt*0.9;
+      shock.position.copy(hit); shock.scale.setScalar(1+ease(u)*(shownHp === 0 ? 17 : 8));
+      shock.material.opacity = 1-u; shock.rotation.x = u*0.56;
+      for (let i = 0; i < debris.count; i++) {
+        const v = vectors[i], size = (1-u)*(i%3 ? 0.22 : 0.34);
+        dust.position.copy(hit).addScaledVector(v,burst); dust.position.y -= 8*burst*burst;
+        dust.rotation.set(i+u*5, u*9, i-u*5); dust.scale.set(size,size*2.3,size);
+        dust.updateMatrix(); debris.setMatrixAt(i,dust.matrix);
+      }
+      debris.instanceMatrix.needsUpdate = true;
+      if (shownHp === 0) {
+        boss.group.scale.setScalar(Math.max(0.001,1-u*u*2)); pos.y -= u*u*14;
+        if (u > 0.72) boss.group.visible = false;
+      }
+      if (u === 1) { burst = -1; shock.visible = debris.visible = false; }
+    }
+    if (shownHp > 0) boss.group.scale.setScalar(1);
+    let strike = 0;
+    if (slam >= 0) {
+      const was = slam; slam += dt;
+      strike = Math.sin(Math.PI*Math.min(1,slam/0.68));
+      if (was < 0.29 && slam >= 0.29) {
+        world.shake(1.18); world.splash(boat.x,boat.s+3,51,7.3);
+      }
+      if (slam >= 0.68) slam = -1;
+    }
+    if (boss.group.visible) boss.update(t,shownHp,pulse,strike);
+  }
+  return { boss, set, fire, update, get active() { return root.visible; },
+    strike() { if (root.visible && !reducedMotion) slam = 0; } };
+}
+
+function buildManta() {
+  const group = new T.Group(), wings = [], k = new Kit();
+  const back = '#0a2942', belly = '#1d5270';
+  k.put('ball',back,[0,0,0],[1.11,0.29,1.64]).put('ball',belly,[0,-0.12,0],[0.91,0.19,1.32]);
+  k.put('cone',back,[0,0,3.17],[0.15,4.3,0.15],[Math.PI/2,0,0]);
+  for (let s = -1; s <= 1; s += 2) {
+    k.put('cone',back,[s*0.68,0,-1.68],[0.21,1.48,0.18],[-Math.PI/2,0,s*0.21]);
+    const wing = new Kit(), shoulder = [s*0.6,0,-1.23], tip = [s*4.22,0.14,0.6], tail = [s*0.55,0,1.32];
+    for (let j = -1; j <= 1; j += 2) {
+      const ridge = [s*1.52,j*0.28,0.02], shade = rgb(j === 1 ? back : belly);
+      wing.tri(shoulder,ridge,tip,shade); wing.tri(tip,ridge,tail,shade); wing.tri(tail,ridge,shoulder,shade);
+    }
+    const m = new T.Mesh(wing.build(),new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }));
+    group.add(m); wings.push(m);
+  }
+  group.add(new T.Mesh(k.build(),new T.MeshBasicMaterial({ vertexColors: true })));
+  return { group, update(t,s) {
+    group.position.set(10*Math.sin(t*0.31),-1.19,-s-10-7*Math.cos(t*0.32));
+    group.rotation.y = -0.68*Math.cos(t*0.31);
+    wings[0].rotation.z = Math.sin(t*1.72)*0.12; wings[1].rotation.z = -wings[0].rotation.z;
+  } };
+}
+
+function buildTreasure() {
+  const k = new Kit();
+  k.put('cyl','#c48b27',[0,0.16,0],[0.88,0.78,0.32]);
+  k.put('cyl','#ffdd74',[0,0.32,0],[0.88,0.88,0.11]);
+  k.put('box','#8d4226',[0,0.65,0],[1.16,0.56,0.71]);
+  k.put('cyl','#c27635',[0,0.91,0],[0.37,1.16,0.37],[0,0,Math.PI/2]);
+  for (const s of [-1,1]) {
+    k.put('box','#ffd460',[s*0.41,0.66,0],[0.12,0.58,0.76]);
+    k.put('cyl','#ffda56',[s*0.41,0.91,0],[0.385,0.12,0.385],[0,0,Math.PI/2]);
+  }
+  k.put('box','#fff19e',[0,0.87,0.39],[0.27,0.3,0.07],[0,0,0],LAMP);
+  k.put('box','#5c3921',[0,0.87,0.435],[0.07,0.15,0.025]);
+  return k.build();
+}
+
 // ==================== THE WORLD ====================
 // island: id of the destination · lit: which of its lanterns shine · teams: [{ color, label }] for a race
-export function createWorld(canvas, { island, lit = [], teams = null, reducedMotion = false } = {}) {
+export function createWorld(canvas, { island = 'education', lit = [], teams = null, ship, reducedMotion = false } = {}) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(56, 1, 0.3, 900);
   scene.fog = new T.Fog('#fff', 70, 260);
   const hemi = new T.HemisphereLight('#fff', '#555', 1.7), sun = new T.DirectionalLight('#fff', 2); scene.add(hemi, sun, sun.target);
   const sky = new T.Mesh(new T.SphereGeometry(600, 32, 18), skyMaterial()); sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
-  const CELL = 3.1, water = new T.Mesh(new T.PlaneGeometry(CELL * 130, CELL * 104, 130, 104).rotateX(-Math.PI / 2), waterMaterial()); water.frustumCulled = false; scene.add(water);
-  const farSea = new T.Mesh(new T.PlaneGeometry(1800, 1800).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ fog: false })); farSea.position.y = -1.2; farSea.renderOrder = -9; scene.add(farSea);
+  const CELL = 3.1, water = new T.Mesh(new T.PlaneGeometry(CELL * 130, CELL * 104, 130, 104).rotateX(-Math.PI / 2), waterMaterial()); water.frustumCulled = false; water.renderOrder = -5; scene.add(water);
+  const farSea = new T.Mesh(new T.PlaneGeometry(1800, 1800).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ fog: false })); farSea.position.y = -2.3; farSea.renderOrder = -9; scene.add(farSea);
   const mat = paint();
 
   const puff = (() => { const k = new Kit(); for (const [x, y, z, r] of [[0, 0, 0, 1], [0.95, -0.2, 0.1, 0.66], [-1, -0.16, 0, 0.72], [0.3, 0.34, -0.2, 0.62]]) k.put('ball', '#ffffff', [x, y, z], [r, r * 0.8, r]); return k.build(); })();
   const CLOUDS = 16, clouds = new T.InstancedMesh(puff, new T.MeshLambertMaterial({ fog: false }), CLOUDS); clouds.frustumCulled = false; scene.add(clouds);
 
-  const boats = (teams || [null]).map(t => { const b = buildBoat(mat, t); scene.add(b.root); return b; });
+  const boats = (teams || [null]).map(t => { const b = buildBoat(mat, t, ship, reducedMotion); scene.add(b.root); return b; });
   const gate = teams ? null : buildGate(mat); if (gate) { gate.root.visible = false; scene.add(gate.root); }
   const isle = buildIsland(island, mat); scene.add(isle.root); lit.forEach((on, i) => { if (on) isle.light(i, true); });
-  const isletKinds = [0, 1, 2, 3].map(isletGeometry), ISLETS = 12, islets = Array.from({ length: ISLETS }, (_, i) => { const kind = isletKinds[i % 4], m = new T.Mesh(kind.geo, mat); scene.add(m); return { m, r: kind.r }; });
+  const isletKinds = [0, 1, 2, 3].map(isletGeometry), ISLETS = 12;
+  const islets = Array.from({ length: ISLETS }, (_, i) => {
+    const kind = isletKinds[i%4], m = new T.Mesh(kind.geo, mat); scene.add(m);
+    const mark = i%4 === 3 ? buildIslandLandmark3D(T, LANDMARKS[(LANDMARKS.indexOf(island)+1+(i>>2)*3)%8]) : null;
+    if (mark) { mark.group.position.y = 5.69; mark.group.scale.setScalar(0.46); m.add(mark.group); }
+    return { m, r: kind.r, mark };
+  });
 
   const reef = (() => { const k = new Kit(); [[0, 0, 0, 1.9, 1.7], [-1.7, -0.3, 0.8, 1.2, 1.1], [1.6, -0.3, 0.5, 1.3, 1.25], [0.4, -0.3, 1.7, 1, 0.9], [-0.7, -0.4, -1.4, 1.2, 1]].forEach(([x, y, z, r, h], i) => k.put('rock', i % 2 ? '#6f7078' : '#85868d', [x, y, z], [r, h, r], [i, i * 2, 0])); const m = new T.Mesh(k.build(), mat); m.visible = false; scene.add(m); return { m, up: 0, want: 0, x: 0, s: 0 }; })();
 
   const coinMesh = new T.InstancedMesh(new T.CylinderGeometry(0.5, 0.5, 0.13, 14).rotateX(Math.PI / 2), new T.MeshLambertMaterial({ color: '#ffc531', emissive: '#a86400' }), 24); coinMesh.frustumCulled = false; coinMesh.count = 0; scene.add(coinMesh);
-  let coins = [];
+  const treasure = new T.InstancedMesh(buildTreasure(),mat,24);
+  treasure.count = 0; treasure.frustumCulled = false; scene.add(treasure);
+  const manta = buildManta(); scene.add(manta.group);
+  let coins = [], battle = null, storm = 0;
+  const violetSky = new T.Color('#473773'), stormWater = new T.Color('#09213f'), dusk = new T.Color('#172044');
   const line = teams ? (() => { const k = new Kit(); for (const x of [-12.5, 12.5]) { k.put('cyl', '#26384f', [x, 0.1, 0], [0.9, 0.9, 0.9]); for (let j = 0; j < 7; j++) k.put('cyl', j % 2 ? '#fbfaf4' : PEN, [x, 1.1 + j, 0], [0.17, 1, 0.17]); } for (let i = 0; i < 25; i++) k.put('box', (i % 2) ? '#fbfaf4' : '#19212b', [-12 + i, 7.2 - Math.sin((i / 24) * Math.PI) * 0.8, 0], [1, 0.9, 0.06]); const m = new T.Mesh(k.build(), mat); scene.add(m); return m; })() : null;
 
   const dolphinG = (() => { const k = new Kit(); k.put('ball', '#5f7f9c', [0, 0, 0], [0.42, 0.45, 1.45]).put('ball', '#dbe5ea', [0, -0.12, -0.1], [0.34, 0.36, 1.2]).put('cone', '#5f7f9c', [0, 0.02, -1.6], [0.17, 0.7, 0.14], [-Math.PI / 2, 0, 0]).put('pyr', '#4d6c88', [0, 0.52, 0.15], [0.1, 0.55, 0.32], [-0.4, 0, 0]).put('box', '#4d6c88', [0, 0.05, 1.55], [1.05, 0.08, 0.42]); return k.build(); })();
@@ -595,6 +685,14 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
       cameraView = mode === 'close' || mode === 'aerial' ? mode : 'chase';
       if (now) camSnap = true;
     },
+    get boss() { return battle?.active ? battle.boss : null; },
+    setBoss(active, { hpRatio, name } = {}) {
+      if (active && !battle) battle = buildBattle(scene, boats[0], reducedMotion);
+      battle?.set(active,hpRatio,name);
+      if (active) storm = 1;
+    },
+    fireBroadside(fromSide = 0, { crit = false } = {}) { battle?.fire(fromSide,crit); },
+    bossStrike() { battle?.strike(); },
     setHarbour(s) { harbour = s; },
     setFever(on) { feverOn = !!on; },
     setGate(s, texts) {
@@ -641,17 +739,18 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
     raiseReef(channel, s) { Object.assign(reef, { x: CHANNELS[channel], s, want: 1 }); this.splash(CHANNELS[channel], s, 40, 6); },
     sinkReef() { reef.want = 0; },
     setCoins(list) { coins = list; }, get coins() { return coins; },
-    leap() { dolphins.forEach(d => { d.t = -d.wait; }); },
+    leap() { if (reducedMotion) return; dolphins.forEach(d => { d.t = -d.wait; }); },
     light(i) { isle.light(i); const [x, y, z] = isle.spots[i]; Object.assign(glance, { x, z, t: 2.6 }); this.sparkle(x, y + 2, z - harbour, '#ffcf6b', 34, 4.5, 0.8, 3); },
     lanternAt(i) { const [x, y, z] = isle.spots[i]; return v3.set(x, y + 2, z - harbour).project(camera).clone(); },
-    sparkle(x, y, z, color, n, power = 5, size = 0.7, pull = 7) { tmp.set(color); for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, e = Math.random() * 2 - 1, r = Math.sqrt(1 - e * e), k = power * (0.35 + Math.random() * 0.8); sparks.add(x, y, z, Math.cos(a) * r * k, e * k + power * 0.4, Math.sin(a) * r * k, tmp, size * (0.5 + Math.random()), 0.5 + Math.random() * 0.7, pull); } },
-    splash(x, s, n, power) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, k = Math.random() * power * 0.5; spray.add(x + Math.cos(a) * 0.8, 0.2, -s + Math.sin(a) * 0.8, Math.cos(a) * k, power * (0.5 + Math.random() * 0.7), Math.sin(a) * k, WHITE, 0.2 + Math.random() * 0.3, 0.5 + Math.random() * 0.6, 14); } },
+    sparkle(x, y, z, color, n, power = 5, size = 0.7, pull = 7) { if (reducedMotion) return; tmp.set(color); for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, e = Math.random() * 2 - 1, r = Math.sqrt(1 - e * e), k = power * (0.35 + Math.random() * 0.8); sparks.add(x, y, z, Math.cos(a) * r * k, e * k + power * 0.4, Math.sin(a) * r * k, tmp, size * (0.5 + Math.random()), 0.5 + Math.random() * 0.7, pull); } },
+    splash(x, s, n, power) { if (reducedMotion) return; for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, k = Math.random() * power * 0.5; spray.add(x + Math.cos(a) * 0.8, 0.2, -s + Math.sin(a) * 0.8, Math.cos(a) * k, power * (0.5 + Math.random() * 0.7), Math.sin(a) * k, WHITE, 0.2 + Math.random() * 0.3, 0.5 + Math.random() * 0.6, 14); } },
     setDamage(lvl) {
       const prev = boats[0].damage, next = clamp(Math.round(lvl), 0, 3);
       boats[0].setDamage(next);
       if (next < prev) this.repairBurst(boats[0].x, boats[0].s);
     },
     splinter(x, s) {
+      if (reducedMotion) return;
       for (let i = 0; i < 24; i++) {
         const a = Math.random() * 6.283, k = 2 + Math.random() * 5;
         spray.add(x + Math.cos(a) * 0.7, 0.9, -s + Math.sin(a) * 0.8, Math.cos(a) * k, 3.2 + Math.random() * 4.5, Math.sin(a) * k, i % 3 === 0 ? SMOKE : WOOD, 0.26 + Math.random() * 0.26, 0.7 + Math.random() * 0.5, i % 3 === 0 ? -0.8 : 13);
@@ -660,6 +759,7 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
     },
     repairBurst(x, s) {
       repairGlow = 1;
+      if (reducedMotion) return;
       const by = boats[0] ? boats[0].h : 0, count = reducedMotion ? 16 : 36;
       for (let i = 0; i < count; i++) {
         const a = (i / count) * 6.2832 + Math.random() * 0.2;
@@ -671,6 +771,7 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
       this.sparkle(x, by + 2.3, -s, '#ffd86b', reducedMotion ? 8 : 18, reducedMotion ? 3.2 : 4.6, 0.78, 2.2);
     },
     surge(strength = 1) {
+      if (reducedMotion) return;
       const k = clamp(strength, 0.3, 1.4);
       surge = Math.max(surge, k);
       surgePeak = Math.max(surgePeak, k);
@@ -692,12 +793,14 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
       this.sparkle(x, y + 0.25, -s, '#fff8d6', fullWave ? 12 : 8, fullWave ? 3.2 : 2.3, fullWave ? 1.08 : 0.92, 1.8);
     },
     shake(k) { if (!reducedMotion) shake = Math.max(shake, k); },
-    setInset(top, bottom) { inset = { top, bottom }; },
+    setInset(top, bottom) { inset.top = top; inset.bottom = bottom; },
     resize(w, h, dpr) { W = w; H = h; ratio = dpr; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); camera.aspect = w / h; },
     lowerQuality() { if (ratio <= 1) return false; ratio = Math.max(1, ratio - 0.35); renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); return true; },
     // view: { mode: 'sail' | 'harbour' | 'race', fast: 0…1 }
     update(dt, view) {
       time += dt; orbit += dt;
+      // Freeze decorative motion without stopping navigation or the combat clock.
+      const motionTime = reducedMotion ? 0 : time;
       feverMix += ((feverOn ? 1 : 0) - feverMix) * Math.min(1, dt * (feverOn ? 2.8 : 2.2));
       if (feverMix < 0.001 && !feverOn) feverMix = 0;
       if (repairGlow > 0) repairGlow = Math.max(0, repairGlow - dt * 0.95);
@@ -732,69 +835,77 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
           eff.fog.lerp(LIGHTNING_COL, fl * 0.45);
         }
       }
-      NIGHT.value = cur.night * 0.95;
+      if (!battle?.active) storm = Math.max(0, storm - dt*0.6);
+      if (storm > 0) {
+        eff.top.lerp(dusk,0.94*storm); eff.mid.lerp(violetSky,0.91*storm);
+        eff.low.lerp(STORM_LOW,0.91*storm); eff.fog.lerp(STORM_FOG,0.92*storm);
+        eff.deep.lerp(stormWater,0.91*storm); eff.shallow.lerp(STORM_SHALLOW,0.72*storm);
+        eff.sky.lerp(STORM_SKY,0.42*storm); eff.sun.lerp(LIGHTNING_COL,0.65*storm);
+      }
+      NIGHT.value = Math.max(cur.night,storm*0.66) * 0.95;
       dir.set(-0.55, cur.up, -1).normalize();
-      const su = sky.material.uniforms; su.uTop.value.copy(eff.top); su.uMid.value.copy(eff.mid); su.uLow.value.copy(eff.low); su.uSun.value.copy(eff.sun); su.uDir.value.copy(dir); su.uStars.value = cur.stars * (1 - rainMix * 0.85); su.uTime.value = time; su.uRain.value = rainMix; su.uLightning.value = lightning;
-      const fogNear = mix(70, 48, rainMix), fogFar = mix(260, 195, rainMix);
+      const su = sky.material.uniforms; su.uTop.value.copy(eff.top); su.uMid.value.copy(eff.mid); su.uLow.value.copy(eff.low); su.uSun.value.copy(eff.sun); su.uDir.value.copy(dir); su.uStars.value = cur.stars * (1 - rainMix * 0.85); su.uTime.value = motionTime; su.uRain.value = Math.max(storm,rainMix); su.uLightning.value = lightning;
+      const fogNear = mix(70, 48, Math.max(rainMix,storm)), fogFar = mix(260, 195, Math.max(rainMix,storm));
       scene.fog.color.copy(eff.fog); scene.fog.near = fogNear; scene.fog.far = fogFar;
       hemi.color.copy(eff.sky); hemi.groundColor.copy(eff.ground); hemi.intensity = (1.75 - cur.night * 0.35) * (1 - rainMix * 0.22) + lightning * 0.45;
       sun.color.copy(eff.sun); sun.intensity = cur.power * (1 - rainMix * 0.46) + lightning * 0.3;
-      const wu = water.material.uniforms; wu.uTime.value = time; wu.uDeep.value.copy(eff.deep); wu.uShallow.value.copy(eff.shallow); wu.uFog.value.copy(eff.fog); wu.uSkyLow.value.copy(eff.low); wu.uSkyTop.value.copy(eff.mid); wu.uSun.value.copy(eff.sun); wu.uDir.value.copy(dir); wu.uFar.value.set(fogNear, fogFar, 0); wu.uRain.value = rainMix; wu.uNight.value = cur.night; wu.uLightning.value = lightning; farSea.material.color.copy(eff.fog);
+      const wu = water.material.uniforms; wu.uTime.value = motionTime; wu.uDeep.value.copy(eff.deep); wu.uShallow.value.copy(eff.shallow); wu.uFog.value.copy(eff.fog); wu.uSkyLow.value.copy(eff.low); wu.uSkyTop.value.copy(eff.mid); wu.uSun.value.copy(eff.sun); wu.uDir.value.copy(dir); wu.uFar.value.set(fogNear, fogFar, 0); wu.uRain.value = rainMix; wu.uNight.value = Math.max(cur.night,storm*0.68); wu.uLightning.value = lightning; farSea.material.color.copy(eff.fog);
       clouds.material.color.copy(eff.sky).lerp(eff.low, 0.35); clouds.material.emissive.copy(eff.mid).lerp(eff.low, 0.5).multiplyScalar(0.5 - cur.night * 0.3 + lightning * 0.35);
 
       // boats
       let lead = -Infinity, last = Infinity;
-      const fPulse = reducedMotion ? 1 : 0.92 + Math.sin(time * 6.4) * 0.08;
-      const wetHalo = 1 + rainMix * 0.32;
+      const fPulse = reducedMotion ? 1 : 0.92 + Math.sin(motionTime * 6.4) * 0.08;
+      const wetHalo = 1 + rainMix * 0.32 + storm * 0.18;
       for (let i = 0; i < boats.length; i++) {
         const b = boats[i], isPlayer = !teams && i === 0;
-        const z = -b.s, y = wave(b.x, z, time), fore = wave(b.x, z - 2, time), aft = wave(b.x, z + 2, time), l = wave(b.x - 1.2, z, time), r = wave(b.x + 1.2, z, time), e = Math.min(1, dt * 6), eRoll = Math.min(1, dt * 7.1);
+        const z = -b.s, y = wave(b.x, z, motionTime), fore = wave(b.x, z - 2, motionTime), aft = wave(b.x, z + 2, motionTime), l = wave(b.x - 1.2, z, motionTime), r = wave(b.x + 1.2, z, motionTime), e = Math.min(1, dt * 6), eRoll = Math.min(1, dt * 7.1);
         const list = b.damage * 0.085; // progressive naval battle list when damaged
         b.h += (y + b.lift - b.h) * Math.min(1, dt * 9); b.pitch += (Math.atan2(fore - aft, 4) * 0.9 + b.speed * 0.002 - b.pitch) * e; b.roll += (Math.atan2(r - l, 2.4) * 0.7 - b.lean * 0.19 + list - b.roll) * eRoll;
         b.root.position.set(b.x, b.h - 0.12 - b.damage * 0.06, z); b.root.rotation.y = -b.lean * 0.24 + b.yaw; b.body.rotation.set(b.pitch, 0, b.roll); b.root.updateMatrixWorld();
-        b.pose(dt, time, isPlayer ? feverMix * 0.24 : 0);
+        b.pose(dt, motionTime, isPlayer ? feverMix : 0);
         b.wake += (clamp(b.speed / 17, 0, 1) - b.wake) * Math.min(1, dt * 2.5);
         wu.uHull.value[i].set(b.x, z, 1); wu.uWake.value[i] = b.wake;
         if (b.s > lead) lead = b.s; if (b.s < last) last = b.s;
-        if (!teams && b.speed > 12 && Math.random() < dt * 26) for (let q = -1; q <= 1; q += 2) spray.add(b.x + q * 0.6, b.h + 0.2, z - 2, q * (1.5 + Math.random() * 2), 1.6 + Math.random() * 1.8, 1 + Math.random() * 2, WHITE, 0.16 + Math.random() * 0.2, 0.5, 9);
+        if (!reducedMotion && !teams && b.speed > 12 && Math.random() < dt * 26) for (let q = -1; q <= 1; q += 2) spray.add(b.x + q * 0.6, b.h + 0.2, z - 2, q * (1.5 + Math.random() * 2), 1.6 + Math.random() * 1.8, 1 + Math.random() * 2, WHITE, 0.16 + Math.random() * 0.2, 0.5, 9);
         if (isPlayer && goldWake > 0.15 && Math.random() < dt * 28 * Math.min(1, goldWake)) for (let q = -1; q <= 1; q += 2) sparks.add(b.x + q * (0.9 + Math.random() * 0.8), b.h + 0.25, z + 1.4 + Math.random() * 1.6, q * (1.2 + Math.random() * 1.6), 0.9 + Math.random() * 1.6, 2.4 + Math.random() * 2.5, Math.random() < 0.35 ? GOLD_LIGHT : GOLD, 0.52 + Math.random() * 0.35, 0.45 + Math.random() * 0.3, 4.2);
-        if (isPlayer && feverMix > 0.08 && b.speed > 3 && Math.random() < dt * (reducedMotion ? 8 : 28) * feverMix) for (let q = -1; q <= 1; q += 2) sparks.add(b.x + q * (0.45 + Math.random() * 0.65), b.h + 0.26 + Math.random() * 0.3, z - 2.25 + Math.random() * 1.1, q * (1.1 + Math.random() * 1.6), 1.45 + Math.random() * 2.0, 1.8 + Math.random() * 2.7, Math.random() < 0.42 ? GOLD_LIGHT : GOLD, 0.48 + Math.random() * 0.36, 0.45 + Math.random() * 0.35, 4.8);
-        if (!teams && b.damage >= 1 && Math.random() < dt * (b.damage * 7)) {
+        if (!reducedMotion && isPlayer && feverMix > 0.08 && b.speed > 3 && Math.random() < dt * (reducedMotion ? 8 : 28) * feverMix) for (let q = -1; q <= 1; q += 2) sparks.add(b.x + q * (0.45 + Math.random() * 0.65), b.h + 0.26 + Math.random() * 0.3, z - 2.25 + Math.random() * 1.1, q * (1.1 + Math.random() * 1.6), 1.45 + Math.random() * 2.0, 1.8 + Math.random() * 2.7, Math.random() < 0.42 ? GOLD_LIGHT : GOLD, 0.48 + Math.random() * 0.36, 0.45 + Math.random() * 0.35, 4.8);
+        if (!reducedMotion && !teams && b.damage >= 1 && Math.random() < dt * (b.damage * 7)) {
           const side = b.damage >= 2 && Math.random() < 0.5 ? -0.9 : 0.9;
           spray.add(b.x + side, b.h + 0.85, z + (side > 0 ? -0.35 : 0.45), (Math.random() - 0.5) * 0.7, 1.8 + Math.random() * 1.2, 0.8 + Math.random() * 0.8, SMOKE, 0.34 + b.damage * 0.12, 0.95 + Math.random() * 0.45, -0.7);
         }
         const g = v3.set(b.glow.x, b.glow.y, b.glow.z).applyMatrix4(b.body.matrixWorld);
         const fBoost = isPlayer ? feverMix * 1.15 * fPulse : 0, rBoost = isPlayer ? repairGlow : 0;
-        const lStr = Math.max(cur.night * (1 + rainMix * 0.18), rainMix * 0.42, fBoost, rBoost);
+        const lStr = Math.max(storm*0.56, cur.night * (1 + rainMix * 0.18), rainMix * 0.42, fBoost, rBoost);
         lampGlow.setPoint(i, g.x, g.y, g.z, lStr * (0.94 + (isPlayer ? feverMix * 0.12 - rBoost * 0.3 : 0)), lStr * (0.58 + (isPlayer ? feverMix * 0.22 + rBoost * 0.4 : 0)), lStr * (0.22 + (isPlayer ? feverMix * 0.12 + rBoost * 0.5 : 0)), (2.8 + cur.night * 1.1 + (isPlayer ? feverMix * 2.5 * fPulse + rBoost * 2.8 : 0)) * wetHalo);
         if (isPlayer) {
           const mg = v3.set(b.mastGlow.x, b.mastGlow.y, b.mastGlow.z).applyMatrix4(b.body.matrixWorld);
           const mStr = Math.max(cur.night * 0.78, rainMix * 0.35, feverMix * 1.1 * fPulse, rBoost * 1.1);
           lampGlow.setPoint(HULLS, mg.x, mg.y, mg.z, mStr * (1.0 - rBoost * 0.35), mStr * (0.78 + rBoost * 0.2), mStr * (0.32 + rBoost * 0.42), mStr > 0.02 ? (2.4 + cur.night * 1.1 + feverMix * 3.1 * fPulse + rBoost * 3.0) * wetHalo : 0);
           b.mastLamp.material.color.copy(MAST_IDLE).lerp(rBoost > 0.1 ? EMERALD_LIGHT : MAST_HOT, clamp(Math.max(cur.night * 0.92, rainMix * 0.4, feverMix, rBoost), 0, 1));
-          b.sternLamp.material.opacity = clamp(Math.max(cur.night * 0.82, rainMix * 0.42, feverMix * 0.92, rBoost * 0.95), 0, 1);
           b.sternLamp.material.color.copy(MAST_HOT).lerp(EMERALD_LIGHT, rBoost * 0.75);
           b.sail.material.emissive.copy(SAIL_WHITE).lerp(SAIL_FEVER, Math.max(feverMix * 0.55, cur.night * 0.22)).lerp(EMERALD_LIGHT, rBoost * 0.35);
           b.sail.material.emissiveIntensity = 0.28 + cur.night * 0.16 + feverMix * 0.2 + rBoost * 0.22;
           b.flag.material.emissiveIntensity = 0.25 + cur.night * 0.12 + feverMix * 0.35;
         } else {
           b.mastLamp.material.color.copy(MAST_IDLE).lerp(MAST_HOT, Math.max(cur.night * 0.85, rainMix * 0.35));
-          b.sternLamp.material.opacity = clamp(Math.max(cur.night * 0.72, rainMix * 0.3), 0, 1);
         }
       }
       if (teams) lampGlow.setPoint(HULLS, 0, -99, 0, 0, 0, 0, 0);
       lampGlow.touch();
       const me = boats[0];
+      if (battle?.active) battle.update(dt,motionTime,gateS,this);
+      manta.update(motionTime,me.s);
+      wu.uManta.value.copy(manta.group.position);
 
       // gate
       if (gate && gate.root.visible) {
-        const gPulse = reducedMotion ? 1 : 0.93 + Math.sin(time * 7.2) * 0.07;
+        const gPulse = reducedMotion ? 1 : 0.93 + Math.sin(motionTime * 7.2) * 0.07;
         for (let i = 0; i < gate.sails.length; i++) {
           const l = gate.sails[i];
           l.lift += (l.want - l.lift) * Math.min(1, dt * 7);
           l.tint += (l.wantTint - l.tint) * Math.min(1, dt * 6);
           l.glow += (l.wantGlow - l.glow) * Math.min(1, dt * 10);
-          l.m.position.y = 5.25 + l.lift; l.wave(time, i);
+          l.m.position.y = 5.25 + l.lift; l.wave(motionTime, i);
           l.m.material.color.setRGB(1, 1, 1).lerp(eff.low, 0.1 + cur.night * 0.08).lerp(GATE_GOLD, cur.night * 0.26 + clamp(l.glow, 0, 1) * 0.22).multiplyScalar(l.tint * (1 - cur.night * 0.06));
           const arch = gate.arches[i], gAmt = clamp(l.glow, 0, 1.2), gNorm = clamp(gAmt, 0, 1);
           arch.mat.color.copy(ARCH_IDLE).lerp(l.glowKind === 1 ? EMERALD_LIGHT : ARCH_HOT, Math.max(gNorm, cur.night * 0.45));
@@ -816,19 +927,20 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
           else gate.glows.setPoint(p, pl.x, 7.22, 0.15, strength * 1.0, strength * 0.78, strength * 0.32, strength > 0.02 ? (2.0 + Math.max(gAmt, baseNight * 0.7) * 2.9) * gPulse * wetHalo : 0);
         }
         gate.glows.touch();
-        const past = Math.max(0, me.s - gateS - 1.2) * (me.speed > 8 ? 1 : 0); gate.sunk = past ? Math.min(9.5, Math.max(gate.sunk, past * 1.25)) : gate.sunk; gate.root.position.y = wave(0, -gateS, time) * 0.25 - gate.sunk; if (gate.sunk > 9.4) gate.root.visible = false;
+        const past = Math.max(0, me.s - gateS - 1.2) * (me.speed > 8 ? 1 : 0); gate.sunk = past ? Math.min(9.5, Math.max(gate.sunk, past * 1.25)) : gate.sunk; gate.root.position.y = wave(0, -gateS, motionTime) * 0.25 - gate.sunk; if (gate.sunk > 9.4) gate.root.visible = false;
       }
       // reef
       reef.up += (reef.want - reef.up) * Math.min(1, dt * (reef.want ? 7 : 2)); reef.m.visible = reef.up > 0.02; reef.m.position.set(reef.x, -2.6 + reef.up * 2.7, -reef.s);
       // islands
-      isle.root.position.set(0, 0, -harbour); isle.root.visible = harbour - lead < 330; if (isle.root.visible) isle.update(dt, time, cur.night);
-      if (line) line.position.set(0, wave(0, -(harbour - 46), time) * 0.2, -(harbour - 46));
+      isle.root.position.set(0, 0, -harbour); isle.root.visible = harbour - lead < 330; if (isle.root.visible) isle.update(dt, motionTime, cur.night);
+      if (line) line.position.set(0, wave(0, -(harbour - 46), motionTime) * 0.2, -(harbour - 46));
       let scount = 0;
       const s0 = shorePool[scount++]; s0.x = 0; s0.z = -harbour; s0.r = R * 0.93; s0.d = Math.hypot(s0.x, s0.z + me.s);
       const step = 34, base = Math.floor((me.s - 40) / step);
       for (let i = 0; i < islets.length; i++) {
         const o = islets[i], n = base + ((i - base) % ISLETS + ISLETS) % ISLETS, s = n * step + rand(n) * 14, side = n % 2 ? 1 : -1, x = side * ((teams ? 34 : 23) + rand(n + 0.5) ** 1.5 * 52);
-        o.m.visible = s < harbour - 48 && n > -3; o.m.position.set(x, 0, -s); o.m.rotation.y = rand(n * 3) * 6.28;
+        o.m.visible = s < harbour - 48 && n > -3; o.m.position.set(x, 0, -s); o.m.rotation.y = o.mark ? -side*0.46 : rand(n * 3) * 6.28;
+        if (o.mark && o.m.visible) o.mark.update(motionTime);
         if (o.m.visible && s > me.s - 20) { const sp = shorePool[scount++]; sp.x = x; sp.z = -s; sp.r = o.r * 0.95; sp.d = Math.hypot(x, -s + me.s); }
       }
       const sr = shorePool[scount++]; sr.x = reef.x; sr.z = -reef.s; sr.r = reef.up > 0.05 ? 2.3 * reef.up : -1; sr.d = Math.hypot(sr.x, sr.z + me.s);
@@ -839,12 +951,26 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
       }
       for (let i = 0; i < SHORES; i++) { if (i < scount) { const sp = shorePool[i]; wu.uShore.value[i].set(sp.x, sp.z, sp.r); } else wu.uShore.value[i].set(0, 0, -1); }
       // coins
-      let n = 0; for (let i = 0; i < coins.length; i++) { const c = coins[i]; if (!c.taken && c.s > me.s - 6 && c.s < me.s + 120 && n < 24) { m4.compose(v3.set(c.x, wave(c.x, -c.s, time) + 1.15 + Math.sin(time * 3 + c.s) * 0.1, -c.s), q4.setFromAxisAngle(up, time * 3 + c.s * 0.3), one); coinMesh.setMatrixAt(n++, m4); } } coinMesh.count = n; coinMesh.instanceMatrix.needsUpdate = true; if (n > 0) coinMesh.material.emissiveIntensity = 0.9 + Math.sin(time * 6) * 0.22;
+      let n = 0, chests = 0;
+      for (let i = 0; i < coins.length && n < 24; i++) {
+        const c = coins[i];
+        if (c.taken || c.s < me.s-6 || c.s > me.s+120) continue;
+        const y = wave(c.x,-c.s,motionTime) + Math.sin(motionTime*3+c.s)*0.1;
+        if (i%5 === 4) {
+          m4.compose(v3.set(c.x,y,-c.s), q4.setFromAxisAngle(up,0.26*Math.sin(motionTime*1.9)), one);
+          treasure.setMatrixAt(chests++,m4);
+        }
+        m4.compose(v3.set(c.x,y+(i%5 === 4 ? 1.96 : 1.15),-c.s),q4.setFromAxisAngle(up,motionTime*3+(reducedMotion ? 0 : c.s*0.3)),one);
+        coinMesh.setMatrixAt(n++,m4);
+      }
+      treasure.count = chests; treasure.instanceMatrix.needsUpdate = true;
+      coinMesh.count = n; coinMesh.instanceMatrix.needsUpdate = true;
+      if (n > 0) coinMesh.material.emissiveIntensity = 0.9 + Math.sin(motionTime*6)*0.22;
       // dolphins
       for (let i = 0; i < dolphins.length; i++) { const d = dolphins[i]; if (d.t > 2.7) { d.m.visible = false; continue; } const was = d.t; d.t += dt; if (d.t < 0) continue; const hop = (d.t % 1.35) / 1.35, a = hop * Math.PI, x = me.x + d.side * (4 + d.wait * 2.4), s = me.s + 1.5 + d.t * 1.6; d.m.visible = true; d.m.position.set(x, Math.sin(a) * 2.3 - 0.7, -s); d.m.rotation.x = Math.cos(a) * 0.85; if (was < 0 || Math.floor(was / 1.35) !== Math.floor(d.t / 1.35)) this.splash(x, s, 12, 4); }
       // clouds and gulls
-      for (let i = 0; i < CLOUDS; i++) { const a = -Math.PI * (0.02 + 0.96 * ((i + rand(i)) / CLOUDS)), r = 330 + rand(i + 5) * 120, w = 14 + rand(i + 8) * 22; m4.compose(v3.set(Math.cos(a) * r + Math.sin(time * 0.01 + i) * 12, 34 + rand(i + 2) * 95, -me.s + Math.sin(a) * r), q4.setFromAxisAngle(up, i), scaleV.set(w, w * 0.42, w * 0.6)); clouds.setMatrixAt(i, m4); } clouds.instanceMatrix.needsUpdate = true;
-      for (let i = 0; i < 5; i++) { const a = time * 0.35 + i * 1.3; m4.compose(v3.set(Math.cos(a) * (13 + i * 3), 13 + Math.sin(time * 0.7 + i) * 1.5 + i, -me.s - 34 + Math.sin(a) * 14), q4.setFromAxisAngle(up, -a), one); m4.elements[5] = 1 + Math.sin(time * 7 + i * 2) * 1.6; gulls.setMatrixAt(i, m4); } gulls.instanceMatrix.needsUpdate = true;
+      for (let i = 0; i < CLOUDS; i++) { const a = -Math.PI * (0.02 + 0.96 * ((i + rand(i)) / CLOUDS)), r = 330 + rand(i + 5) * 120, w = 14 + rand(i + 8) * 22; m4.compose(v3.set(Math.cos(a) * r + Math.sin(motionTime * 0.01 + i) * 12, 34 + rand(i + 2) * 95, -me.s + Math.sin(a) * r), q4.setFromAxisAngle(up, i), scaleV.set(w, w * 0.42, w * 0.6)); clouds.setMatrixAt(i, m4); } clouds.instanceMatrix.needsUpdate = true;
+      for (let i = 0; i < 5; i++) { const a = motionTime * 0.35 + i * 1.3; m4.compose(v3.set(Math.cos(a) * (13 + i * 3), 13 + Math.sin(motionTime * 0.7 + i) * 1.5 + i, -me.s - 34 + Math.sin(a) * 14), q4.setFromAxisAngle(up, -a), one); m4.elements[5] = 1 + Math.sin(motionTime * 7 + i * 2) * 1.6; gulls.setMatrixAt(i, m4); } gulls.instanceMatrix.needsUpdate = true;
       sparks.update(dt); spray.update(dt);
 
       if (surge > 0) { surge = Math.max(0, surge - dt * 1.15); if (surge === 0) surgePeak = 0; }
@@ -885,21 +1011,33 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
       fov += (wantFov - fov) * (first ? 1 : Math.min(1, dt * 4)); first = false;
       shake = Math.max(0, shake - dt * 1.7); const j = shake * shake * 0.7;
       camera.position.set(eye.x + (Math.random() - 0.5) * j, eye.y + (Math.random() - 0.5) * j, eye.z); camera.lookAt(look); camera.fov = fov;
-      camera.setViewOffset(W, H, 0, -(inset.top - inset.bottom) * 0.5, W, H); camera.updateProjectionMatrix();
-      sky.position.copy(camera.position); farSea.position.set(camera.position.x, -1.2, camera.position.z);
+      let offset = (inset.top - inset.bottom)*0.5;
+      if (battle?.active && view.mode === 'sail') {
+        // Frame the crest and the transom inside the actual gap between the
+        // question and the answers, including when the prompt wraps on a phone.
+        camera.updateMatrixWorld();
+        v3.set(0,14.8,-me.s-32).applyMatrix4(camera.matrixWorldInverse);
+        const crest = -v3.y/v3.z;
+        v3.set(me.x,-0.4,-me.s+2.5).applyMatrix4(camera.matrixWorldInverse);
+        const stern = -v3.y/v3.z;
+        const px = Math.max(H*0.25,Math.min(H/(2*Math.tan(fov*Math.PI/360)),(H-inset.top-inset.bottom-10)/(crest-stern)));
+        camera.fov = Math.atan(H/(2*px))*360/Math.PI;
+        offset += px*(crest+stern)*0.5;
+      }
+      camera.setViewOffset(W, H, 0, -offset, W, H); camera.updateProjectionMatrix();
+      sky.position.copy(camera.position); farSea.position.set(camera.position.x, -2.3, camera.position.z);
       water.position.set(Math.round(camera.position.x / CELL) * CELL, 0, Math.round((camera.position.z - CELL * 44) / CELL) * CELL);
       sun.position.set(me.x - 14, 8 + cur.up * 16, -me.s + 7); sun.target.position.set(me.x, 0, -me.s - 4);
       // 3D slanted rain streaks (only updated when raining, zero per-frame allocations)
-      rainMesh.visible = rainMix > 0.01;
+      rainMesh.visible = !reducedMotion && rainMix > 0.01;
       if (rainMesh.visible) {
-        const rScale = reducedMotion ? 0.34 : 1, lenScale = reducedMotion ? 0.65 : 1;
         const ax = camera.position.x * 0.45 + look.x * 0.55, az = camera.position.z * 0.45 + look.z * 0.55;
         const x0 = ax - RAIN_SX * 0.5, z0 = az - RAIN_SZ * 0.5, yMin = Math.max(0.2, camera.position.y - RAIN_SY * 0.72);
         const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
         rainMat.color.copy(RAIN_DAY_COL).lerp(RAIN_NIGHT_COL, cur.night).lerp(LIGHTNING_COL, lightning * 0.65);
         rainMat.opacity = (0.36 + cur.night * 0.14 + lightning * 0.25) * rainMix;
         for (let i = 0; i < RAIN_COUNT; i++) {
-          const fall = rainSpd[i] * rScale * dt;
+          const fall = rainSpd[i] * dt;
           let ry = rainY[i] - fall;
           if (ry < 0) ry += RAIN_SY;
           rainY[i] = ry;
@@ -911,13 +1049,13 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
           const wy = yMin + ((ry % RAIN_SY) + RAIN_SY) % RAIN_SY;
           const dx = wx - cx, dy = wy - cy, dz = wz - cz;
           if (dx * dx + dy * dy + dz * dz < 9) scaleV.set(0, 0, 0);
-          else scaleV.set(1, rainLen[i] * lenScale, 1);
+          else scaleV.set(1, rainLen[i], 1);
           m4.compose(v3.set(wx, wy, wz), rainQ, scaleV);
           rainMesh.setMatrixAt(i, m4);
         }
         rainMesh.instanceMatrix.needsUpdate = true;
       }
-      const ptScale = (H * ratio) / (2 * Math.tan((fov * Math.PI) / 360));
+      const ptScale = (H * ratio) / (2 * Math.tan((camera.fov * Math.PI) / 360));
       for (let i = 0; i < glowLayers.length; i++) glowLayers[i].scale.value = ptScale;
       renderer.render(scene, camera);
     },
@@ -925,7 +1063,7 @@ export function createWorld(canvas, { island, lit = [], teams = null, reducedMot
       const geos = new Set(), mats = new Set(), texs = new Set(), insts = [];
       scene.traverse(o => {
         if (o.isInstancedMesh && typeof o.dispose === 'function') insts.push(o);
-        if (o.geometry && !SHARED_GEOS.has(o.geometry)) geos.add(o.geometry);
+        if (o.geometry) geos.add(o.geometry);
         const m = o.material;
         if (m) {
           if (Array.isArray(m)) { for (let i = 0; i < m.length; i++) mats.add(m[i]); }

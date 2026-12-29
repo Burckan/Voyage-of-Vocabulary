@@ -9,6 +9,7 @@ import { openVoyage, soundSwitches } from './sail.js';
 import { openCove } from './cove.js';
 import { openDuelSetup } from './duel.js';
 import { openRaceSetup } from './race.js';
+import { openShipyard3D } from './shipyard3d.js';
 import { el, esc, plural, dayName, openSheet, note, SPEAKER, LANTERN } from './dom.js';
 import './install.js';
 
@@ -28,10 +29,24 @@ const host = {
   save, settings, sound, voice, day, keep: keepProgress, keepSettings, stored: canKeep,
   dueCount: () => dueItems(save, ITEMS, day()).length,
   setSound(k, on) { settings[k] = on; keepSettings(); if (k === 'voice') { voice.on = on; if (!on) voice.hush(); } else { sound[k] = on; if (k === 'music' && !on) sound.stop(); } },
-  closed(next, { island, review }) { draw(); if (next === 'again') review ? sailReview() : sail(island); else if (next === 'cove') visitCove(island); else $('log').querySelector('button')?.focus({ preventScroll: true }); },
+  openBossVoyage(isle) { openBossVoyage(isle); },
+  openShipyard(isle, opts) { return openShipyard(isle, opts); },
+  closed(next, { island, review, mode } = {}) { draw(); if (next === 'again') mode === 'boss' ? openBossVoyage(island) : review ? sailReview() : sail(island); else if (next === 'cove') visitCove(island); else if (next === 'shipyard') openShipyard(island); else $('log').querySelector('button')?.focus({ preventScroll: true }); },
 };
 
 function sail(island) { closeSheets(); openVoyage(host, island, pickPhrases(save, island.items, day())); }
+function openBossVoyage(isle = nextIsland()) {
+  const island = (typeof isle === 'string' ? ISLANDS.find(i => i.id === isle) : isle) || nextIsland();
+  closeSheets();
+  openVoyage(host, island, pickPhrases(save, island.items, day()), { review: false, mode: 'boss' });
+}
+function openShipyard(isle = null, opts = {}) {
+  const island = (typeof isle === 'string' ? ISLANDS.find(i => i.id === isle) : isle) || nextIsland();
+  closeSheets();
+  const s = openShipyard3D(host, { ...opts, island, onClose: () => { if (sheet === s) sheet = null; } });
+  sheet = s;
+  return s;
+}
 function visitCove(island) { closeSheets(); openCove(host, island); }
 function duelIsland(island) { closeSheets(); openDuelSetup(host); const sel = $('duel-island'); if (sel && island) sel.value = island.id; }
 function sailReview() {
@@ -215,11 +230,12 @@ function openIsland(island) {
       <div><dt>Cove stars</dt><dd>★ ${starCount}/12</dd></div>
       <div><dt>Beacon</dt><dd>${beacon ? 'Shining' : 'Unlit'}</dd></div>
     </dl>
-    <div class="row"><button type="button" class="main" data-first data-go>${lit === 20 ? 'Sail here again' : `Set sail with ${plural(five.length, 'phrase')}`}</button><button type="button" class="plain" data-cove>Explore cove</button><button type="button" class="plain" data-duel>IELTS Duel</button></div>${fresh && fresh < five.length ? `<p class="count">${fresh} new, ${five.length - fresh} you have met before.</p>` : ''}
+    <div class="row"><button type="button" class="main" data-first data-go>${lit === 20 ? 'Sail here again' : `Set sail with ${plural(five.length, 'phrase')}`}</button><button type="button" class="plain" data-cove>Explore cove</button><button type="button" class="plain" data-duel>IELTS Duel</button><button type="button" class="plain" data-shipyard>3D Shipyard &amp; Codex</button></div>${fresh && fresh < five.length ? `<p class="count">${fresh} new, ${five.length - fresh} you have met before.</p>` : ''}
     <h3>The phrases</h3><ul class="phrases">${island.items.map(i => `<li><details name="phrase"><summary>${LANTERN(isLit(save, i.id))}<span>${esc(i.p)}</span></summary><div class="inside"><p>${esc(i.def[0].toUpperCase() + i.def.slice(1))}.</p><p class="eg">${esc(i.s).replace('___', `<b>${esc(i.s.startsWith('___') ? i.p[0].toUpperCase() + i.p.slice(1) : i.p)}</b>`)}</p><div class="aids">${hasVoice(i.p) ? `<button type="button" class="quiet" data-say="${esc(i.p)}">${SPEAKER}Listen</button>` : ''}<button type="button" class="quiet" data-tr aria-expanded="false">Turkish</button><p class="tr" lang="tr" hidden>${esc(i.tr)}</p></div></div></details></li>`).join('')}</ul></div>`);
   box.querySelector('[data-go]').addEventListener('click', () => sail(island));
   box.querySelector('[data-cove]').addEventListener('click', () => visitCove(island));
   box.querySelector('[data-duel]').addEventListener('click', () => duelIsland(island));
+  box.querySelector('[data-shipyard]').addEventListener('click', () => openShipyard(island));
   box.querySelectorAll('[data-say]').forEach(b => b.addEventListener('click', () => voice.say(b.dataset.say, true)));
   box.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', () => { const p = b.nextElementSibling; p.hidden = !p.hidden; b.setAttribute('aria-expanded', String(!p.hidden)); }));
   closeSheets();
@@ -319,6 +335,7 @@ function openPassport() {
   const totalStars = ISLANDS.reduce((sum, isl) => sum + ((cove.stars && Array.isArray(cove.stars[isl.id])) ? cove.stars[isl.id].length : 0), 0);
   const beacons = ISLANDS.filter(isl => cove.beacons && cove.beacons[isl.id]).length;
   const duelWins = Number(cove.duelWins) || 0;
+  const bossWins = Number(cove.bossWins) || 0;
   const streak = Number(cove.dailyStreak) || 0;
   const mastered = ISLANDS.filter(isl => litOn(save, isl) === 20).length;
   const voyages = Number(save.voyages) || 0;
@@ -343,6 +360,7 @@ function openPassport() {
       <div><dt>Cove stars</dt><dd>★ ${totalStars}/96</dd></div>
       <div><dt>Beacons</dt><dd>${beacons}/8</dd></div>
       <div><dt>Duel wins</dt><dd>${duelWins}</dd></div>
+      ${bossWins > 0 ? `<div><dt>Boss wins</dt><dd>${bossWins}</dd></div>` : ''}
       <div><dt>Quest streak</dt><dd>${streak}d</dd></div>
     </dl>
     <div class="pass-grid">${ISLANDS.map(isl => {
@@ -373,11 +391,26 @@ if ($('to-passport') && !$('to-gallery')) {
   const galleryLink = el('<button type="button" id="to-gallery">Gallery</button>');
   $('to-passport').insertAdjacentElement('afterend', galleryLink);
 }
+const shipyardAnchor = $('to-gallery') || $('to-passport');
+if (shipyardAnchor && !$('to-shipyard')) {
+  shipyardAnchor.insertAdjacentElement('afterend', el('<button type="button" id="to-shipyard">3D Shipyard</button>'));
+}
+if ($('to-shipyard') && !$('to-boss')) {
+  $('to-shipyard').insertAdjacentElement('afterend', el('<button type="button" id="to-boss">Boss Voyage</button>'));
+}
 $('to-gallery')?.addEventListener('click', openGallery);
+$('to-shipyard')?.addEventListener('click', () => openShipyard(nextIsland()));
+$('to-boss')?.addEventListener('click', () => openBossVoyage(nextIsland()));
 $('to-help').addEventListener('click', openHelp);
 $('to-sound').addEventListener('click', () => { const box = el('<div><h2>Sound</h2></div>'); box.append(soundSwitches(host)); openSheet(box, { label: 'Sound' }); });
 $('to-race').addEventListener('click', () => openRaceSetup(host));
 window.__openGallery = openGallery;
+window.__openShipyard = (a, b) => {
+  if (a && typeof a === 'object' && a.save && a.keep) return openShipyard3D(a, b);
+  if (a && typeof a === 'object' && ('initialTab' in a || 'island' in a)) return openShipyard(a.island || null, a);
+  return openShipyard(a || null, b || {});
+};
+window.__openBoss = openBossVoyage;
 
 draw(); if (!canKeep) note('This browser does not store anything, so your lanterns will be gone when you close the page. Private windows do this.', { time: 0, actions: [{ label: 'OK' }] });
 if (document.fonts && document.fonts.load) document.fonts.load('40px "Young Serif"').catch(() => {});

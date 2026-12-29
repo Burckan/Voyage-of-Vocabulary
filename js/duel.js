@@ -11,6 +11,7 @@ const P1_SOLO_KEYS = { a: 0, s: 1, d: 2, 1: 0, 2: 1, 3: 2 };
 const P2_KEYS = { j: 0, k: 1, l: 2 };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const KO_STOP = 0.14, KO_DURATION = 0.68;
 let duelBgImg = null, duelBgReady = false;
 function ensureDuelBg() {
   if (duelBgImg) return;
@@ -143,6 +144,11 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
   if (sound && sound.start) { sound.start(); sound.energy(0.68); }
 
   let done = false, raf = 0, last = 0, time = 0, pauseNext = 0, shake = 0, hitStop = 0, bannerTimer = 1.4, victoryTimer = 0;
+  let finisher = null;
+  function clearFinisher() {
+    finisher = null;
+    root.classList.remove('is-ko-zoom');
+  }
   let stormFlash = 0, stormNext = 0.45;
   let seenPrompt = null, lastPrompt = null, wrongPicks = [new Set(), new Set()];
   const anim = [
@@ -285,6 +291,8 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     if (!p) { btns.forEach(b => { b.disabled = true; }); return; }
     if (p !== seenPrompt) {
       seenPrompt = p;
+      // 29.12.2026 – A miss stays counterable until the next prompt, even after lock expires.
+      for (const a of anim) a.guardBreak = null;
       wrongPicks = [new Set(), new Set()];
       lastPrompt = { options: [...p.options], right: typeof p.right === 'number' ? p.right : -1 };
     }
@@ -323,15 +331,22 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
 
   function applyOutcome(res, pickPlayer = -1, pickChoice = -1) {
     if (!res) return;
+    if (res.type === 'miss' || res.type === 'both-miss') {
+      anim[res.player].guardBreak = time;
+      syncHud();
+    }
     if (res.type === 'hit') {
+      // A fast counter replaces the guard callout at the same position.
+      if (res.counter && floats.at(-1)?.text === 'GUARD OPEN!') floats.pop();
       if (!res.ko) { $('[data-banner]').hidden = true; bannerTimer = 0; }
       const att = anim[res.attacker], def = anim[res.defender];
       att.lunge = 1;
       def.hurt = 1;
       def.knock = res.special ? 1.35 : 1;
       if (res.special) att.special = 1;
-      hitStop = reduced() ? 0 : (res.special ? 0.085 : res.crit ? 0.068 : 0.055);
-      shake = reduced() ? 0 : (res.special ? (res.crit ? 19 : 16) : res.crit ? 11 : 8);
+      const still = reduced();
+      hitStop = still ? 0 : res.ko ? KO_STOP : res.special ? 0.085 : res.crit ? 0.068 : 0.055;
+      shake = still ? 0 : (res.special ? (res.crit ? 19 : 16) : res.crit ? 11 : 8);
       const fx = def.baseX, fy = 176;
       launchShot(res.attacker, res.defender, res);
       addRing(fx, fy, res.special ? '#ffd86b' : '#ffffff', res.special ? 105 : 64);
@@ -359,6 +374,10 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       else if (res.kind === 'form') $('[data-sent]').innerHTML = `<span class="duel-filled-ans">✓ ${esc(res.item.p)}</span> — ${esc(res.item.def)}`;
       if (res.ko) {
         def.ko = true;
+        if (!still) {
+          finisher = { x: def.baseX, age: 0 };
+          root.classList.add('is-ko-zoom');
+        }
         if (sound.horn) sound.horn();
         showBanner(res.matchWinner >= 0 ? `KO! ${match.fighters[res.matchWinner].name.toUpperCase()} WINS!` : `KO! ${match.fighters[res.attacker].name.toUpperCase()} TAKES ROUND ${match.round}`, 2.4);
         pauseNext = 2.1;
@@ -434,21 +453,219 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     box.querySelector('[data-back]').addEventListener('click', () => sheet.close());
   }
 
-  function drawFighter(f, i) {
+  function facet(color, ...xy) {
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(xy[0], xy[1]);
+    for (let k = 2; k < xy.length; k += 2) ctx.lineTo(xy[k], xy[k + 1]);
+    ctx.closePath(); ctx.fill();
+  }
+
+  function glow(x, y, r, color) {
+    const light = ctx.createRadialGradient(x, y, 0, x, y, r);
+    light.addColorStop(0, color); light.addColorStop(1, 'transparent');
+    ctx.fillStyle = light; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+  }
+
+  function drawMoonlight(t, sudden) {
+    ctx.save();
+    ctx.globalAlpha = sudden ? 0.4 : 1;
+    glow(450, 74, 152, '#ffefbc55');
+    for (let k = -4; k <= 4; k++) {
+      const slope = k * 0.39 + 0.14 * Math.sin(t * 0.34 + k * 0.7);
+      const w = k % 2 ? 48 : 15;
+      ctx.save();
+      ctx.transform(1, 0, slope, 1, 450, 74);
+      const shaft = ctx.createLinearGradient(-w, 0, w, 0);
+      shaft.addColorStop(0, 'transparent'); shaft.addColorStop(0.48, '#fff3ce1e'); shaft.addColorStop(1, 'transparent');
+      facet(shaft, -5, 0, 5, 0, w, 136, -w, 136);
+      ctx.restore();
+    }
+    const mist = ctx.createLinearGradient(0, 116, 0, 214);
+    mist.addColorStop(0, 'transparent'); mist.addColorStop(1, '#8adbf55c');
+    ctx.fillStyle = mist; ctx.fillRect(-12, 116, 924, 98);
+    ctx.restore();
+  }
+
+  function drawSea(t, sudden) {
+    ctx.save();
+    const sea = ctx.createLinearGradient(0, 202, 0, 320);
+    sea.addColorStop(0, sudden ? '#254365' : '#32719a');
+    sea.addColorStop(0.52, sudden ? '#102849' : '#104368'); sea.addColorStop(1, '#081c38');
+    ctx.fillStyle = sea; ctx.fillRect(-12, 202, 924, 130);
+    // Swell crests get wider and travel faster towards the viewer.
+    for (let row = 0; row < 5; row++) {
+      const y = 205 + row * 13 + row * row * 2.2;
+      const phase = t * (0.65 + row * 0.24) + row * 2;
+      const amp = (1.8 + row * 0.95) * (sudden ? 1.35 : 1);
+      ctx.beginPath(); ctx.moveTo(-12, y);
+      for (let x = -12; x <= 920; x += 12) {
+        const a = x / (16 + row * 5) + phase;
+        ctx.lineTo(x, y + amp * (Math.sin(a) + Math.sin(a * 1.7 - phase * 2) * 0.42));
+      }
+      ctx.strokeStyle = sudden ? '#92b9e64d' : '#95eaff59'; ctx.lineWidth = 1 + row * 0.22; ctx.stroke();
+      ctx.lineTo(924, 332); ctx.lineTo(-12, 332); ctx.fillStyle = '#03152f26'; ctx.fill();
+    }
+    for (let k = 0; k < 38; k++) {
+      const w = 6 + (k * 17 % 43) + k * 0.55;
+      ctx.fillStyle = k % 3 ? '#8be2ff45' : '#fff0b57d';
+      ctx.fillRect(450 + Math.sin(k * 2.3 + t * 1.4) * (12 + k) - w / 2, 205 + k * 3.1, w, 1.6);
+    }
+    ctx.restore();
+  }
+
+  function drawReflection(x, y, dir, f, t, still) {
+    const flash = still ? 0 : stormFlash, muzzle = still ? 0 : f.flash;
+    ctx.save(); ctx.translate(x, y); ctx.scale(dir, 1);
+    ctx.fillStyle = '#040f24ac'; ctx.beginPath(); ctx.ellipse(0, 0, 78, 8, 0, 0, 2 * Math.PI); ctx.fill();
+    glow(-54, 14, 44, '#ff9b3a60');
+    if (muzzle) {
+      ctx.globalAlpha = muzzle;
+      glow(48, 10, f.flashSpecial ? 95 : 70, '#ffcd5cf0');
+    }
+    for (let k = 0; k < 17; k++) {
+      const p = k / 17, drift = Math.sin(t * 3 + k * 1.7) * (3 + p * 7);
+      ctx.globalAlpha = (1 - p) * 0.85;
+      ctx.fillStyle = k % 2 ? '#0a1b35' : '#975232';
+      ctx.fillRect(drift - 44, k * 4, 88 - p * 32, 3);
+      ctx.fillStyle = k % 3 ? '#ffc454' : '#fff0af';
+      ctx.fillRect(-60 + drift, k * 4, 12 + 7 * Math.cos(k + t * 2), 2);
+      ctx.globalAlpha = (1 - p) * (0.15 + muzzle * 0.85);
+      ctx.fillRect(21 - drift, k * 4, 34 + drift, 2.5);
+      if (flash) {
+        ctx.globalAlpha = flash * (1 - p);
+        ctx.fillStyle = '#c5faff'; ctx.fillRect(-63 + drift, k * 4, 118 - p * 52, 2);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawSunburst({ x, age }) {
+    const p = age / KO_DURATION;
+    ctx.save(); ctx.translate(x, 190); ctx.rotate(p * 0.56);
+    ctx.globalAlpha = (1 - p) ** 1.4;
+    glow(0, 0, 165 + 100 * p, '#fff4b8');
+    const sun = ctx.createRadialGradient(0, 0, 28, 0, 0, 212 + p * 135);
+    sun.addColorStop(0, '#fff'); sun.addColorStop(0.42, '#ffd568cf'); sun.addColorStop(1, 'transparent');
+    for (let k = 0; k < 24; k++) {
+      const len = (k % 2 ? 144 : 245) + p * 106;
+      facet(sun, 0, 0, len, -7, len, k % 2 ? 5 : 19);
+      ctx.rotate(Math.PI / 12);
+    }
+    ctx.restore();
+  }
+
+  function drawShip(i, dir, t) {
+    const paint = i ? '#bc2130' : '#1c6096', trim = i ? '#ff7880' : '#73d6ff';
+    const wind = Math.sin(t * 2.4 + i) * 5;
+    ctx.save(); ctx.scale(dir, 1);
+    ctx.strokeStyle = '#182334'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(-64, 18); ctx.lineTo(-34, -89); ctx.lineTo(51, 20); ctx.stroke();
+    ctx.fillStyle = '#623719'; ctx.fillRect(-37, -94, 6, 118);
+    ctx.fillStyle = '#e4a35a'; ctx.fillRect(-33, -94, 2, 114);
+    facet(paint, -34, -93, -65, -88 + wind, -54, -83 + wind, -63, -78 + wind, -34, -81);
+    const linen = ctx.createLinearGradient(-76, 0, -18, 0);
+    linen.addColorStop(0, '#8198b6'); linen.addColorStop(0.45, '#fff8d9'); linen.addColorStop(1, '#b88862');
+    ctx.fillStyle = linen;
+    ctx.beginPath(); ctx.moveTo(-34, -78);
+    ctx.quadraticCurveTo(-83 + wind, -51, -71 + wind, 3);
+    ctx.quadraticCurveTo(-54, -7 + wind, -34, 1);
+    ctx.quadraticCurveTo(-23 + wind, -41, -34, -78);
+    ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#945c3c73'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(-34, -78); ctx.quadraticCurveTo(-60 + wind, -42, -52, -2); ctx.stroke();
+    facet(paint, -59, -25, -48, -42, -41, -25, -50, -11);
+    facet(trim, -59, -25, -48, -42, -50, -11);
+    // Bevelled stern, bow, keel and illuminated rubbing strake.
+    facet('#0b172c', -71, 13, 40, 19, 77, 9, 62, 38, 39, 51, -46, 51, -65, 37);
+    facet('#a65c35', -66, 17, 41, 23, 37, 45, -46, 45, -62, 36);
+    facet('#613321', -62, 36, 39, 36, 37, 47, -45, 47);
+    facet('#ce8150', 41, 23, 72, 14, 59, 36, 37, 45);
+    facet('#63301d', -66, 17, -47, 21, -45, 45, -62, 36);
+    facet(paint, -68, 17, 40, 22, 73, 13, 67, 24, 40, 32, -64, 27);
+    facet('#ffce68', -70, 13, 40, 19, 76, 9, 74, 13, 40, 23, -69, 17);
+    facet('#ffd27d', 71, 15, 65, 29, 40, 38, 63, 26);
+    for (let k = -36; k <= 36; k += 18) {
+      ctx.fillStyle = '#f2ae53'; ctx.beginPath(); ctx.arc(k, 36, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1c2030'; ctx.beginPath(); ctx.arc(k, 36, 3, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = '#663517'; ctx.fillRect(-57, -10, 5, 27);
+    glow(-55, 3, 29 + wind * 0.4, '#ffac25e0');
+    facet('#b97522', -64, -4, -55, -11, -46, -4, -48, 12, -62, 12);
+    ctx.fillStyle = '#ffe296'; ctx.fillRect(-60, -3, 10, 12);
+    ctx.fillStyle = '#ffffe9'; ctx.fillRect(-58, -2, 5, 9);
+    ctx.restore();
+  }
+
+  function drawGuard(f, dir, t, still) {
+    ctx.save(); ctx.translate(0, -13); ctx.scale(dir, 1);
+    if (f.guardBreak == null) {
+      const halo = ctx.createRadialGradient(0, 0, 60, 0, 0, 88);
+      halo.addColorStop(0, 'transparent'); halo.addColorStop(1, '#71e8ff42');
+      ctx.fillStyle = halo; ctx.strokeStyle = '#abefff8a'; ctx.lineWidth = 1.7;
+      ctx.beginPath(); ctx.arc(0, 0, 88, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      const sweep = Math.sin(t * 1.45) * 0.48;
+      ctx.strokeStyle = '#d4fbff'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(0, 0, 88, sweep - 0.54, sweep + 0.1); ctx.stroke();
+      glow(88, 0, 21, '#59e6ffad');
+      facet('#eaffff', 88, -14, 97, 0, 88, 14, 79, 0);
+      facet('#41cefb', 88, -11, 95, 0, 88, 10, 81, 0);
+      facet('#2365a9', 81, 0, 95, 0, 88, 10);
+    } else {
+      const age = still ? 1 : time - f.guardBreak;
+      ctx.strokeStyle = '#ff806d'; ctx.lineWidth = 3;
+      for (const s of [-1, 1]) {
+        ctx.beginPath(); ctx.arc(0, 0, 88, s * 0.65 - 0.21, s * 0.65 + 0.21); ctx.stroke();
+      }
+      if (age < 0.16) {
+        ctx.strokeStyle = '#fff4d0';
+        ctx.beginPath(); ctx.moveTo(80, -35); ctx.lineTo(71, -16); ctx.lineTo(90, -6);
+        ctx.lineTo(74, 12); ctx.lineTo(86, 25); ctx.lineTo(79, 38); ctx.stroke();
+      }
+      if (age < 0.58) {
+        const p = age / 0.58;
+        ctx.globalAlpha = 1 - p;
+        for (let k = 0; k < 18; k++) {
+          const a = k * Math.PI / 9, r = 88 + p * (48 + k * 31 % 63);
+          ctx.save(); ctx.translate(Math.cos(a) * r, Math.sin(a) * r + 45 * p * p); ctx.rotate(a + p * (k % 2 ? 5 : -5));
+          facet(k % 3 ? '#8aeaff' : '#ffac80', -6, -9, 6, 0, -3, 10);
+          facet('#fff', -6, -9, 6, 0, -2, -1);
+          ctx.restore();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawFighter(f, i, t, still) {
     const dir = i === 0 ? 1 : -1;
     const hp = match.fighters[i].hp;
     const dmg = hp <= 35 ? 2 : hp <= 65 ? 1 : 0;
     const armed = !f.ko && match.fighters[i].combo >= 2;
-    const pulse = 0.5 + 0.5 * Math.sin(time * 7.5 + i);
+    const pulse = 0.5 + 0.5 * Math.sin(t * 7.5 + i);
     const lungeEase = f.lunge * (2 - f.lunge);
     const knockEase = Math.min(1.35, f.knock);
     const knockHop = f.ko ? 0 : Math.sin(clamp(f.knock, 0, 1) * Math.PI) * 9;
     const x = f.baseX + dir * lungeEase * 76 - dir * knockEase * 28;
-    const y = 204 + (f.ko ? 36 : Math.sin(time * 5 + i * 2) * 4) + dmg * 3 - knockHop;
+    const fall = finisher ? clamp((finisher.age - KO_STOP) / 0.34, 0, 1) : 1;
+    const y = 204 + (f.ko ? 36 * fall : Math.sin(t * 5 + i * 2) * 4) + dmg * 3 - knockHop;
+    drawReflection(x, y + 47, dir, f, t, still);
+    if (armed && !still) {
+      ctx.save();
+      for (let k = 0; k < 30; k++) {
+        const p = (t * (0.32 + k % 5 * 0.036) + k * 0.618) % 1;
+        const ex = f.baseX - 195 + k * 107 % 390 + 8 * Math.sin(p * 6 + k);
+        const ey = 290 - p * (145 + k * 17 % 88);
+        ctx.globalAlpha = Math.sin(p * Math.PI);
+        glow(ex, ey, 7, '#ffaf2da6');
+        ctx.fillStyle = '#ffe78d'; ctx.fillRect(ex - 1, ey - 2, 2.4, 4);
+      }
+      ctx.restore();
+    }
     ctx.save();
     ctx.translate(x, y);
-    if (f.ko) ctx.rotate(-dir * 1.25);
+    if (f.ko) ctx.rotate(-dir * 1.25 * fall);
     else ctx.rotate(-dir * dmg * 0.055 + dir * f.lunge * 0.13 - dir * clamp(f.knock, 0, 1) * 0.2);
+    if (!f.ko) drawGuard(f, dir, t, still);
     // Band-9 Special Armed golden aura (rear halo, back orbital ring & rear orbiting motes)
     if (armed) {
       const haloR = 72 + pulse * 10;
@@ -466,20 +683,14 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       ctx.beginPath(); ctx.ellipse(0, 0, 50, 18, 0, Math.PI, Math.PI * 2); ctx.stroke();
       ctx.restore();
       for (let k = 0; k < 3; k++) {
-        const a = time * 3.8 + k * ((Math.PI * 2) / 3) + i * 1.4;
+        const a = t * 3.8 + k * ((Math.PI * 2) / 3) + i * 1.4;
         if (Math.sin(a) >= 0) continue;
         const ox = Math.cos(a) * 50, oy = -14 + Math.sin(a) * 20 - Math.cos(a) * dir * 10;
         ctx.fillStyle = 'rgba(255,216,107,.35)'; ctx.beginPath(); ctx.arc(ox, oy, 9.5, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(ox, oy, 4.2, 0, Math.PI * 2); ctx.fill();
       }
     }
-    // Ship prow / deck platform under each captain with progressive naval battle scars!
-    ctx.fillStyle = '#5c3b20'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.moveTo(-58, 22); ctx.lineTo(58, 22); ctx.lineTo(44, 48); ctx.lineTo(-44, 48); ctx.closePath();
-    ctx.fill(); ctx.stroke();
-    ctx.fillStyle = i === 0 ? '#1c4d7a' : '#bc2130';
-    ctx.fillRect(-52, 22, 104, 8);
+    drawShip(i, dir, t);
     // Brass deck cannon pointing toward opponent (with recoil & muzzle flash bloom)
     const recoil = -dir * f.flash * 5.5;
     ctx.fillStyle = '#243247'; ctx.fillRect((dir > 0 ? 22 : -44) + recoil, 8, 22, 11);
@@ -536,7 +747,7 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       ctx.restore();
     }
     // Coat & flowing scarf + articulated cutlass arm
-    const capeWave = Math.sin(time * 7 + i) * 5;
+    const capeWave = Math.sin(t * 7 + i) * 5;
     ctx.fillStyle = i === 0 ? '#ffd86b' : '#2c4a6e';
     ctx.beginPath(); ctx.moveTo(-dir * 16, -20); ctx.quadraticCurveTo(-dir * 34, -14 + capeWave, -dir * 42, -2 + capeWave); ctx.lineTo(-dir * 18, -6); ctx.closePath(); ctx.fill();
     ctx.fillStyle = f.hurt > 0.55 ? '#fff' : i === 0 ? '#1c4d7a' : '#bc2130';
@@ -577,7 +788,7 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       ctx.beginPath(); ctx.ellipse(0, 0, 50, 18, 0, 0, Math.PI); ctx.stroke();
       ctx.restore();
       for (let k = 0; k < 3; k++) {
-        const a = time * 3.8 + k * ((Math.PI * 2) / 3) + i * 1.4;
+        const a = t * 3.8 + k * ((Math.PI * 2) / 3) + i * 1.4;
         if (Math.sin(a) < 0) continue;
         const ox = Math.cos(a) * 50, oy = -14 + Math.sin(a) * 20 - Math.cos(a) * dir * 10;
         const pa = a - 0.24;
@@ -593,10 +804,22 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
   }
 
   function drawArena() {
+    const isReduced = reduced(), t = isReduced ? 0 : time;
+    const dpr = Math.ceil(clamp(window.devicePixelRatio || 1, 1, 2) * 2) / 2;
+    if (canvas.width !== 900 * dpr) {
+      canvas.width = 900 * dpr;
+      canvas.height = 320 * dpr;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.save();
-    if (shake > 0.2) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    if (finisher && !isReduced) {
+      const { x, age } = finisher;
+      const phase = age < KO_STOP ? age / KO_STOP : (KO_DURATION - age) / (KO_DURATION - KO_STOP);
+      const zoom = 1 + 0.13 * Math.sin(phase * Math.PI / 2) ** 2;
+      ctx.translate(x, 182); ctx.scale(zoom, zoom); ctx.translate(-x, -182);
+    }
+    if (!isReduced && shake > 0.2 && !(finisher && hitStop > 0)) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
     const sudden = !!match.suddenDeath;
-    const isReduced = reduced();
     // Starry moonlit harbor sky with subtle illustrated reunion beacon backdrop (or Sudden-Death storm sky)
     const sky = ctx.createLinearGradient(0, 0, 0, 320);
     if (sudden) {
@@ -604,7 +827,7 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     } else {
       sky.addColorStop(0, '#0d1a33'); sky.addColorStop(0.62, '#1f3e63'); sky.addColorStop(1, '#102b46');
     }
-    ctx.fillStyle = sky; ctx.fillRect(0, 0, 900, 320);
+    ctx.fillStyle = sky; ctx.fillRect(-12, -12, 924, 344);
     if (duelBgReady) {
       ctx.save(); ctx.globalAlpha = sudden ? 0.18 : 0.28;
       ctx.drawImage(duelBgImg, 0, -40, 900, 506);
@@ -617,8 +840,8 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
     ctx.fillStyle = sudden ? 'rgba(205,224,255,.28)' : 'rgba(255,246,214,.75)';
     for (let i = 0; i < 24; i++) ctx.fillRect((i * 117) % 880 + 10, 14 + (i * 41) % 130, 2.2, 2.2);
     // Moon glow
-    ctx.fillStyle = sudden ? 'rgba(175,205,245,.12)' : 'rgba(255,232,168,.16)';
-    ctx.beginPath(); ctx.arc(450, 74, 58, 0, Math.PI * 2); ctx.fill();
+    drawMoonlight(t, sudden);
+    glow(450, 74, 66, sudden ? '#afcdf544' : '#ffdf98a0');
     ctx.fillStyle = sudden ? 'rgba(220,234,255,.55)' : '#fff3cf';
     ctx.beginPath(); ctx.arc(450, 74, 22, 0, Math.PI * 2); ctx.fill();
     // Sudden-Death storm: distant flickering lightning arcs & darker dramatic storm clouds
@@ -683,24 +906,19 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
         ctx.stroke();
       }
     }
-    // Rolling moonlit harbour swells between the two ships
-    ctx.fillStyle = '#0f3654'; ctx.fillRect(0, 246, 900, 74);
-    ctx.strokeStyle = 'rgba(160,220,245,.32)'; ctx.lineWidth = 2.5;
-    for (let row = 0; row < 3; row++) {
-      ctx.beginPath();
-      const wy = 256 + row * 22;
-      for (let x = 0; x <= 900; x += 30) {
-        const y = wy + Math.sin(x * 0.03 + time * (2.6 + row * 0.5) + row) * 4;
-        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-    }
+    drawSea(t, sudden);
     // Hanging harbour lanterns
-    for (const lx of [140, 450, 760]) {
-      const g = ctx.createRadialGradient(lx, 124, 4, lx, 124, 64);
-      g.addColorStop(0, 'rgba(255,216,107,.38)'); g.addColorStop(1, 'rgba(255,216,107,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(lx, 124, 64, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(lx, 124, 6, 0, Math.PI * 2); ctx.fill();
+    for (const lx of [106, 794]) {
+      ctx.strokeStyle = '#081630b3'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(lx, -12); ctx.lineTo(lx, 116); ctx.stroke();
+      glow(lx, 124, 58, '#ffcc6773');
+      facet('#af7231', lx - 8, 118, lx, 111, lx + 8, 118, lx + 6, 132, lx - 6, 132);
+      ctx.fillStyle = '#ffe690'; ctx.fillRect(lx - 5, 119, 10, 10);
+      ctx.fillStyle = '#fff9d9'; ctx.fillRect(lx - 3, 119, 4, 10);
+      ctx.fillStyle = '#fff6d250';
+      for (let k = 0; k < 9; k++) {
+        ctx.fillRect(lx - 8 + Math.sin(k * 4 + t * 2) * 7, 212 + k * 4, 16 + Math.cos(k + t) * 8, 1.5);
+      }
     }
     // Progressive battle smoke from damaged ships
     for (const sm of smokes) {
@@ -709,8 +927,9 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       ctx.beginPath(); ctx.arc(sm.x, sm.y, sm.r, 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = 1;
-    drawFighter(anim[0], 0);
-    drawFighter(anim[1], 1);
+    if (finisher && !isReduced) drawSunburst(finisher);
+    drawFighter(anim[0], 0, t, isReduced);
+    drawFighter(anim[1], 1, t, isReduced);
     // Arcing broadside cannonballs
     for (const sh of shots) {
       if (sh.t < 0) continue;
@@ -767,8 +986,14 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
   }
 
   function step(dt) {
-    time += dt;
+    // 29.12.2026 – Let the camera and impact light move through hitstop while combat is frozen.
+    if (finisher) {
+      finisher.age += dt;
+      if (reduced()) { hitStop = 0; shake = 0; clearFinisher(); }
+      else if (finisher.age >= KO_DURATION) clearFinisher();
+    }
     if (hitStop > 0) { hitStop = Math.max(0, hitStop - dt); drawArena(); return; }
+    time += dt;
     shake = Math.max(0, shake - dt * 28);
     if (bannerTimer > 0) { bannerTimer -= dt; if (bannerTimer <= 0) $('[data-banner]').hidden = true; }
     for (const a of anim) {
@@ -822,6 +1047,7 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       pauseNext -= dt;
       if (pauseNext <= 0 && !match.over) {
         if (match.roundOver) {
+          clearFinisher();
           for (const a of anim) { a.ko = false; a.lunge = 0; a.hurt = 0; a.knock = 0; a.special = 0; a.flash = 0; }
           match.startNextRound();
           showBanner(`ROUND ${match.round} — FIGHT!`, 1.4);
@@ -845,7 +1071,7 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
       }
       if (ev) {
         if (ev.type === 'sudden-death') {
-          root.classList.toggle('is-sudden', !!match.suddenDeath);
+          syncHud();
           if (!reduced()) { spawnLightningBolt(); stormNext = 1.5; }
           showBanner('SUDDEN DEATH! +15s', 1.6);
           if (sound.bell) sound.bell();
@@ -878,6 +1104,7 @@ export function openDuelArena(host, items, names, { rival = null } = {}) {
 
   function leave() {
     if (done) return;
+    clearFinisher();
     done = true; cancelAnimationFrame(raf); clearTimeout(victoryTimer); removeEventListener('keydown', onKey);
     voice.hush(); sound.stop(); root.remove(); stage.hidden = true; document.body.classList.remove('at-sea'); cover();
     delete window.__duel;
