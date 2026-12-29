@@ -57,7 +57,7 @@ function makeKit(ctx) {
 }
 export function createSound(getContext) {
   let ctx = null, kit = null, kitFor = null, out = null, dry = null, wet = null, fxOut = null, sea = null, timer = null, step = 0, next = 0, level = 0, target = 0.25, quiet = 1, singing = false, feverOn = false, feverMix = 0;
-  let bossOn = false, strings = null;
+  let bossOn = false, strings = null, effectsBus = null;
   let rainOn = false, rainBus = null, rainBed = null, rainLfo = null, rainTimer = null;
   const RAIN_VOL = 0.042;
   const state = { music: true, effects: true };
@@ -71,6 +71,10 @@ export function createSound(getContext) {
         fxOut.threshold.value = -10; fxOut.knee.value = 12; fxOut.ratio.value = 6; fxOut.attack.value = 0.003; fxOut.release.value = 0.12;
         fxOut.connect(ctx.destination);
       } else fxOut = ctx.destination;
+      // 29.12.2026 — Fade scheduled chime tails on mute without touching the score or rain.
+      effectsBus = ctx.createGain();
+      effectsBus.gain.value = state.effects ? 1 : 0;
+      effectsBus.connect(fxOut);
     }
     return true;
   };
@@ -226,7 +230,7 @@ export function createSound(getContext) {
     o.type = type; o.frequency.setValueAtTime(freq, t);
     if (slide !== 1) o.frequency.exponentialRampToValueAtTime(freq * slide, t + length);
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(volume, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0002, t + length); g.gain.linearRampToValueAtTime(0.00001, t + length + 0.02);
-    o.connect(g); g.connect(fxOut || ctx.destination); o.start(t); o.stop(t + length + 0.03);
+    o.connect(g); g.connect(effectsBus); o.start(t); o.stop(t + length + 0.03);
   }
   function warmPing(freq, at, length, volume, { type = 'triangle', slide = 1, cutoff = 2800, attack = 0.014 } = {}) {
     const t = ctx.currentTime + at, o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
@@ -234,16 +238,20 @@ export function createSound(getContext) {
     if (slide !== 1) o.frequency.exponentialRampToValueAtTime(freq * slide, t + length);
     f.type = 'lowpass'; f.frequency.value = cutoff; f.Q.value = 0.5;
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(volume, t + attack); g.gain.exponentialRampToValueAtTime(0.0002, t + length); g.gain.linearRampToValueAtTime(0.00001, t + length + 0.02);
-    o.connect(f); f.connect(g); g.connect(fxOut || ctx.destination); o.start(t); o.stop(t + length + 0.03);
+    o.connect(f); f.connect(g); g.connect(effectsBus); o.start(t); o.stop(t + length + 0.03);
   }
-  function wash(at, length, volume, from, to, q = 0.8) { const t = ctx.currentTime + at, n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); n.buffer = kit.sea; n.loop = true; f.type = 'bandpass'; f.Q.value = q; f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + length); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(volume, t + length * 0.18); g.gain.exponentialRampToValueAtTime(0.0006, t + length); n.connect(f); f.connect(g); g.connect(fxOut || ctx.destination); n.start(t, Math.random() * 3); n.stop(t + length + 0.05); }
-  function thump(at, volume) { const b = ctx.createBufferSource(), g = ctx.createGain(); b.buffer = kit.dum; g.gain.value = volume; b.connect(g); g.connect(fxOut || ctx.destination); b.start(ctx.currentTime + at); }
+  function wash(at, length, volume, from, to, q = 0.8) { const t = ctx.currentTime + at, n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); n.buffer = kit.sea; n.loop = true; f.type = 'bandpass'; f.Q.value = q; f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + length); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(volume, t + length * 0.18); g.gain.exponentialRampToValueAtTime(0.0006, t + length); n.connect(f); f.connect(g); g.connect(effectsBus); n.start(t, Math.random() * 3); n.stop(t + length + 0.05); }
+  function thump(at, volume) { const b = ctx.createBufferSource(), g = ctx.createGain(); b.buffer = kit.dum; g.gain.value = volume; b.connect(g); g.connect(effectsBus); b.start(ctx.currentTime + at); }
   const effect = f => (...a) => { if (state.effects && ready() && ctx.state === 'running') f(...a); };
   const api = {
     get music() { return state.music; },
     set music(v) { state.music = !!v; syncRain(); },
     get effects() { return state.effects; },
-    set effects(v) { state.effects = !!v; syncRain(); },
+    set effects(v) {
+      state.effects = !!v;
+      if (effectsBus) effectsBus.gain.setTargetAtTime(state.effects ? 1 : 0, kitFor.currentTime, 0.005);
+      syncRain();
+    },
     start() {
       if (timer || !state.music || !ready()) return;
       out = ctx.createGain(); out.gain.value = 0; out.connect(fxOut || ctx.destination); out.gain.linearRampToValueAtTime(1.05 * quiet, ctx.currentTime + 1.4);
@@ -262,6 +270,39 @@ export function createSound(getContext) {
     fever(on) { feverOn = !!on; if (!feverOn) feverMix = Math.min(feverMix, 0.15); },
     duck(on) { quiet = on ? 0.3 : 1; if (out) { out.gain.cancelScheduledValues(ctx.currentTime); out.gain.setTargetAtTime(1.05 * quiet, ctx.currentTime, 0.15); } syncRainGain(); },
     tap: effect(() => ping(520, 0, 0.07, 0.05)),
+    menuMove: effect(() => warmPing(660, 0, 0.035, 0.054, { type: 'sine', slide: 880 / 660, attack: 0.003 })),
+    menuSelect: effect(() => {
+      warmPing(hz(74), 0, 0.18, 0.075, { attack: 0.005 });
+      warmPing(hz(81), 0, 0.18, 0.053, { type: 'sine', attack: 0.008 });
+    }),
+    slash: effect((crit = false) => {
+      wash(0, 0.14, 0.85, 820, 5100, 0.7);
+      wash(0.035, 0.21, 0.75, 4100, 340, 0.85);
+      warmPing(1650, 0.048, 0.23, 0.047, { type: 'sine', slide: 0.89, attack: 0.002 });
+      ping(2330, 0.052, 0.17, 0.021, 'sine', 0.978);
+      if (crit) {
+        thump(0.055, 0.22);
+        for (const note of [79, 83, 86]) ping(hz(note), 0.06, 0.48, 0.044, 'sine');
+      }
+    }),
+    shield: effect(() => {
+      for (const note of [76, 83]) {
+        warmPing(hz(note), 0, 0.56, 0.065, { attack: 0.007 });
+        ping(hz(note + 12), 0.035, 0.66, 0.021, 'sine', 1.004);
+      }
+    }),
+    bossRoar: effect(() => {
+      warmPing(72, 0, 1.64, 0.25, { type: 'sine', slide: 0.75, attack: 0.21 });
+      warmPing(144, 0, 1.42, 0.105, { type: 'sawtooth', slide: 0.75, cutoff: 610, attack: 0.18 });
+      warmPing(215, 0.04, 1.23, 0.065, { type: 'sawtooth', slide: 0.75, cutoff: 900, attack: 0.22 });
+      wash(0.015, 1.56, 0.83, 550, 86, 0.72);
+    }),
+    relic: effect(() => {
+      [79, 83, 86, 91].forEach((note, i) => {
+        warmPing(hz(note), i * 0.08, 0.46 + i * 0.085, 0.068 - i * 0.005, { attack: 0.008 });
+        ping(hz(note + 12), i * 0.08 + 0.016, 0.32, 0.016, 'sine', 1.002);
+      });
+    }),
     sail: effect(() => { wash(0, 0.7, 0.9, 300, 1300); }),
     right: effect(n => { const base = 67 + Math.min(5, Math.max(0, n || 0)); [0, 4, 7, 12].forEach((k, i) => warmPing(hz(base + k), i * 0.068, 0.38, 0.072 - i * 0.005, { cutoff: 2600 })); }),
     repair: effect(() => { [[67, 0.36, 0.064], [71, 0.42, 0.066], [74, 0.48, 0.068], [79, 0.72, 0.072]].forEach(([m, len, vol], i) => warmPing(hz(m), i * 0.075, len, vol, { cutoff: 3100 })); ping(hz(91), 0.225, 0.52, 0.022, 'sine'); }),

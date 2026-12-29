@@ -10,6 +10,8 @@ import { openCove } from './cove.js';
 import { openDuelSetup } from './duel.js';
 import { openRaceSetup } from './race.js';
 import { openShipyard3D } from './shipyard3d.js';
+import { createPsMenu } from './ps-menu.js';
+import { openDungeon } from './dungeon.js';
 import { el, esc, plural, dayName, openSheet, note, SPEAKER, LANTERN } from './dom.js';
 import './install.js';
 
@@ -31,26 +33,48 @@ const host = {
   setSound(k, on) { settings[k] = on; keepSettings(); if (k === 'voice') { voice.on = on; if (!on) voice.hush(); } else { sound[k] = on; if (k === 'music' && !on) sound.stop(); } },
   openBossVoyage(isle) { openBossVoyage(isle); },
   openShipyard(isle, opts) { return openShipyard(isle, opts); },
+  closeSheets() { closeSheets(); },
+  onReturnToTitle() { draw(); },
+  openTitleMenu() { psMenu?.show(); },
+  openDungeon(opts = {}) {
+    closeSheets();
+    psMenu?.hide();
+    return openDungeon(host, { onQuitToTitle: () => { draw(); psMenu?.show(); }, ...opts });
+  },
+  openClassic(mode) {
+    if (mode === 'chart') { closeSheets(); psMenu?.hide(); draw(); return; }
+    if (mode === 'cove') return visitCove(nextIsland());
+    if (mode === 'shipyard') return openShipyard(nextIsland());
+    if (mode === 'duel') { closeSheets(); psMenu?.hide(); return openDuelSetup(host); }
+    if (mode === 'boss') return openBossVoyage(nextIsland());
+    if (mode === 'gallery') return openGallery();
+    if (mode === 'passport') return openPassport();
+    if (mode === 'race') { closeSheets(); psMenu?.hide(); return openRaceSetup(host); }
+    if (mode === 'help') { closeSheets(); psMenu?.hide(); return openHelp(); }
+  },
   closed(next, { island, review, mode } = {}) { draw(); if (next === 'again') mode === 'boss' ? openBossVoyage(island) : review ? sailReview() : sail(island); else if (next === 'cove') visitCove(island); else if (next === 'shipyard') openShipyard(island); else $('log').querySelector('button')?.focus({ preventScroll: true }); },
 };
 
-function sail(island) { closeSheets(); openVoyage(host, island, pickPhrases(save, island.items, day())); }
+let psMenu = null;
+function sail(island) { closeSheets(); psMenu?.hide(); openVoyage(host, island, pickPhrases(save, island.items, day())); }
 function openBossVoyage(isle = nextIsland()) {
   const island = (typeof isle === 'string' ? ISLANDS.find(i => i.id === isle) : isle) || nextIsland();
   closeSheets();
+  psMenu?.hide();
   openVoyage(host, island, pickPhrases(save, island.items, day()), { review: false, mode: 'boss' });
 }
 function openShipyard(isle = null, opts = {}) {
   const island = (typeof isle === 'string' ? ISLANDS.find(i => i.id === isle) : isle) || nextIsland();
   closeSheets();
+  psMenu?.hide();
   const s = openShipyard3D(host, { ...opts, island, onClose: () => { if (sheet === s) sheet = null; } });
   sheet = s;
   return s;
 }
-function visitCove(island) { closeSheets(); openCove(host, island); }
-function duelIsland(island) { closeSheets(); openDuelSetup(host); const sel = $('duel-island'); if (sel && island) sel.value = island.id; }
+function visitCove(island) { closeSheets(); psMenu?.hide(); openCove(host, island); }
+function duelIsland(island) { closeSheets(); psMenu?.hide(); openDuelSetup(host); const sel = $('duel-island'); if (sel && island) sel.value = island.id; }
 function sailReview() {
-  const due = dueItems(save, ITEMS, day()).slice(0, PER_VOYAGE); if (!due.length) return draw(); closeSheets();
+  const due = dueItems(save, ITEMS, day()).slice(0, PER_VOYAGE); if (!due.length) return draw(); closeSheets(); psMenu?.hide();
   const count = id => due.filter(i => i.island === id).length, island = ISLANDS.reduce((a, b) => (count(b.id) > count(a.id) ? b : a)); openVoyage(host, island, due, { review: true });
 }
 let sheet = null; const closeSheets = () => { if (sheet) { const s = sheet; sheet = null; s.close(); } };
@@ -258,6 +282,7 @@ function openHelp() {
 }
 function openGallery() {
   closeSheets();
+  psMenu?.hide();
   const cove = save.cove || {};
   const totalLit = ITEMS.filter(i => isLit(save, i.id)).length;
   const totalStars = ISLANDS.reduce((sum, isl) => sum + ((cove.stars && Array.isArray(cove.stars[isl.id])) ? cove.stars[isl.id].length : 0), 0);
@@ -330,6 +355,7 @@ function openGallery() {
 
 function openPassport() {
   closeSheets();
+  psMenu?.hide();
   const cove = save.cove || {};
   const totalLit = ITEMS.filter(i => isLit(save, i.id)).length;
   const totalStars = ISLANDS.reduce((sum, isl) => sum + ((cove.stars && Array.isArray(cove.stars[isl.id])) ? cove.stars[isl.id].length : 0), 0);
@@ -411,8 +437,23 @@ window.__openShipyard = (a, b) => {
   return openShipyard(a || null, b || {});
 };
 window.__openBoss = openBossVoyage;
+window.__openDungeon = (opts = {}) => host.openDungeon(opts);
 
-draw(); if (!canKeep) note('This browser does not store anything, so your lanterns will be gone when you close the page. Private windows do this.', { time: 0, actions: [{ label: 'OK' }] });
+draw();
+const homeEl = $('home');
+if (homeEl && !$('to-ps-menu')) {
+  const returnBtn = el('<button type="button" id="to-ps-menu" class="ps-return-btn" aria-label="Return to Title Menu"><span aria-hidden="true">◂</span> Title Menu</button>');
+  returnBtn.addEventListener('click', () => {
+    sound.menuMove ? sound.menuMove() : sound.tap?.();
+    closeSheets();
+    psMenu?.show();
+  });
+  homeEl.prepend(returnBtn);
+}
+psMenu = createPsMenu(host);
+psMenu.show();
+
+if (!canKeep) note('This browser does not store anything, so your lanterns will be gone when you close the page. Private windows do this.', { time: 0, actions: [{ label: 'OK' }] });
 if (document.fonts && document.fonts.load) document.fonts.load('40px "Young Serif"').catch(() => {});
-document.addEventListener('visibilitychange', () => { if (!document.hidden && $('stage').hidden) { refresh(); draw(); } }); // a new day may have begun
-onOtherPage(() => { if ($('stage').hidden) draw(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && $('stage').hidden) { refresh(); draw(); psMenu?.refresh(); } }); // a new day may have begun
+onOtherPage(() => { if ($('stage').hidden) { draw(); psMenu?.refresh(); } });
