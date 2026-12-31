@@ -62,6 +62,12 @@ export function createSound(getContext) {
   const RAIN_VOL = 0.042;
   const state = { music: true, effects: true };
   const canRain = () => state.music && state.effects;
+  const fxGain = () => (state.effects ? (quiet < 1 ? 0.45 : 1) : 0);
+  function syncEffectsGain(tau = 0.08) {
+    if (!effectsBus || !kitFor) return;
+    effectsBus.gain.cancelScheduledValues?.(kitFor.currentTime);
+    effectsBus.gain.setTargetAtTime(fxGain(), kitFor.currentTime, tau);
+  }
   const ready = () => {
     ctx = getContext(); if (!ctx) return false;
     if (kitFor !== ctx) {
@@ -73,7 +79,7 @@ export function createSound(getContext) {
       } else fxOut = ctx.destination;
       // 29.12.2026 — Fade scheduled chime tails on mute without touching the score or rain.
       effectsBus = ctx.createGain();
-      effectsBus.gain.value = state.effects ? 1 : 0;
+      effectsBus.gain.value = fxGain();
       effectsBus.connect(fxOut);
     }
     return true;
@@ -133,7 +139,7 @@ export function createSound(getContext) {
     lfo.connect(lfoDepth); lfoDepth.connect(bp.frequency);
     bed.connect(bp); bp.connect(lp); lp.connect(bg); bg.connect(rainBus);
     bed.start(); lfo.start();
-    rainBed = bed; rainLfo = lfo;
+    rainBed = { bed, lfo, nodes: [bed, bp, lp, bg, lfo, lfoDepth] }; rainLfo = lfo;
     rainTimer = setInterval(rainTick, 130);
   }
   function stopRain(keepWanted = false) {
@@ -143,7 +149,11 @@ export function createSound(getContext) {
       const rb = rainBus, bed = rainBed, lfo = rainLfo;
       rainBus = null; rainBed = null; rainLfo = null;
       if (ctx) { rb.gain.cancelScheduledValues(ctx.currentTime); rb.gain.setTargetAtTime(0, ctx.currentTime, 0.14); }
-      setTimeout(() => { try { bed?.stop(); lfo?.stop(); } catch (_) {} try { rb.disconnect(); } catch (_) {} }, 800);
+      setTimeout(() => {
+        try { bed?.bed?.stop(); lfo?.stop(); } catch (_) {}
+        if (bed?.nodes) for (const n of bed.nodes) { try { n.disconnect(); } catch (_) {} }
+        try { rb.disconnect(); } catch (_) {}
+      }, 800);
     }
   }
   function syncRain() {
@@ -182,12 +192,75 @@ export function createSound(getContext) {
   // bus. A short release silences even notes already scheduled by tick().
   function boss(on) {
     bossOn = !!on;
+    sea?.setBoss?.(bossOn);
     if (!bossOn && strings) {
       const bus = strings;
       strings = null;
-      bus.gain.setTargetAtTime(0, ctx.currentTime, 0.025);
-      setTimeout(() => bus.disconnect(), 180);
+      if (ctx) bus.gain.setTargetAtTime(0, ctx.currentTime, 0.025);
+      setTimeout(() => { try { bus.disconnect(); } catch (_) {} }, 180);
     }
+  }
+  // Subtle multi-layered ocean tide + coastal/crypt breeze bed, smoothly filtered so it breathes without clipping.
+  function startAmbientBed() {
+    const t = ctx.currentTime, sources = [], nodes = [];
+    const tide = ctx.createBufferSource(), tideLp = ctx.createBiquadFilter(), tideGain = ctx.createGain();
+    const swell = ctx.createOscillator(), swellAmp = ctx.createGain(), swellCut = ctx.createGain();
+    tide.buffer = kit.sea; tide.loop = true;
+    tideLp.type = 'lowpass'; tideLp.frequency.value = bossOn ? 380 : 480; tideLp.Q.value = 0.65;
+    tideGain.gain.value = 0.145;
+    swell.type = 'sine'; swell.frequency.value = 0.11;
+    swellAmp.gain.value = 0.062;
+    swellCut.gain.value = 175;
+    swell.connect(swellAmp); swellAmp.connect(tideGain.gain);
+    swell.connect(swellCut); swellCut.connect(tideLp.frequency);
+    tide.connect(tideLp); tideLp.connect(tideGain); tideGain.connect(out);
+    tide.start(t); swell.start(t);
+    sources.push(tide, swell);
+    nodes.push(tide, tideLp, tideGain, swell, swellAmp, swellCut);
+
+    const breeze = ctx.createBufferSource(), breezeBp = ctx.createBiquadFilter(), breezeLp = ctx.createBiquadFilter();
+    const breezeGain = ctx.createGain(), breezeWet = ctx.createGain();
+    const airLfo = ctx.createOscillator(), airAmp = ctx.createGain(), airCut = ctx.createGain();
+    breeze.buffer = kit.sea; breeze.loop = true;
+    breezeBp.type = 'bandpass'; breezeBp.frequency.value = bossOn ? 520 : 760; breezeBp.Q.value = 0.85;
+    breezeLp.type = 'lowpass'; breezeLp.frequency.value = bossOn ? 1150 : 1550; breezeLp.Q.value = 0.5;
+    breezeGain.gain.value = 0.04;
+    breezeWet.gain.value = 0.24;
+    airLfo.type = 'sine'; airLfo.frequency.value = 0.067;
+    airAmp.gain.value = 0.02;
+    airCut.gain.value = 210;
+    airLfo.connect(airAmp); airAmp.connect(breezeGain.gain);
+    airLfo.connect(airCut); airCut.connect(breezeBp.frequency);
+    breeze.connect(breezeBp); breezeBp.connect(breezeLp); breezeLp.connect(breezeGain);
+    let breezeEnd = breezeGain;
+    if (ctx.createStereoPanner) {
+      const pan = ctx.createStereoPanner(), panDepth = ctx.createGain();
+      pan.pan.value = 0; panDepth.gain.value = 0.28;
+      airLfo.connect(panDepth); panDepth.connect(pan.pan);
+      breezeGain.connect(pan);
+      breezeEnd = pan;
+      nodes.push(pan, panDepth);
+    }
+    breezeEnd.connect(out);
+    breezeEnd.connect(breezeWet);
+    breezeWet.connect(wet);
+    breeze.start(t, 1.7); airLfo.start(t);
+    sources.push(breeze, airLfo);
+    nodes.push(breeze, breezeBp, breezeLp, breezeGain, breezeWet, airLfo, airAmp, airCut);
+
+    return {
+      setBoss(on) {
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        tideLp.frequency.setTargetAtTime(on ? 380 : 480, now, 0.35);
+        breezeBp.frequency.setTargetAtTime(on ? 520 : 760, now, 0.35);
+        breezeLp.frequency.setTargetAtTime(on ? 1150 : 1550, now, 0.35);
+      },
+      cleanup() {
+        for (const s of sources) { try { s.stop(); } catch (_) {} }
+        for (const n of nodes) { try { n.disconnect(); } catch (_) {} }
+      },
+    };
   }
   function lowStrings(n, at, strong) {
     if (!strings) { strings = ctx.createGain(); strings.connect(dry); }
@@ -225,23 +298,91 @@ export function createSound(getContext) {
   }
   function tick() { if (!ctx || ctx.state !== 'running') return; if (next < ctx.currentTime - 0.3) next = ctx.currentTime + 0.05; while (next < ctx.currentTime + 0.18) { level += (target - level) * (target > level ? 0.28 : 0.16); feverMix += ((feverOn ? 1 : 0) - feverMix) * (feverOn ? 0.18 : 0.15); if (feverMix < 0.005 && !feverOn) feverMix = 0; beat(next); next += EIGHTH; } }
   // ---------- effects ----------
+  function connectPan(node, side, dest) {
+    if (side && ctx.createStereoPanner) {
+      const p = ctx.createStereoPanner();
+      p.pan.value = side;
+      node.connect(p);
+      p.connect(dest);
+      return p;
+    }
+    node.connect(dest);
+    return null;
+  }
+  function cleanupOnEnd(src, nodes) {
+    src.onended = () => {
+      for (const n of nodes) {
+        if (n) try { n.disconnect(); } catch (_) {}
+      }
+    };
+  }
   function ping(freq, at, length, volume, type = 'triangle', slide = 1) {
     const t = ctx.currentTime + at, o = ctx.createOscillator(), g = ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t);
     if (slide !== 1) o.frequency.exponentialRampToValueAtTime(freq * slide, t + length);
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(volume, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0002, t + length); g.gain.linearRampToValueAtTime(0.00001, t + length + 0.02);
-    o.connect(g); g.connect(effectsBus); o.start(t); o.stop(t + length + 0.03);
+    o.connect(g); g.connect(effectsBus); cleanupOnEnd(o, [o, g]); o.start(t); o.stop(t + length + 0.03);
   }
-  function warmPing(freq, at, length, volume, { type = 'triangle', slide = 1, cutoff = 2800, attack = 0.014 } = {}) {
+  function warmPing(freq, at, length, volume, { type = 'triangle', slide = 1, cutoff = 2800, attack = 0.014, pan = 0, q = 0.5 } = {}) {
     const t = ctx.currentTime + at, o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t);
     if (slide !== 1) o.frequency.exponentialRampToValueAtTime(freq * slide, t + length);
-    f.type = 'lowpass'; f.frequency.value = cutoff; f.Q.value = 0.5;
+    f.type = 'lowpass'; f.frequency.value = cutoff; f.Q.value = q;
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(volume, t + attack); g.gain.exponentialRampToValueAtTime(0.0002, t + length); g.gain.linearRampToValueAtTime(0.00001, t + length + 0.02);
-    o.connect(f); f.connect(g); g.connect(effectsBus); o.start(t); o.stop(t + length + 0.03);
+    o.connect(f); f.connect(g);
+    const p = connectPan(g, pan, effectsBus);
+    cleanupOnEnd(o, [o, f, g, p]);
+    o.start(t); o.stop(t + length + 0.03);
   }
-  function wash(at, length, volume, from, to, q = 0.8) { const t = ctx.currentTime + at, n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); n.buffer = kit.sea; n.loop = true; f.type = 'bandpass'; f.Q.value = q; f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + length); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(volume, t + length * 0.18); g.gain.exponentialRampToValueAtTime(0.0006, t + length); n.connect(f); f.connect(g); g.connect(effectsBus); n.start(t, Math.random() * 3); n.stop(t + length + 0.05); }
-  function thump(at, volume) { const b = ctx.createBufferSource(), g = ctx.createGain(); b.buffer = kit.dum; g.gain.value = volume; b.connect(g); g.connect(effectsBus); b.start(ctx.currentTime + at); }
+  function brassSwell(freq, at, length, volume, { cutoffFrom = 220, cutoffTo = 920, attack = 0.28, slide = 1, pan = 0 } = {}) {
+    const t = ctx.currentTime + at, f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'lowpass'; f.Q.value = 0.72;
+    f.frequency.setValueAtTime(cutoffFrom, t);
+    f.frequency.exponentialRampToValueAtTime(cutoffTo, t + Math.min(length * 0.55, attack + 0.16));
+    f.frequency.exponentialRampToValueAtTime(Math.max(90, cutoffFrom * 0.85), t + length);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(volume, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0002, t + length);
+    g.gain.linearRampToValueAtTime(0.00001, t + length + 0.02);
+    f.connect(g);
+    const p = connectPan(g, pan, effectsBus);
+    const oscs = [-5.5, 5.5].map(cents => {
+      const o = ctx.createOscillator(), f0 = freq * 2 ** (cents / 1200);
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(f0, t);
+      if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f0 * slide, t + length);
+      o.connect(f);
+      return o;
+    });
+    cleanupOnEnd(oscs[1], [...oscs, f, g, p]);
+    for (const o of oscs) { o.start(t); o.stop(t + length + 0.03); }
+  }
+  function wash(at, length, volume, from, to, q = 0.8, pan = 0) {
+    const t = ctx.currentTime + at, n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    n.buffer = kit.sea; n.loop = true; f.type = 'bandpass'; f.Q.value = q;
+    f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + length);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(volume, t + length * 0.18); g.gain.exponentialRampToValueAtTime(0.0006, t + length);
+    n.connect(f); f.connect(g);
+    const p = connectPan(g, pan, effectsBus);
+    cleanupOnEnd(n, [n, f, g, p]);
+    n.start(t, Math.random() * 3); n.stop(t + length + 0.05);
+  }
+  function thump(at, volume) {
+    const b = ctx.createBufferSource(), g = ctx.createGain();
+    b.buffer = kit.dum; g.gain.value = volume;
+    b.connect(g); g.connect(effectsBus);
+    cleanupOnEnd(b, [b, g]);
+    b.start(ctx.currentTime + at);
+  }
+  function tapHit(at, volume, freq = 1650, q = 1.8, pan = 0) {
+    const b = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    b.buffer = kit.tap;
+    f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
+    g.gain.value = volume;
+    b.connect(f); f.connect(g);
+    const p = connectPan(g, pan, effectsBus);
+    cleanupOnEnd(b, [b, f, g, p]);
+    b.start(ctx.currentTime + at);
+  }
   const effect = f => (...a) => { if (state.effects && ready() && ctx.state === 'running') f(...a); };
   const api = {
     get music() { return state.music; },
@@ -249,18 +390,30 @@ export function createSound(getContext) {
     get effects() { return state.effects; },
     set effects(v) {
       state.effects = !!v;
-      if (effectsBus) effectsBus.gain.setTargetAtTime(state.effects ? 1 : 0, kitFor.currentTime, 0.005);
+      syncEffectsGain(0.005);
       syncRain();
     },
     start() {
       if (timer || !state.music || !ready()) return;
       out = ctx.createGain(); out.gain.value = 0; out.connect(fxOut || ctx.destination); out.gain.linearRampToValueAtTime(1.05 * quiet, ctx.currentTime + 1.4);
       dry = ctx.createGain(); dry.connect(out); wet = ctx.createConvolver(); wet.buffer = kit.room; wet.connect(out);
-      sea = ctx.createBufferSource(); sea.buffer = kit.sea; sea.loop = true; const g = ctx.createGain(), swell = ctx.createOscillator(), depth = ctx.createGain(); g.gain.value = 0.17; swell.frequency.value = 0.13; depth.gain.value = 0.08; swell.connect(depth); depth.connect(g.gain); sea.connect(g); g.connect(out); sea.start(); swell.start(); sea.swell = swell;
+      sea = startAmbientBed();
       next = ctx.currentTime + 0.15; step = 0; singing = false; level = 0; feverMix = 0; timer = setInterval(tick, 60);
     },
     boss,
-    stop() { boss(false); clearInterval(timer); timer = null; feverOn = false; feverMix = 0; stopRain(false); if (out) { const o = out, w = sea; out = null; o.gain.cancelScheduledValues(ctx.currentTime); o.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(() => { try { w.stop(); w.swell.stop(); } catch (_) {} o.disconnect(); }, 1100); } },
+    stop() {
+      boss(false); clearInterval(timer); timer = null; feverOn = false; feverMix = 0; stopRain(false);
+      if (out) {
+        const o = out, d = dry, w = wet, s = sea;
+        out = null; dry = null; wet = null; sea = null;
+        o.gain.cancelScheduledValues(ctx.currentTime);
+        o.gain.setTargetAtTime(0, ctx.currentTime, 0.15);
+        setTimeout(() => {
+          try { s?.cleanup(); } catch (_) {}
+          try { d?.disconnect(); w?.disconnect(); o.disconnect(); } catch (_) {}
+        }, 1100);
+      }
+    },
     rain(on) {
       rainOn = !!on;
       if (rainOn) syncRain();
@@ -268,40 +421,85 @@ export function createSound(getContext) {
     },
     energy(v) { target = v; },
     fever(on) { feverOn = !!on; if (!feverOn) feverMix = Math.min(feverMix, 0.15); },
-    duck(on) { quiet = on ? 0.3 : 1; if (out) { out.gain.cancelScheduledValues(ctx.currentTime); out.gain.setTargetAtTime(1.05 * quiet, ctx.currentTime, 0.15); } syncRainGain(); },
+    duck(on) { quiet = on ? 0.3 : 1; if (out) { out.gain.cancelScheduledValues(ctx.currentTime); out.gain.setTargetAtTime(1.05 * quiet, ctx.currentTime, 0.15); } syncEffectsGain(0.12); syncRainGain(); },
     tap: effect(() => ping(520, 0, 0.07, 0.05)),
-    menuMove: effect(() => warmPing(660, 0, 0.035, 0.054, { type: 'sine', slide: 880 / 660, attack: 0.003 })),
+    menuMove: effect(() => {
+      tapHit(0, 0.046, 1750, 2.2);
+      warmPing(hz(79), 0.002, 0.052, 0.050, { type: 'sine', slide: 1.09, cutoff: 2500, attack: 0.002 });
+      warmPing(hz(91), 0.003, 0.028, 0.017, { type: 'triangle', cutoff: 3400, attack: 0.002 });
+    }),
     menuSelect: effect(() => {
-      warmPing(hz(74), 0, 0.18, 0.075, { attack: 0.005 });
-      warmPing(hz(81), 0, 0.18, 0.053, { type: 'sine', attack: 0.008 });
+      tapHit(0, 0.056, 1550, 1.9);
+      warmPing(hz(62), 0, 0.075, 0.034, { type: 'sine', slide: 0.96, cutoff: 700, attack: 0.003 });
+      warmPing(hz(74), 0, 0.21, 0.072, { type: 'triangle', cutoff: 2700, attack: 0.004, pan: -0.1 });
+      warmPing(hz(81), 0.015, 0.23, 0.056, { type: 'sine', cutoff: 3200, attack: 0.006, pan: 0.12 });
+      warmPing(hz(86), 0.024, 0.17, 0.021, { type: 'sine', cutoff: 3600, attack: 0.006 });
+    }),
+    moveBack: effect(() => {
+      tapHit(0, 0.048, 1220, 2.1);
+      warmPing(hz(79), 0, 0.068, 0.046, { type: 'triangle', slide: 0.88, cutoff: 2100, attack: 0.003, pan: 0.1 });
+      warmPing(hz(74), 0.036, 0.10, 0.042, { type: 'sine', slide: 0.94, cutoff: 1850, attack: 0.004, pan: -0.1 });
     }),
     slash: effect((crit = false) => {
-      wash(0, 0.14, 0.85, 820, 5100, 0.7);
-      wash(0.035, 0.21, 0.75, 4100, 340, 0.85);
-      warmPing(1650, 0.048, 0.23, 0.047, { type: 'sine', slide: 0.89, attack: 0.002 });
-      ping(2330, 0.052, 0.17, 0.021, 'sine', 0.978);
+      wash(0, 0.13, 0.78, 860, 5200, 0.75, -0.18);
+      wash(0.032, 0.20, 0.68, 4200, 320, 0.9, 0.18);
+      tapHit(0.044, 0.14, 1950, 1.3);
+      warmPing(138, 0.046, 0.11, 0.072, { type: 'sine', slide: 0.48, cutoff: 420, attack: 0.003 });
+      warmPing(1660, 0.046, 0.23, 0.046, { type: 'sine', slide: 0.88, cutoff: 3400, attack: 0.002 });
+      ping(2480, 0.050, 0.16, 0.020, 'sine', 0.976);
       if (crit) {
-        thump(0.055, 0.22);
-        for (const note of [79, 83, 86]) ping(hz(note), 0.06, 0.48, 0.044, 'sine');
+        thump(0.048, 0.26);
+        warmPing(118, 0.045, 0.28, 0.19, { type: 'sine', slide: 0.36, cutoff: 260, attack: 0.003 });
+        wash(0.055, 0.34, 0.24, 2200, 4800, 1.4);
+        const pans = [-0.34, 0.34, -0.2, 0.2];
+        [79, 83, 86, 91].forEach((note, i) => {
+          const at = 0.056 + i * 0.018;
+          warmPing(hz(note), at, 0.46 + i * 0.05, 0.042 - i * 0.004, { type: 'triangle', cutoff: 3200 + i * 280, attack: 0.006, pan: pans[i] });
+          warmPing(hz(note) * 2.004, at + 0.008, 0.34, 0.015, { type: 'sine', cutoff: 4600, attack: 0.008, pan: -pans[i] });
+        });
       }
     }),
     shield: effect(() => {
-      for (const note of [76, 83]) {
-        warmPing(hz(note), 0, 0.56, 0.065, { attack: 0.007 });
-        ping(hz(note + 12), 0.035, 0.66, 0.021, 'sine', 1.004);
-      }
+      tapHit(0, 0.11, 2100, 1.8);
+      warmPing(165, 0, 0.14, 0.09, { type: 'sine', slide: 0.62, cutoff: 420, attack: 0.003 });
+      [76, 83].forEach((note, i) => {
+        const side = i ? 0.22 : -0.22;
+        warmPing(hz(note), 0, 0.58, 0.058, { type: 'triangle', cutoff: 2600, attack: 0.006, pan: side });
+        warmPing(hz(note - 12), 0.006, 0.42, 0.032, { type: 'sawtooth', cutoff: 980, attack: 0.014, slide: 1.003, pan: -side * 0.5 });
+        warmPing(hz(note) * 2.005, 0.016, 0.62, 0.022, { type: 'sine', cutoff: 4400, attack: 0.005, slide: 1.003, pan: -side });
+        warmPing(hz(note) * 2.756, 0.008, 0.28, 0.011, { type: 'sine', cutoff: 5200, attack: 0.003 });
+      });
     }),
     bossRoar: effect(() => {
-      warmPing(72, 0, 1.64, 0.25, { type: 'sine', slide: 0.75, attack: 0.21 });
-      warmPing(144, 0, 1.42, 0.105, { type: 'sawtooth', slide: 0.75, cutoff: 610, attack: 0.18 });
-      warmPing(215, 0.04, 1.23, 0.065, { type: 'sawtooth', slide: 0.75, cutoff: 900, attack: 0.22 });
-      wash(0.015, 1.56, 0.83, 550, 86, 0.72);
+      thump(0.02, 0.24);
+      warmPing(68, 0, 1.72, 0.22, { type: 'sine', slide: 0.72, cutoff: 220, attack: 0.18 });
+      warmPing(136, 0, 1.48, 0.074, { type: 'sawtooth', slide: 0.74, cutoff: 580, attack: 0.17, pan: -0.28 });
+      warmPing(137.4, 0.012, 1.48, 0.070, { type: 'sawtooth', slide: 0.74, cutoff: 620, attack: 0.19, pan: 0.28 });
+      warmPing(204, 0.045, 1.26, 0.055, { type: 'sawtooth', slide: 0.75, cutoff: 920, attack: 0.22 });
+      warmPing(271, 0.09, 0.96, 0.025, { type: 'triangle', slide: 0.78, cutoff: 1100, attack: 0.20 });
+      wash(0.015, 1.62, 0.80, 580, 84, 0.75);
+      wash(0.06, 0.95, 0.32, 1180, 260, 1.2);
+    }),
+    phaseShift: effect(() => {
+      thump(0, 0.25);
+      wash(0, 1.35, 0.52, 220, 1950, 0.95);
+      brassSwell(hz(43), 0, 1.45, 0.115, { cutoffFrom: 180, cutoffTo: 560, attack: 0.30 });
+      brassSwell(hz(50), 0.04, 1.38, 0.070, { cutoffFrom: 240, cutoffTo: 860, attack: 0.32, pan: -0.26 });
+      brassSwell(hz(55), 0.08, 1.32, 0.056, { cutoffFrom: 300, cutoffTo: 1080, attack: 0.34, pan: 0.26 });
+      [67, 74, 77, 81, 86].forEach((note, i) => {
+        const at = 0.26 + i * 0.045, side = (i - 2) * 0.18;
+        warmPing(hz(note), at, 0.68 + i * 0.06, 0.040 - i * 0.003, { type: 'triangle', cutoff: 3000 + i * 260, attack: 0.018, pan: side });
+        warmPing(hz(note) * 2.004, at + 0.018, 0.52, 0.016, { type: 'sine', cutoff: 4800, attack: 0.022, pan: -side });
+      });
     }),
     relic: effect(() => {
-      [79, 83, 86, 91].forEach((note, i) => {
-        warmPing(hz(note), i * 0.08, 0.46 + i * 0.085, 0.068 - i * 0.005, { attack: 0.008 });
-        ping(hz(note + 12), i * 0.08 + 0.016, 0.32, 0.016, 'sine', 1.002);
+      warmPing(hz(67), 0, 0.85, 0.052, { type: 'sine', cutoff: 1400, attack: 0.01 });
+      [79, 83, 86, 91, 95].forEach((note, i) => {
+        const at = i * 0.068, side = -0.34 + i * 0.17;
+        warmPing(hz(note), at, 0.56 + i * 0.11, 0.058 - i * 0.004, { type: 'triangle', cutoff: 3100 + i * 240, attack: 0.005, pan: side });
+        warmPing(hz(note) * 2, at + 0.003, 0.22 + i * 0.03, 0.021 - i * 0.002, { type: 'sine', cutoff: 4800, attack: 0.003, slide: 1.001, pan: side });
       });
+      warmPing(hz(98), 0.34, 0.72, 0.016, { type: 'sine', cutoff: 4600, attack: 0.025, slide: 1.002 });
     }),
     sail: effect(() => { wash(0, 0.7, 0.9, 300, 1300); }),
     right: effect(n => { const base = 67 + Math.min(5, Math.max(0, n || 0)); [0, 4, 7, 12].forEach((k, i) => warmPing(hz(base + k), i * 0.068, 0.38, 0.072 - i * 0.005, { cutoff: 2600 })); }),

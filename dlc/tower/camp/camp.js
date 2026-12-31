@@ -93,6 +93,295 @@ const CLOUD_WISPS = [
 const MAX_SPARKS = 120;
 const MAX_RAIN_DROPS = 68;
 const MAX_RAIN_RIPPLES = 22;
+const FIREFLY_POOL_SIZE = 34;
+
+// Grounded stone lanterns, pedestal braziers & table lamps aligned to art/camp-bg.jpg (960x640)
+const COURTYARD_LANTERNS = [
+  // 4 central garden corner torch-braziers
+  { x: 350, y: 222, aoY: 238, aoRx: 18, aoRy: 8.5, bloomR: 62, coreR: 18, rgb: '255,204,102', weight: 1.0, phase: 0.2 },
+  { x: 610, y: 222, aoY: 238, aoRx: 18, aoRy: 8.5, bloomR: 62, coreR: 18, rgb: '255,204,102', weight: 1.0, phase: 1.4 },
+  { x: 350, y: 396, aoY: 412, aoRx: 18, aoRy: 8.5, bloomR: 64, coreR: 19, rgb: '255,204,102', weight: 1.05, phase: 2.7 },
+  { x: 610, y: 396, aoY: 412, aoRx: 18, aoRy: 8.5, bloomR: 64, coreR: 19, rgb: '255,204,102', weight: 1.05, phase: 3.9 },
+  // Top & bottom balustrade stone lanterns
+  { x: 413, y: 94,  aoY: 103, aoRx: 13, aoRy: 6.5, bloomR: 40, coreR: 12, rgb: '255,212,118', weight: 0.72, phase: 0.8 },
+  { x: 547, y: 94,  aoY: 103, aoRx: 13, aoRy: 6.5, bloomR: 40, coreR: 12, rgb: '255,212,118', weight: 0.72, phase: 2.1 },
+  { x: 413, y: 548, aoY: 556, aoRx: 13, aoRy: 6.5, bloomR: 42, coreR: 12, rgb: '255,212,118', weight: 0.76, phase: 3.4 },
+  { x: 547, y: 548, aoY: 556, aoRx: 13, aoRy: 6.5, bloomR: 42, coreR: 12, rgb: '255,212,118', weight: 0.76, phase: 4.6 },
+  // West & east balustrade stone lanterns
+  { x: 100, y: 280, aoY: 289, aoRx: 13, aoRy: 6.5, bloomR: 38, coreR: 11, rgb: '255,210,114', weight: 0.68, phase: 1.1 },
+  { x: 100, y: 360, aoY: 369, aoRx: 13, aoRy: 6.5, bloomR: 38, coreR: 11, rgb: '255,210,114', weight: 0.68, phase: 2.6 },
+  { x: 860, y: 280, aoY: 289, aoRx: 13, aoRy: 6.5, bloomR: 38, coreR: 11, rgb: '255,210,114', weight: 0.68, phase: 4.1 },
+  { x: 860, y: 360, aoY: 369, aoRx: 13, aoRy: 6.5, bloomR: 38, coreR: 11, rgb: '255,210,114', weight: 0.68, phase: 5.3 },
+  // Quadrant curved-wall pedestal lanterns
+  { x: 715, y: 186, aoY: 195, aoRx: 15, aoRy: 7.5, bloomR: 44, coreR: 13, rgb: '255,210,110', weight: 0.78, phase: 0.5 },
+  { x: 765, y: 260, aoY: 269, aoRx: 15, aoRy: 7.5, bloomR: 44, coreR: 13, rgb: '255,210,110', weight: 0.78, phase: 1.9 },
+  { x: 171, y: 375, aoY: 384, aoRx: 15, aoRy: 7.5, bloomR: 44, coreR: 13, rgb: '255,208,112', weight: 0.78, phase: 3.1 },
+  { x: 245, y: 452, aoY: 461, aoRx: 15, aoRy: 7.5, bloomR: 44, coreR: 13, rgb: '255,208,112', weight: 0.78, phase: 4.4 },
+  { x: 791, y: 383, aoY: 392, aoRx: 15, aoRy: 7.5, bloomR: 44, coreR: 13, rgb: '255,208,112', weight: 0.78, phase: 5.6 },
+  { x: 706, y: 468, aoY: 477, aoRx: 15, aoRy: 7.5, bloomR: 44, coreR: 13, rgb: '255,208,112', weight: 0.78, phase: 1.3 },
+];
+
+// Landmark hearth embers (Bridge Forge cyan hearth, Base Kettle warm stove, Scribe Desk candles, Sky Lift burner)
+const COURTYARD_HEARTHS = [
+  { x: 136, y: 152, bloomR: 72, coreR: 22, rgb: '76,214,255',  weight: 0.96, phase: 0.4 },
+  { x: 156, y: 474, bloomR: 62, coreR: 18, rgb: '255,186,92',  weight: 0.74, phase: 1.8 },
+  { x: 834, y: 443, bloomR: 42, coreR: 13, rgb: '255,208,108', weight: 0.82, phase: 2.9 },
+  { x: 782, y: 488, bloomR: 40, coreR: 12, rgb: '255,204,104', weight: 0.76, phase: 4.2 },
+  { x: 804, y: 164, bloomR: 68, coreR: 20, rgb: '255,214,112', weight: 0.82, phase: 5.1 },
+];
+
+// Cypresses & potted courtyard planters grounded with dark-violet Contact-AO
+const COURTYARD_PLANTERS = [
+  { x: 272, y: 102, rx: 19, ry: 8.5, alpha: 0.44 },
+  { x: 382, y: 102, rx: 19, ry: 8.5, alpha: 0.44 },
+  { x: 578, y: 102, rx: 19, ry: 8.5, alpha: 0.44 },
+  { x: 686, y: 102, rx: 19, ry: 8.5, alpha: 0.44 },
+  { x: 270, y: 143, rx: 17, ry: 8.0, alpha: 0.40 },
+  { x: 276, y: 516, rx: 17, ry: 8.0, alpha: 0.40 },
+  { x: 276, y: 553, rx: 18, ry: 8.2, alpha: 0.42 },
+  { x: 382, y: 553, rx: 18, ry: 8.2, alpha: 0.42 },
+  { x: 578, y: 553, rx: 18, ry: 8.2, alpha: 0.42 },
+  { x: 686, y: 516, rx: 17, ry: 8.0, alpha: 0.40 },
+  { x: 686, y: 553, rx: 18, ry: 8.2, alpha: 0.42 },
+  { x: 74,  y: 289, rx: 16, ry: 8.0, alpha: 0.40 },
+  { x: 74,  y: 369, rx: 16, ry: 8.0, alpha: 0.40 },
+  { x: 886, y: 289, rx: 16, ry: 8.0, alpha: 0.40 },
+  { x: 886, y: 369, rx: 16, ry: 8.0, alpha: 0.40 },
+];
+
+const SEED_BLOOM_RGB = {
+  add: '104,218,255',
+  con: '94,238,176',
+  b9:  '255,212,104',
+};
+
+// Volumetric diagonal Gothic cathedral sunbeams / moonbeams from upper spire arches
+const GOTHIC_BEAMS = [
+  { x: 145, w: 68,  len: 460, weight: 0.72, phase: 0.3, landX: 252, landY: 365, landRx: 64, landRy: 22 },
+  { x: 298, w: 92,  len: 540, weight: 1.00, phase: 1.6, landX: 427, landY: 446, landRx: 86, landRy: 26 },
+  { x: 472, w: 104, len: 560, weight: 0.94, phase: 2.9, landX: 605, landY: 462, landRx: 90, landRy: 28 },
+  { x: 642, w: 78,  len: 470, weight: 0.76, phase: 4.1, landX: 752, landY: 378, landRx: 68, landRy: 22 },
+  { x: 786, w: 62,  len: 390, weight: 0.58, phase: 5.2, landX: 877, landY: 312, landRx: 54, landRy: 18 },
+];
+
+// Foreground reflective fountain-basin / rain-sheen wet stone zones & Forge quench troughs
+const PLANAR_SHEEN_POOLS = [
+  { x: 480, y: 476, rx: 126, ry: 33, weight: 1.0, primary: true },
+  { x: 480, y: 162, rx: 98,  ry: 23, weight: 0.68, primary: false },
+  { x: 228, y: 320, rx: 56,  ry: 22, weight: 0.54, primary: false },
+  { x: 732, y: 320, rx: 56,  ry: 22, weight: 0.54, primary: false },
+];
+const FORGE_TROUGHS = [
+  { x: 218, y: 146, w: 15, h: 34 },
+  { x: 126, y: 226, w: 34, h: 13 },
+];
+const TORCH_REFLECTIONS = [
+  { x: 350, y: 408, len: 46, w: 22, rgb: '255,208,116', weight: 1.0, phase: 0.4 },
+  { x: 610, y: 408, len: 46, w: 22, rgb: '255,208,116', weight: 1.0, phase: 1.9 },
+  { x: 350, y: 236, len: 34, w: 18, rgb: '255,208,116', weight: 0.72, phase: 2.7 },
+  { x: 610, y: 236, len: 34, w: 18, rgb: '255,208,116', weight: 0.72, phase: 3.5 },
+  { x: 413, y: 540, len: 28, w: 16, rgb: '255,214,128', weight: 0.78, phase: 4.3, up: true },
+  { x: 547, y: 540, len: 28, w: 16, rgb: '255,214,128', weight: 0.78, phase: 5.1, up: true },
+  { x: 136, y: 166, len: 36, w: 24, rgb: '88,214,255',  weight: 0.78, phase: 0.9 },
+  { x: 806, y: 486, len: 32, w: 20, rgb: '255,204,112', weight: 0.65, phase: 2.3 },
+];
+
+// Deterministic clusters of wind-swaying courtyard ivy & grass blades along stone borders
+const IVY_PALETTES = {
+  dusk:  ['#2a5a4b', '#3a755d', '#4f946d', '#75b57e'],
+  rain:  ['#1d494c', '#2a6664', '#3c857a', '#64b5a2'],
+  night: ['#173847', '#235161', '#35707d', '#5aa0a6'],
+  auto:  ['#245049', '#346d5f', '#488d72', '#6eb08b'],
+};
+
+function buildIvyClusters() {
+  let seed = 4219;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  const anchors = [
+    // Top parapet stone borders
+    { x: 244, y: 103, n: 6, ivy: true },  { x: 300, y: 101, n: 5, ivy: false },
+    { x: 356, y: 102, n: 6, ivy: true },  { x: 440, y: 92,  n: 5, ivy: true },
+    { x: 520, y: 92,  n: 5, ivy: true },  { x: 604, y: 102, n: 6, ivy: true },
+    { x: 660, y: 101, n: 5, ivy: false }, { x: 716, y: 103, n: 6, ivy: true },
+    // Bottom parapet stone borders
+    { x: 246, y: 551, n: 6, ivy: true },  { x: 304, y: 554, n: 5, ivy: false },
+    { x: 356, y: 553, n: 6, ivy: true },  { x: 444, y: 559, n: 5, ivy: true },
+    { x: 516, y: 559, n: 5, ivy: true },  { x: 604, y: 553, n: 6, ivy: true },
+    { x: 656, y: 554, n: 5, ivy: false }, { x: 714, y: 551, n: 6, ivy: true },
+    // West & east stone borders
+    { x: 76,  y: 254, n: 6, ivy: true },  { x: 76,  y: 314, n: 5, ivy: false },
+    { x: 76,  y: 392, n: 6, ivy: true },  { x: 884, y: 254, n: 6, ivy: true },
+    { x: 884, y: 314, n: 5, ivy: false }, { x: 884, y: 392, n: 6, ivy: true },
+    // Central Cohesion Garden outer stone wall seams
+    { x: 336, y: 258, n: 6, ivy: true },  { x: 336, y: 382, n: 6, ivy: true },
+    { x: 624, y: 258, n: 6, ivy: true },  { x: 624, y: 382, n: 6, ivy: true },
+    { x: 374, y: 423, n: 5, ivy: false }, { x: 586, y: 423, n: 5, ivy: false },
+  ];
+  return anchors.map((a, ci) => {
+    const blades = [];
+    for (let i = 0; i < a.n; i++) {
+      const spread = a.n > 1 ? (i / (a.n - 1) - 0.5) : 0;
+      blades.push({
+        ox: spread * (14 + rand() * 5) + (rand() - 0.5) * 3,
+        oy: (rand() - 0.5) * 3.5,
+        len: 8.5 + rand() * 8.5,
+        lean: spread * 6.5 + (rand() - 0.5) * 3.5,
+        width: 1.35 + rand() * 0.75,
+        phase: ci * 0.67 + i * 0.92 + rand() * 1.4,
+        freq: 1.65 + rand() * 1.1,
+        amp: 2.2 + rand() * 2.4,
+        hueIdx: Math.min(3, Math.floor(rand() * 4)),
+        hasLeaf: a.ivy && i % 2 === 0,
+        leafT: 0.48 + rand() * 0.34,
+        leafSide: i % 4 === 0 ? 1 : -1,
+      });
+    }
+    return { x: a.x, y: a.y, blades };
+  });
+}
+const IVY_CLUSTERS = buildIvyClusters();
+
+// Reusable tone buffer so volumetric beam color grading allocates zero heap objects per frame
+const _beamTone = { r: 255, g: 224, b: 158, r2: 248, g2: 172, b2: 132, alpha: 0.1 };
+function fillBeamTone(atmosphere, nf) {
+  if (atmosphere === 'dusk') {
+    _beamTone.r = 255; _beamTone.g = 210; _beamTone.b = 132;
+    _beamTone.r2 = 248; _beamTone.g2 = 148; _beamTone.b2 = 128;
+    _beamTone.alpha = 0.115;
+  } else if (atmosphere === 'rain') {
+    _beamTone.r = 176; _beamTone.g = 212; _beamTone.b = 248;
+    _beamTone.r2 = 124; _beamTone.g2 = 166; _beamTone.b2 = 224;
+    _beamTone.alpha = 0.068;
+  } else if (atmosphere === 'night') {
+    _beamTone.r = 186; _beamTone.g = 218; _beamTone.b = 255;
+    _beamTone.r2 = 164; _beamTone.g2 = 156; _beamTone.b2 = 246;
+    _beamTone.alpha = 0.095;
+  } else if (nf < 0.28) {
+    // Dawn -> Warm Day sunbeams
+    const t = nf / 0.28;
+    _beamTone.r = mix(255, 255, t); _beamTone.g = mix(206, 236, t); _beamTone.b = mix(146, 178, t);
+    _beamTone.r2 = mix(255, 248, t); _beamTone.g2 = mix(168, 212, t); _beamTone.b2 = mix(132, 148, t);
+    _beamTone.alpha = 0.102 + t * 0.008;
+  } else if (nf < 0.64) {
+    // Warm Day -> Golden Sunset shafts
+    const t = (nf - 0.28) / 0.36;
+    _beamTone.r = mix(255, 255, t); _beamTone.g = mix(236, 184, t); _beamTone.b = mix(178, 126, t);
+    _beamTone.r2 = mix(248, 240, t); _beamTone.g2 = mix(212, 136, t); _beamTone.b2 = mix(148, 168, t);
+    _beamTone.alpha = 0.11;
+  } else {
+    // Sunset -> Starlight Moonbeams
+    const t = (nf - 0.64) / 0.36;
+    _beamTone.r = mix(255, 186, t); _beamTone.g = mix(184, 218, t); _beamTone.b = mix(126, 255, t);
+    _beamTone.r2 = mix(240, 164, t); _beamTone.g2 = mix(136, 156, t); _beamTone.b2 = mix(168, 246, t);
+    _beamTone.alpha = 0.11 - t * 0.015;
+  }
+  return _beamTone;
+}
+
+// Pillar 1 helper: soft dark-violet/slate radial Contact-AO shadow grounded beneath characters & props
+function drawContactAO(ctx, x, y, rx, ry, alpha = 0.44) {
+  if (rx <= 0 || ry <= 0 || alpha <= 0.005) return;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1, ry / rx);
+  const g = ctx.createRadialGradient(0, 0, rx * 0.06, 0, 0, rx);
+  g.addColorStop(0, `rgba(11,9,30,${clamp(alpha, 0, 0.85).toFixed(3)})`);
+  g.addColorStop(0.54, `rgba(19,16,46,${clamp(alpha * 0.56, 0, 0.65).toFixed(3)})`);
+  g.addColorStop(0.84, `rgba(26,22,58,${clamp(alpha * 0.17, 0, 0.35).toFixed(3)})`);
+  g.addColorStop(1, 'rgba(26,22,58,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, rx, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+// Pillar 4 helper: layered inverse-square additive optical bloom halo (invoke under 'lighter')
+function drawBloomHalo(ctx, x, y, innerR, outerR, rgb, intensity = 0.5) {
+  if (intensity <= 0.005 || outerR <= 0) return;
+  const gOuter = ctx.createRadialGradient(x, y, 0, x, y, outerR);
+  gOuter.addColorStop(0, `rgba(${rgb},${clamp(intensity * 0.48, 0, 0.68).toFixed(3)})`);
+  gOuter.addColorStop(0.36, `rgba(${rgb},${clamp(intensity * 0.21, 0, 0.38).toFixed(3)})`);
+  gOuter.addColorStop(0.72, `rgba(${rgb},${clamp(intensity * 0.06, 0, 0.16).toFixed(3)})`);
+  gOuter.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = gOuter;
+  ctx.beginPath();
+  ctx.arc(x, y, outerR, 0, Math.PI * 2);
+  ctx.fill();
+  if (innerR > 0) {
+    const gCore = ctx.createRadialGradient(x, y, 0, x, y, innerR);
+    gCore.addColorStop(0, `rgba(255,248,224,${clamp(intensity * 0.56, 0, 0.72).toFixed(3)})`);
+    gCore.addColorStop(0.5, `rgba(${rgb},${clamp(intensity * 0.30, 0, 0.46).toFixed(3)})`);
+    gCore.addColorStop(1, `rgba(${rgb},0)`);
+    ctx.fillStyle = gCore;
+    ctx.beginPath();
+    ctx.arc(x, y, innerR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// Pre-allocated firefly & illuminated pollen bokeh pool (zero per-frame heap allocations)
+function createFireflyPool() {
+  const pool = new Array(FIREFLY_POOL_SIZE);
+  let seed = 9187;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < FIREFLY_POOL_SIZE; i++) {
+    const isFirefly = i < 20;
+    pool[i] = {
+      x: 68 + rand() * (W - 136),
+      y: 72 + rand() * (H - 144),
+      vx: isFirefly ? (rand() - 0.5) * 14 : (rand() - 0.5) * 8 + 4,
+      vy: isFirefly ? -3.5 - rand() * 6 : -5.5 - rand() * 7.5,
+      r: isFirefly ? 1.8 + rand() * 1.4 : 1.3 + rand() * 1.2,
+      bokehR: isFirefly ? 10 + rand() * 8 : 7.5 + rand() * 8.5,
+      phase: rand() * Math.PI * 2,
+      blinkFreq: isFirefly ? 1.8 + rand() * 2.1 : 0.9 + rand() * 1.1,
+      driftPhase: rand() * Math.PI * 2,
+      driftFreq: 0.7 + rand() * 0.95,
+      swayX: isFirefly ? 11 + rand() * 12 : 6 + rand() * 7,
+      swayY: isFirefly ? 6 + rand() * 7 : 3 + rand() * 4,
+      baseAlpha: isFirefly ? 0.54 + rand() * 0.34 : 0.30 + rand() * 0.24,
+      kind: isFirefly ? 0 : 1,
+      warmth: i % 3,
+    };
+  }
+  return pool;
+}
+
+// Pre-rendered optical bokeh sprites built once at Camp launch (zero per-frame canvas allocations)
+function makeBokehSprite(size, innerHex, midRgba, rimRgba, outerRgba) {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const sctx = c.getContext && c.getContext('2d');
+  if (!sctx) return null;
+  const half = size / 2;
+  const g = sctx.createRadialGradient(half, half, 0, half, half, half);
+  g.addColorStop(0, innerHex);
+  g.addColorStop(0.28, midRgba);
+  g.addColorStop(0.68, rimRgba);
+  g.addColorStop(0.84, outerRgba);
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  sctx.fillStyle = g;
+  sctx.fillRect(0, 0, size, size);
+  return c;
+}
+
+function createBokehSprites() {
+  return {
+    gold:  makeBokehSprite(48, 'rgba(255,250,220,.94)', 'rgba(255,209,102,.52)', 'rgba(255,196,74,.20)', 'rgba(255,222,134,.11)'),
+    amber: makeBokehSprite(48, 'rgba(255,244,210,.72)', 'rgba(255,214,132,.34)', 'rgba(255,192,102,.15)', 'rgba(255,226,158,.12)'),
+    cool:  makeBokehSprite(48, 'rgba(232,250,255,.78)', 'rgba(136,226,245,.36)', 'rgba(116,196,255,.16)', 'rgba(186,232,255,.11)'),
+    core:  makeBokehSprite(24, 'rgba(255,254,240,1)',   'rgba(255,232,146,.78)', 'rgba(255,209,102,.22)', 'rgba(255,209,102,0)'),
+  };
+}
 
 const ATMOSPHERES = [
   { id: 'auto',  label: 'Auto',            mood: '' },
@@ -346,6 +635,8 @@ export function openTowerCamp(host) {
     x: i < 3 ? 22 + i * 16 : W - 54 + (i - 3) * 16,
     y: (i * 117) % H, sp: 11 + (i % 3) * 4, phase: i * 1.4,
   }));
+  const fireflyPool = createFireflyPool();
+  const bokehSprites = createBokehSprites();
   const addSparks = (x, y, color, n = 14) => {
     const count = Math.min(n, 40);
     if (sparks.length + count > MAX_SPARKS) sparks.splice(0, sparks.length + count - MAX_SPARKS);
@@ -1686,9 +1977,9 @@ export function openTowerCamp(host) {
       ctx.moveTo(795, 485); ctx.lineTo(480, 325);
       ctx.stroke();
       for (const tr of TREES) {
-        const sway = Math.sin(time * 1.8 + tr.x) * 1.3;
+        const sway = motionOn ? Math.sin(time * 1.8 + tr.x) * 1.3 : 0;
         ctx.save(); ctx.translate(tr.x, tr.y); ctx.scale(tr.s, tr.s);
-        ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.beginPath(); ctx.ellipse(2, 16, 14, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+        drawContactAO(ctx, 1, 16, 17, 6.8, 0.42);
         ctx.fillStyle = '#5c4230'; ctx.fillRect(-3, 6, 6, 10);
         ctx.fillStyle = lerpHex('#335c5c', '#1a3846', nf); ctx.strokeStyle = '#0d1430'; ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.moveTo(-14, 8); ctx.lineTo(sway, -22); ctx.lineTo(14, 8); ctx.closePath(); ctx.fill(); ctx.stroke();
@@ -1696,6 +1987,7 @@ export function openTowerCamp(host) {
       }
       const glowAmt = (0.35 + nf * 0.65) * (isRain ? 1.35 : isNight ? 1.25 : 1);
       for (const br of BRAZIERS) {
+        drawContactAO(ctx, br.x, br.y + 5, 16, 7.2, 0.46);
         const g = ctx.createRadialGradient(br.x, br.y - 6, 4, br.x, br.y - 6, 48 + nf * 26 + (isRain ? 18 : isNight ? 12 : 0));
         g.addColorStop(0, `rgba(255,209,102,${clamp(0.45 * glowAmt, 0.14, 0.82).toFixed(2)})`);
         g.addColorStop(1, 'rgba(255,209,102,0)');
@@ -1807,6 +2099,243 @@ export function openTowerCamp(host) {
     }
     ctx.restore();
 
+    // Pillar 2: Planar-style reflective courtyard wet-stone sheen & fountain/basin mirror bands
+    {
+      const rt = motionOn ? time : 0;
+      const refStr = isRain ? 1.0 : isNight ? 0.66 : isDusk ? 0.58 : (0.48 + nf * 0.24);
+      const skyTop = isDusk
+        ? 'rgba(255,194,136,'
+        : isRain
+          ? 'rgba(136,192,248,'
+          : isNight
+            ? 'rgba(128,162,242,'
+            : `rgba(${mix(252, 134, nf)},${mix(196, 168, nf)},${mix(154, 240, nf)},`;
+      const skyBot = isDusk
+        ? 'rgba(222,126,184,'
+        : isRain
+          ? 'rgba(72,126,196,'
+          : isNight
+            ? 'rgba(164,134,236,'
+            : `rgba(${mix(178, 126, nf)},${mix(142, 138, nf)},${mix(226, 224, nf)},`;
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
+      for (const pool of PLANAR_SHEEN_POOLS) {
+        const wStr = refStr * pool.weight;
+        // Wet-stone physical darkening + specular mirror glaze
+        ctx.save();
+        ctx.translate(pool.x, pool.y);
+        ctx.scale(1, pool.ry / pool.rx);
+        const wetBase = ctx.createRadialGradient(0, 0, pool.rx * 0.1, 0, 0, pool.rx);
+        wetBase.addColorStop(0, `rgba(10,16,38,${(0.18 * wStr).toFixed(3)})`);
+        wetBase.addColorStop(0.66, `rgba(16,24,52,${(0.09 * wStr).toFixed(3)})`);
+        wetBase.addColorStop(1, 'rgba(16,24,52,0)');
+        ctx.fillStyle = wetBase;
+        ctx.beginPath(); ctx.arc(0, 0, pool.rx, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+
+        // Stained-glass sky tone planar reflection clipped softly inside the wet stone ellipse
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(pool.x, pool.y, pool.rx * 0.92, pool.ry * 0.9, 0, 0, Math.PI * 2);
+        ctx.clip();
+        const sg = ctx.createLinearGradient(pool.x, pool.y - pool.ry, pool.x, pool.y + pool.ry);
+        sg.addColorStop(0, `${skyTop}${(0.15 * wStr).toFixed(3)})`);
+        sg.addColorStop(0.48, `${skyBot}${(0.12 * wStr).toFixed(3)})`);
+        sg.addColorStop(1, `${skyTop}${(0.06 * wStr).toFixed(3)})`);
+        ctx.fillStyle = sg;
+        ctx.fillRect(pool.x - pool.rx, pool.y - pool.ry, pool.rx * 2, pool.ry * 2);
+
+        // Sinusoidal horizontal planar reflection shimmer bands mirroring sky & warm torchlight
+        const bandCount = pool.primary ? 8 : 5;
+        ctx.lineCap = 'round';
+        for (let i = 0; i < bandCount; i++) {
+          const u = (i + 0.5) / bandCount;
+          const by = pool.y + (u - 0.5) * pool.ry * 1.56;
+          const chord = Math.sqrt(Math.max(0.04, 1 - Math.pow((u - 0.5) * 1.75, 2)));
+          const drift = motionOn ? Math.sin(rt * (1.3 + (i % 3) * 0.45) + i * 1.7 + pool.x * 0.01) * 9 : 0;
+          const halfW = pool.rx * chord * (0.46 + (i % 3) * 0.14);
+          const warmBand = i % 2 === 0;
+          const ba = (warmBand ? 0.16 : 0.13) * wStr * chord * (motionOn ? (0.76 + 0.24 * Math.sin(rt * 2.4 + i * 1.3)) : 0.85);
+          ctx.strokeStyle = warmBand
+            ? `rgba(255,220,148,${ba.toFixed(3)})`
+            : `${skyTop}${(ba * 1.1).toFixed(3)})`;
+          ctx.lineWidth = pool.primary ? (1.45 - Math.abs(u - 0.5) * 0.7) : 1.1;
+          ctx.beginPath();
+          ctx.moveTo(pool.x - halfW + drift, by);
+          ctx.lineTo(pool.x + halfW + drift, by);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Delicate glazed wet-stone rim catchlight on primary courtyard foreground pool
+        if (pool.primary) {
+          ctx.strokeStyle = `rgba(202,226,255,${(0.11 * wStr).toFixed(3)})`;
+          ctx.lineWidth = 1.05;
+          ctx.beginPath();
+          ctx.ellipse(pool.x, pool.y, pool.rx * 0.88, pool.ry * 0.86, 0, Math.PI * 0.08, Math.PI * 0.92);
+          ctx.stroke();
+        }
+      }
+
+      // Planar vertical torchlight reflection shimmer columns on damp courtyard stones
+      ctx.lineCap = 'round';
+      for (const tr of TORCH_REFLECTIONS) {
+        const dir = tr.up ? -1 : 1;
+        const flick = motionOn ? (0.82 + 0.18 * Math.sin(rt * 6.1 + tr.phase)) : 0.9;
+        const colStr = refStr * tr.weight * flick;
+        for (let s = 0; s < 5; s++) {
+          const u = s / 4;
+          const ry = tr.y + dir * (4 + u * tr.len);
+          const wave = motionOn ? Math.sin(rt * 3.1 + tr.phase + s * 1.25) * (2.6 + u * 3.2) : 0;
+          const rw = tr.w * (0.48 + u * 0.52);
+          const ra = (1 - u * 0.76) * 0.22 * colStr;
+          ctx.strokeStyle = `rgba(${tr.rgb},${clamp(ra, 0.02, 0.36).toFixed(3)})`;
+          ctx.lineWidth = 2.1 - u * 0.85;
+          ctx.beginPath();
+          ctx.moveTo(tr.x - rw * 0.5 + wave, ry);
+          ctx.lineTo(tr.x + rw * 0.5 + wave, ry);
+          ctx.stroke();
+        }
+      }
+
+      // Bridge Forge cooling water basins: crisp cyan-gold planar water shimmer
+      if (campBgReady) {
+        for (let ti = 0; ti < FORGE_TROUGHS.length; ti++) {
+          const tf = FORGE_TROUGHS[ti];
+          ctx.fillStyle = `rgba(88,214,255,${(0.14 + 0.1 * refStr).toFixed(3)})`;
+          ctx.fillRect(tf.x - tf.w / 2, tf.y - tf.h / 2, tf.w, tf.h);
+          for (let k = 0; k < 3; k++) {
+            const u = (k + 0.5) / 3;
+            const sy = tf.y - tf.h * 0.4 + u * tf.h * 0.8;
+            const shift = motionOn ? Math.sin(rt * 2.8 + ti * 2 + k * 1.7) * 2.2 : 0;
+            ctx.strokeStyle = `rgba(186,244,255,${(0.32 * refStr).toFixed(3)})`;
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.moveTo(tf.x - tf.w * 0.36 + shift, sy);
+            ctx.lineTo(tf.x + tf.w * 0.36 + shift, sy);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Subtle wet-stone reflection of the Scholar's brass lantern on the damp foreground stones
+      if (isRain || player.y > 410) {
+        const prox = isRain ? 1 : clamp((player.y - 410) / 56, 0, 1);
+        const rx = player.x + player.face * 12;
+        const ry = player.y + 27;
+        for (let s = 0; s < 3; s++) {
+          const u = s / 2;
+          const wave = motionOn ? Math.sin(rt * 4.2 + s * 1.8) * 2.4 : 0;
+          const half = 7 + u * 5;
+          ctx.strokeStyle = `rgba(255,214,122,${((0.20 - u * 0.06) * refStr * prox).toFixed(3)})`;
+          ctx.lineWidth = 1.7 - u * 0.4;
+          ctx.beginPath();
+          ctx.moveTo(rx - half + wave, ry + s * 4.2);
+          ctx.lineTo(rx + half + wave, ry + s * 4.2);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Pillar 1: Grounded dark-violet/slate Contact-AO shadows beneath stone lanterns, planters & garden rim
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
+    if (campBgReady) {
+      for (const l of COURTYARD_LANTERNS) drawContactAO(ctx, l.x, l.aoY, l.aoRx, l.aoRy, 0.46);
+      for (const pl of COURTYARD_PLANTERS) drawContactAO(ctx, pl.x, pl.y, pl.rx, pl.ry, pl.alpha);
+    }
+    // Central Cohesion Garden raised stone planter border Contact-AO grounding skirt
+    {
+      const gao = ctx.createLinearGradient(GARDEN.x, GARDEN.y + GARDEN.h + 8, GARDEN.x, GARDEN.y + GARDEN.h + 28);
+      gao.addColorStop(0, 'rgba(11,9,30,.44)');
+      gao.addColorStop(0.55, 'rgba(18,15,44,.18)');
+      gao.addColorStop(1, 'rgba(24,20,56,0)');
+      ctx.fillStyle = gao;
+      ctx.beginPath();
+      ctx.roundRect(GARDEN.x - 22, GARDEN.y + GARDEN.h + 8, GARDEN.w + 44, 20, 10);
+      ctx.fill();
+      const lAo = ctx.createLinearGradient(GARDEN.x - 32, GARDEN.y, GARDEN.x - 16, GARDEN.y);
+      lAo.addColorStop(0, 'rgba(22,18,52,0)');
+      lAo.addColorStop(1, 'rgba(11,9,30,.32)');
+      ctx.fillStyle = lAo;
+      ctx.fillRect(GARDEN.x - 32, GARDEN.y - 6, 16, GARDEN.h + 22);
+      const rAo = ctx.createLinearGradient(GARDEN.x + GARDEN.w + 16, GARDEN.y, GARDEN.x + GARDEN.w + 32, GARDEN.y);
+      rAo.addColorStop(0, 'rgba(11,9,30,.32)');
+      rAo.addColorStop(1, 'rgba(22,18,52,0)');
+      ctx.fillStyle = rAo;
+      ctx.fillRect(GARDEN.x + GARDEN.w + 16, GARDEN.y - 6, 16, GARDEN.h + 22);
+    }
+
+    // Pillar 5 (Flora): Deterministic wind-swaying courtyard ivy & grass clusters along stone borders
+    {
+      const wt = motionOn ? time : 0;
+      const pal = isDusk ? IVY_PALETTES.dusk : isRain ? IVY_PALETTES.rain : isNight ? IVY_PALETTES.night : (nf > 0.65 ? IVY_PALETTES.night : IVY_PALETTES.auto);
+      const gust = motionOn ? (Math.sin(wt * 0.95) * 0.55 + Math.sin(wt * 2.15) * 0.25) : 0;
+      const gustMult = isRain ? 1.45 : 1.0;
+      ctx.lineCap = 'round';
+      for (let ci = 0; ci < IVY_CLUSTERS.length; ci++) {
+        const cl = IVY_CLUSTERS[ci];
+        drawContactAO(ctx, cl.x, cl.y + 1.5, 11, 4.2, 0.34);
+        const blades = cl.blades;
+        for (let bi = 0; bi < blades.length; bi++) {
+          const b = blades[bi];
+          const bx = cl.x + b.ox;
+          const by = cl.y + b.oy;
+          const sway = motionOn ? (Math.sin(wt * b.freq + b.phase + bx * 0.015) * b.amp + gust * 2.1) * gustMult : 0;
+          const tipX = bx + b.lean + sway;
+          const tipY = by - b.len;
+          const ctrlX = bx + b.lean * 0.45 + sway * 0.42;
+          const ctrlY = by - b.len * 0.56;
+          ctx.strokeStyle = pal[b.hueIdx];
+          ctx.lineWidth = b.width;
+          ctx.beginPath();
+          ctx.moveTo(bx, by);
+          ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
+          ctx.stroke();
+          if (b.hasLeaf) {
+            const lt = b.leafT, omt = 1 - lt;
+            const lx = omt * omt * bx + 2 * omt * lt * ctrlX + lt * lt * tipX;
+            const ly = omt * omt * by + 2 * omt * lt * ctrlY + lt * lt * tipY;
+            ctx.fillStyle = pal[Math.min(3, b.hueIdx + 1)];
+            ctx.beginPath();
+            ctx.ellipse(lx + b.leafSide * 2.1, ly - 0.5, 2.6, 1.35, b.leafSide * 0.55 + sway * 0.04, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    }
+
+    // Pillar 3 (Ground Catch-Pools): Soft cobblestone light pools where Gothic cathedral beams touch stone
+    {
+      const bt = motionOn ? time : 0;
+      const bTone = fillBeamTone(atmosphere, nf);
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      for (let i = 0; i < GOTHIC_BEAMS.length; i++) {
+        const b = GOTHIC_BEAMS[i];
+        const drift = motionOn ? Math.sin(bt * 0.34 + b.phase) * 9 : 0;
+        const shim = motionOn ? (0.86 + 0.14 * Math.sin(bt * 0.68 + b.phase)) : 0.94;
+        const px = b.landX + drift, py = b.landY;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(0.14);
+        ctx.scale(1, b.landRy / b.landRx);
+        const pg = ctx.createRadialGradient(0, 0, 2, 0, 0, b.landRx);
+        const pa = bTone.alpha * b.weight * shim * 0.72;
+        pg.addColorStop(0, `rgba(${bTone.r},${bTone.g},${bTone.b},${pa.toFixed(3)})`);
+        pg.addColorStop(0.58, `rgba(${bTone.r2},${bTone.g2},${bTone.b2},${(pa * 0.36).toFixed(3)})`);
+        pg.addColorStop(1, `rgba(${bTone.r2},${bTone.g2},${bTone.b2},0)`);
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.landRx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+
     // Five Chapter Constellation Beacons along the top balustrade
     for (let i = 0; i < 5; i++) {
       const bx = 300 + i * 90, by = 68, lit = state.ascent >= (i + 1) * 20;
@@ -1839,20 +2368,24 @@ export function openTowerCamp(host) {
       ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 8); ctx.fill(); ctx.stroke();
       const s = SEEDS.find(x => x.id === t.seed);
       if (t.stage === 'planted' && s) {
+        drawContactAO(ctx, cx, cy + 7.5, 9, 3.6, 0.44);
         ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(cx, cy + 4, 5, 0, Math.PI * 2); ctx.fill();
       } else if (t.stage === 'growing' && s) {
         const p = clamp(t.age / t.grow, 0.2, 1);
+        drawContactAO(ctx, cx, cy + 13, 11.5, 4.4, 0.46);
         ctx.strokeStyle = '#5ee6a8'; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.moveTo(cx, cy + 12); ctx.lineTo(cx, cy + 12 - 18 * p); ctx.stroke();
         ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(cx, cy + 10 - 18 * p, 5 + 3 * p, 0, Math.PI * 2); ctx.fill();
       } else if (t.stage === 'ready' && s) {
-        const glow = 13 + Math.sin(time * 5 + t.index) * 2.5;
+        const glow = 13 + (motionOn ? Math.sin(time * 5 + t.index) * 2.5 : 0);
+        drawContactAO(ctx, cx, cy + 14.5, 13.5, 5, 0.50);
         ctx.fillStyle = 'rgba(255,209,102,.38)'; ctx.beginPath(); ctx.arc(cx, cy - 2, glow, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = '#5ee6a8'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy + 14); ctx.lineTo(cx, cy - 4); ctx.stroke();
         ctx.fillStyle = s.bloom; ctx.strokeStyle = '#0e1534'; ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.arc(cx, cy - 6, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         // Orbiting golden wisp over ready cohesion bloom
-        const wx = cx + Math.cos(time * 3.4 + t.index * 1.9) * 14, wy = cy - 10 + Math.sin(time * 5.2 + t.index) * 4;
+        const wT = motionOn ? time : 0;
+        const wx = cx + Math.cos(wT * 3.4 + t.index * 1.9) * 14, wy = cy - 10 + Math.sin(wT * 5.2 + t.index) * 4;
         ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(wx, wy, 2.8, 0, Math.PI * 2); ctx.fill();
       }
     }
@@ -1962,12 +2495,13 @@ export function openTowerCamp(host) {
     // 12 Optional Collectible Golden Stars
     for (const s of CAMP_STARS) {
       if (state.stars.has(s.id)) continue;
-      const bob = Math.sin(time * 3.2 + s.id) * 3;
-      const aura = 15 + Math.sin(time * 4.5 + s.id) * 3;
+      const bob = motionOn ? Math.sin(time * 3.2 + s.id) * 3 : 0;
+      const aura = 15 + (motionOn ? Math.sin(time * 4.5 + s.id) * 3 : 0);
+      drawContactAO(ctx, s.x, s.y + 15.5, 11.5 - bob * 0.45, 4.4 - bob * 0.16, 0.36 - bob * 0.02);
       ctx.fillStyle = 'rgba(255,209,102,.38)';
       ctx.beginPath(); ctx.arc(s.x, s.y + bob, aura, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#ffd166'; ctx.strokeStyle = '#0e1534'; ctx.lineWidth = 1.6;
-      drawStarShape(ctx, s.x, s.y + bob, 11, 5, Math.sin(time * 1.4 + s.id) * 0.25);
+      drawStarShape(ctx, s.x, s.y + bob, 11, 5, motionOn ? Math.sin(time * 1.4 + s.id) * 0.25 : 0);
       ctx.fill(); ctx.stroke();
     }
 
@@ -2126,7 +2660,9 @@ export function openTowerCamp(host) {
       const lg = ctx.createRadialGradient(13, 3, 2, 13, 3, 28 + nf * 22);
       lg.addColorStop(0, m.id === 'beatrice' ? 'rgba(76,201,255,.36)' : 'rgba(255,209,102,.42)'); lg.addColorStop(1, 'rgba(255,209,102,0)');
       ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(13, 3, 28 + nf * 22, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(0,0,0,.32)'; ctx.beginPath(); ctx.ellipse(0, 20 + bob, 14, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+      // Pillar 1: Layered dark-violet/slate Contact-AO shadow grounding Lady Beatrice & Master Bram
+      drawContactAO(ctx, 0, 20.5 + bob, 20.5 - bob * 0.55, 8.2 - bob * 0.2, 0.36);
+      drawContactAO(ctx, 0, 20.5 + bob, 12.8 - bob * 0.35, 4.7 - bob * 0.14, 0.58);
       // Animated stride legs
       ctx.fillStyle = '#0e1534';
       ctx.fillRect(-6, 13, 4.5, 6 + walkSwing * 2); ctx.fillRect(1.5, 13, 4.5, 6 - walkSwing * 2);
@@ -2196,7 +2732,9 @@ export function openTowerCamp(host) {
       drawStarShape(ctx, 0, -35, 6.5, 3, time * 1.4);
       ctx.fillStyle = '#ffd166'; ctx.fill();
     }
-    ctx.fillStyle = 'rgba(0,0,0,.34)'; ctx.beginPath(); ctx.ellipse(0, 21 + pbob, 15, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+    // Pillar 1: Layered dark-violet/slate Contact-AO shadow grounding the Scholar
+    drawContactAO(ctx, 0, 21.5 + pbob, 22 - pbob * 0.65, 8.8 - pbob * 0.24, 0.38);
+    drawContactAO(ctx, 0, 21.5 + pbob, 13.8 - pbob * 0.42, 5.0 - pbob * 0.16, 0.60);
     ctx.fillStyle = '#0e1534';
     ctx.fillRect(-6.5, 14, 5, 6.5 + stride * 3); ctx.fillRect(1.5, 14, 5, 6.5 - stride * 3);
     ctx.fillStyle = '#3b9be0'; ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 2;
@@ -2276,6 +2814,205 @@ export function openTowerCamp(host) {
       ctx.beginPath(); ctx.roundRect(lx - 3.5, ly - 5, 7, 9, 2.5); ctx.fill();
     }
     ctx.globalAlpha = 1;
+
+    // Pillar 4 (Bloom): Soft layered additive bloom halos for lanterns, hearth embers, stars & blossomed plants
+    {
+      const bt = motionOn ? time : 0;
+      const bloomBoost = (0.58 + nf * 0.48) * (isRain ? 1.18 : isNight ? 1.22 : isDusk ? 1.06 : 1.0);
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // 1. Courtyard stone lanterns & garden braziers
+      if (campBgReady) {
+        for (let i = 0; i < COURTYARD_LANTERNS.length; i++) {
+          const l = COURTYARD_LANTERNS[i];
+          const flick = motionOn ? (1 + Math.sin(bt * 5.8 + l.phase) * 0.08 + Math.sin(bt * 10.7 + l.phase * 1.9) * 0.04) : 1;
+          drawBloomHalo(ctx, l.x, l.y, l.coreR * flick, l.bloomR * (0.94 + nf * 0.14) * flick, l.rgb, clamp(0.32 * l.weight * bloomBoost * flick, 0.10, 0.56));
+        }
+        // Hearth embers (Bridge Forge furnace, Base Kettle hearth, Scribe Desk candles, Sky Lift burner)
+        for (let i = 0; i < COURTYARD_HEARTHS.length; i++) {
+          const h = COURTYARD_HEARTHS[i];
+          const pulse = motionOn ? (1 + Math.sin(bt * 4.4 + h.phase) * 0.09) : 1;
+          drawBloomHalo(ctx, h.x, h.y, h.coreR * pulse, h.bloomR * pulse, h.rgb, clamp(0.34 * h.weight * bloomBoost * pulse, 0.10, 0.54));
+        }
+      } else {
+        for (let i = 0; i < BRAZIERS.length; i++) {
+          const br = BRAZIERS[i];
+          const flick = motionOn ? (1 + Math.sin(bt * 6.2 + i * 1.7) * 0.09) : 1;
+          drawBloomHalo(ctx, br.x, br.y - 12, 16 * flick, 58 * flick, '255,208,108', clamp(0.34 * bloomBoost * flick, 0.12, 0.56));
+        }
+      }
+
+      // 2. Lit Chapter Constellation Beacons along top balustrade
+      for (let i = 0; i < 5; i++) {
+        if (state.ascent < (i + 1) * 20) continue;
+        const bx = 300 + i * 90, by = 68;
+        const bp = motionOn ? (1 + Math.sin(bt * 3.1 + i) * 0.1) : 1;
+        drawBloomHalo(ctx, bx, by, 10 * bp, 32 * bp, '255,214,112', clamp(0.36 * bloomBoost, 0.14, 0.54));
+      }
+
+      // 3. Blossomed cohesion plants (and soft budding bloom on growing tiles)
+      for (const t of state.tiles) {
+        if (t.stage !== 'ready' && t.stage !== 'growing') continue;
+        const s = SEEDS.find(x => x.id === t.seed);
+        if (!s) continue;
+        const r = tileRect(t.index), cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+        const rgb = SEED_BLOOM_RGB[s.id] || '255,212,104';
+        if (t.stage === 'ready') {
+          const bp = motionOn ? (1 + Math.sin(bt * 4.2 + t.index * 1.3) * 0.12) : 1;
+          drawBloomHalo(ctx, cx, cy - 6, 13 * bp, 36 * bp, rgb, clamp(0.42 * bloomBoost, 0.18, 0.62));
+        } else {
+          drawBloomHalo(ctx, cx, cy - 2, 7, 20, rgb, clamp(0.16 * bloomBoost, 0.06, 0.28));
+        }
+      }
+
+      // 4. Glowing uncollected golden stars + crisp optical star-glint + collector apex
+      for (const s of CAMP_STARS) {
+        if (state.stars.has(s.id)) continue;
+        const bob = motionOn ? Math.sin(bt * 3.2 + s.id) * 3 : 0;
+        const sp = motionOn ? (1 + Math.sin(bt * 4.8 + s.id * 1.1) * 0.12) : 1;
+        const sy = s.y + bob;
+        drawBloomHalo(ctx, s.x, sy, 13 * sp, 38 * sp, '255,214,104', clamp(0.46 * bloomBoost, 0.20, 0.66));
+        const fl = (11 + (motionOn ? Math.sin(bt * 5.2 + s.id) * 3 : 0));
+        ctx.strokeStyle = `rgba(255,248,210,${clamp(0.32 * bloomBoost, 0.14, 0.50).toFixed(3)})`;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(s.x - fl, sy); ctx.lineTo(s.x + fl, sy);
+        ctx.moveTo(s.x, sy - fl * 0.85); ctx.lineTo(s.x, sy + fl * 0.85);
+        ctx.stroke();
+      }
+      if (state.starCollector) {
+        const apex = CAMP_STARS[8];
+        const ap = motionOn ? (1 + Math.sin(bt * 3.2) * 0.14) : 1;
+        drawBloomHalo(ctx, apex.x, apex.y, 16 * ap, 48 * ap, '255,222,126', 0.44);
+      }
+
+      // 5. Scholar's handheld brass lantern & mentor rune blooms
+      drawBloomHalo(ctx, player.x + plx, player.y - pbob + ply, 14, 44 + nf * 14, '255,212,110', clamp(0.34 * bloomBoost, 0.14, 0.52));
+      for (const m of mentors) {
+        const mRgb = m.id === 'beatrice' ? '88,208,255' : '255,210,108';
+        drawBloomHalo(ctx, m.x + 12, m.y - 2, 10, 30 + nf * 10, mRgb, clamp(0.22 * bloomBoost, 0.08, 0.36));
+      }
+      ctx.restore();
+    }
+
+    // Pillar 3: Volumetric Gothic sunbeams / moonbeams pouring diagonally from upper spire arches
+    {
+      const bt = motionOn ? time : 0;
+      const bTone = fillBeamTone(atmosphere, nf);
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
+      ctx.globalCompositeOperation = 'screen';
+      const slant = 0.27;
+      for (let i = 0; i < GOTHIC_BEAMS.length; i++) {
+        const b = GOTHIC_BEAMS[i];
+        const drift = motionOn ? Math.sin(bt * 0.34 + b.phase) * 9 : 0;
+        const shim = motionOn ? (0.88 + 0.12 * Math.sin(bt * 0.68 + b.phase)) : 0.94;
+        const baseAlpha = bTone.alpha * b.weight * shim;
+        ctx.save();
+        ctx.translate(b.x + drift, -18);
+        ctx.rotate(-slant);
+        const lg = ctx.createLinearGradient(0, 0, 0, b.len);
+        lg.addColorStop(0, `rgba(${bTone.r},${bTone.g},${bTone.b},0)`);
+        lg.addColorStop(0.14, `rgba(${bTone.r},${bTone.g},${bTone.b},${(baseAlpha * 0.92).toFixed(3)})`);
+        lg.addColorStop(0.56, `rgba(${bTone.r2},${bTone.g2},${bTone.b2},${(baseAlpha * 0.48).toFixed(3)})`);
+        lg.addColorStop(1, `rgba(${bTone.r2},${bTone.g2},${bTone.b2},0)`);
+        ctx.fillStyle = lg;
+        // Three feathered nested tapers eliminate hard polygon edges on both sides and along length
+        for (let layer = 0; layer < 3; layer++) {
+          const wScale = layer === 0 ? 1.0 : layer === 1 ? 0.64 : 0.32;
+          const topHalf = b.w * 0.38 * wScale;
+          const botHalf = b.w * 0.92 * wScale;
+          ctx.globalAlpha = layer === 0 ? 0.34 : layer === 1 ? 0.46 : 0.52;
+          ctx.beginPath();
+          ctx.moveTo(-topHalf, 0);
+          ctx.lineTo(topHalf, 0);
+          ctx.lineTo(botHalf, b.len);
+          ctx.lineTo(-botHalf, b.len);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // Pillar 5 (Fireflies & Bokeh Pollen): Pre-allocated pool with smooth bokeh glow (zero heap allocations)
+    {
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
+      ctx.globalCompositeOperation = 'lighter';
+      const fBoost = isDusk ? 1.12 : isNight ? 1.24 : isRain ? 0.72 : (0.94 + nf * 0.26);
+      for (let i = 0; i < fireflyPool.length; i++) {
+        const f = fireflyPool[i];
+        const pulse = motionOn ? (0.40 + 0.60 * (0.5 + 0.5 * Math.sin(f.phase))) : 0.74;
+        const alpha = clamp(f.baseAlpha * pulse * fBoost, 0.08, 0.90);
+        const bokehRad = f.bokehR * (0.88 + 0.22 * pulse);
+        const sprite = f.kind === 0
+          ? bokehSprites.gold
+          : ((isRain || isNight) && f.warmth === 2 ? bokehSprites.cool : bokehSprites.amber);
+        if (sprite) {
+          ctx.globalAlpha = alpha;
+          ctx.drawImage(sprite, f.x - bokehRad, f.y - bokehRad, bokehRad * 2, bokehRad * 2);
+          if (f.kind === 0 && bokehSprites.core) {
+            const coreSpan = f.r * (2.6 + 0.8 * pulse);
+            ctx.globalAlpha = clamp(alpha * 1.1, 0, 1);
+            ctx.drawImage(bokehSprites.core, f.x - coreSpan, f.y - coreSpan, coreSpan * 2, coreSpan * 2);
+          }
+        } else {
+          ctx.globalAlpha = alpha * 0.55;
+          ctx.fillStyle = f.kind === 0 ? '#ffd166' : '#fff0b8';
+          ctx.beginPath(); ctx.arc(f.x, f.y, bokehRad * 0.5, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Pillar 4 (Filmic Vignette & Warm-Key / Cool-Shadow Grading): deepens courtyard mood without dimming labels
+    {
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
+      // Subtle warm-key upper-left cathedral wash
+      ctx.globalCompositeOperation = 'screen';
+      const keyRgb = isNight ? '164,196,255' : isRain ? '156,196,238' : isDusk ? '255,198,128' : `${mix(255, 174, nf)},${mix(204, 198, nf)},${mix(138, 250, nf)}`;
+      const keyAlpha = isDusk ? 0.085 : isRain ? 0.045 : isNight ? 0.062 : (0.072 - nf * 0.012);
+      const wg = ctx.createRadialGradient(W * 0.24, H * 0.16, 20, W * 0.24, H * 0.16, W * 0.62);
+      wg.addColorStop(0, `rgba(${keyRgb},${keyAlpha.toFixed(3)})`);
+      wg.addColorStop(0.55, `rgba(${keyRgb},${(keyAlpha * 0.35).toFixed(3)})`);
+      wg.addColorStop(1, `rgba(${keyRgb},0)`);
+      ctx.fillStyle = wg;
+      ctx.fillRect(0, 0, W, H);
+
+      // Subtle cool-shadow lower-right indigo depth lift
+      ctx.globalCompositeOperation = 'multiply';
+      const cs = ctx.createLinearGradient(W * 0.18, H * 0.12, W * 0.96, H * 0.96);
+      const csAlpha = isRain ? 0.17 : isNight ? 0.16 : isDusk ? 0.11 : (0.10 + nf * 0.06);
+      cs.addColorStop(0, 'rgba(255,255,255,0)');
+      cs.addColorStop(0.62, `rgba(182,194,236,${(csAlpha * 0.45).toFixed(3)})`);
+      cs.addColorStop(1, `rgba(126,142,208,${csAlpha.toFixed(3)})`);
+      ctx.fillStyle = cs;
+      ctx.fillRect(0, 0, W, H);
+
+      // Gentle elliptical filmic edge vignette (100% clear across central terrace & legible across corner pills)
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.save();
+      ctx.translate(W * 0.5, H * 0.49);
+      ctx.scale(1, H / W);
+      const vr = W * 0.64;
+      const vg = ctx.createRadialGradient(0, 0, vr * 0.56, 0, 0, vr);
+      const vigEdge = isNight ? 0.42 : isRain ? 0.40 : isDusk ? 0.34 : (0.32 + nf * 0.09);
+      const vigRgb = isDusk ? '16,8,30' : '6,9,26';
+      vg.addColorStop(0, `rgba(${vigRgb},0)`);
+      vg.addColorStop(0.60, `rgba(${vigRgb},${(vigEdge * 0.14).toFixed(3)})`);
+      vg.addColorStop(0.84, `rgba(${vigRgb},${(vigEdge * 0.52).toFixed(3)})`);
+      vg.addColorStop(1, `rgba(${vigRgb},${vigEdge.toFixed(3)})`);
+      ctx.fillStyle = vg;
+      ctx.beginPath(); ctx.arc(0, 0, vr, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
     // Rising world-space floating reward popups
     if (floaters.length) {
       ctx.save();
@@ -2351,6 +3088,20 @@ export function openTowerCamp(host) {
       for (let i = rainRipples.length - 1; i >= 0; i--) {
         rainRipples[i].life -= dt;
         if (rainRipples[i].life <= 0) rainRipples.splice(i, 1);
+      }
+    }
+    // Pre-allocated firefly & illuminated pollen pool update (zero per-frame heap allocations, frozen under reduced motion)
+    if (!reduced()) {
+      for (let i = 0; i < fireflyPool.length; i++) {
+        const f = fireflyPool[i];
+        f.phase += dt * f.blinkFreq;
+        f.driftPhase += dt * f.driftFreq;
+        f.x += (f.vx + Math.sin(f.driftPhase) * f.swayX) * dt;
+        f.y += (f.vy + Math.cos(f.driftPhase * 0.85) * f.swayY) * dt;
+        if (f.x < 56) f.x = W - 56;
+        else if (f.x > W - 56) f.x = 56;
+        if (f.y < 58) f.y = H - 58;
+        else if (f.y > H - 58) f.y = 58;
       }
     }
     if (moodHold > 0) {

@@ -1,6 +1,10 @@
 // Interactive 3D Turntable Shipyard & IELTS Band 9 Codex modal.
-// Renders the player’s vessel live on a rippling low-poly turquoise sea pedestal ringed by golden beacons.
+// 31.12.2026 — Keep the studio light, sky and reflections in step while the player compares ship finishes.
 import * as T from './three.js';
+import {
+  applyFilmicRenderer, createSurfaceTextures, createContactShadow, createWaterShader,
+  createVolumetricShaft, createBloomHalo, createFireflyField,
+} from './visuals3d.js';
 import {
   SHIP_CLASSES,
   SAIL_EMBLEMS,
@@ -63,7 +67,31 @@ function highlightPhrase(sentence, phrase) {
 }
 
 // ---------- Procedural 3D Turntable Diorama ----------
-function buildWaterDiskGeometry(radius = 5.25, rings = 10, segments = 36) {
+const STUDIO_LIGHTS = [
+  {
+    id: 'moonlit', label: 'Moonlit Drydock',
+    key: 0xffdfb4, rim: 0x70e9ff, bounce: 0xbad9ff, ground: 0x357894,
+    top: 0x091332, horizon: 0x254777, low: 0x091831, sun: 0xd5f5ff, fog: 0x304a72, clouds: 0.28,
+    deep: 0x094065, shallow: 0x2fced2, sky: 0x89ccff, night: 0.86,
+    shaft: 0x90dfff, gold: 0xffcf62, glint: 0x65f4ff,
+  },
+  {
+    id: 'sunset', label: 'Golden Sunset',
+    key: 0xffbc78, rim: 0x9ccfff, bounce: 0xffecda, ground: 0x786282,
+    top: 0x363262, horizon: 0xe87844, low: 0x311f42, sun: 0xffdc88, fog: 0xdb836c, clouds: 0.45,
+    deep: 0x103554, shallow: 0x269a99, sky: 0xf09560, night: 0,
+    shaft: 0xffbf72, gold: 0xffbd4f, glint: 0xffeabb,
+  },
+  {
+    id: 'storm', label: 'Storm Beacon',
+    key: 0xffcf9c, rim: 0x46beff, bounce: 0x859fde, ground: 0x244660,
+    top: 0x090d21, horizon: 0x485684, low: 0x050e1d, sun: 0x97bcff, fog: 0x58648b, clouds: 0.98,
+    deep: 0x07152f, shallow: 0x256b88, sky: 0x869cd0, night: 0.58,
+    shaft: 0x8d9eff, gold: 0xff9941, glint: 0x49beff,
+  },
+];
+
+function buildWaterDiskGeometry(radius, rings = 22, segments = 80) {
   const pos = [0, 0, 0];
   const uv = [0.5, 0.5];
   const idx = [];
@@ -105,36 +133,50 @@ function createSkyDome() {
     depthWrite: false,
     uniforms: {
       uTime: { value: 0 },
-      uTop: { value: new T.Color('#0f1c3d') },
-      uMid: { value: new T.Color('#473b72') },
-      uLow: { value: new T.Color('#f2a572') },
-      uSun: { value: new T.Color('#ffe2a8') },
-      uSunDir: { value: new T.Vector3(-0.56, 0.22, 0.79).normalize() },
+      uTop: { value: new T.Color() },
+      uMid: { value: new T.Color() },
+      uLow: { value: new T.Color() },
+      uSun: { value: new T.Color() },
+      uSunDir: { value: new T.Vector3(-0.36, 0.012, 0.93).normalize() },
+      uNight: { value: 0 },
+      uClouds: { value: 0 },
     },
     vertexShader: `
       varying vec3 vDir;
       void main() {
-        vDir = position;
+        vDir = position - cameraPosition;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: `
       varying vec3 vDir;
-      uniform float uTime;
+      uniform float uTime, uNight, uClouds;
       uniform vec3 uTop, uMid, uLow, uSun, uSunDir;
       float hash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+      float mist(vec2 p) {
+        vec3 i = vec3(floor(p), 0.0);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x),
+                   mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y);
+      }
       void main() {
         vec3 d = normalize(vDir);
         float h = d.y;
-        vec3 col = mix(uLow, uMid, smoothstep(-0.08, 0.22, h));
-        col = mix(col, uTop, smoothstep(0.16, 0.72, h));
+        vec3 col = mix(uLow, uMid, smoothstep(-0.54, -0.11, h));
+        col = mix(col, uTop, smoothstep(-0.13, 0.16, h));
         float sunAmt = max(dot(d, uSunDir), 0.0);
-        col += uSun * (smoothstep(0.996, 0.9985, sunAmt) * 0.95 + pow(sunAmt, 42.0) * 0.42 + pow(sunAmt, 7.0) * 0.20);
+        col += uSun * (smoothstep(0.9988, 0.9991, sunAmt) * 1.8 + pow(sunAmt, 92.0) * 0.23 + pow(sunAmt, 12.0) * 0.08);
         vec3 g = floor(d * 96.0);
         float s = hash(g);
-        float star = step(0.994, s) * smoothstep(0.10, 0.44, h) * (0.55 + 0.45 * sin(uTime * 2.1 + s * 600.0));
-        col += vec3(1.0, 0.95, 0.86) * star * smoothstep(0.52, 0.08, length(fract(d * 96.0) - 0.5));
+        float star = step(0.987, s) * smoothstep(-0.27, 0.03, h) * (0.55 + 0.45 * sin(uTime * 2.1 + s * 600.0));
+        col += uNight * star * (1.0 - smoothstep(0.08, 0.52, length(fract(d * 96.0) - 0.5)));
+        vec2 p = 4.2 * d.xz + vec2(uTime * 0.012, h * 17.0);
+        float cloud = 0.56 * mist(p) + 0.29 * mist(p * 2.3) + 0.15 * mist(p * 5.1);
+        float veil = smoothstep(0.32, 0.74, cloud + uClouds * 0.1) * uClouds;
+        col = mix(col, uTop + uMid * 0.09, veil * smoothstep(-0.44, -0.06, h));
         gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
     `,
@@ -142,90 +184,54 @@ function createSkyDome() {
   return { mesh: new T.Mesh(geo, mat), mat, geo };
 }
 
-function createWaterPedestal() {
+function createWaterPedestal(textures) {
   const group = new T.Group();
   const disposables = [];
-
-  // Rippling circular low-poly turquoise sea pedestal
-  const waterGeo = buildWaterDiskGeometry(5.28, 10, 36);
-  const waterMat = new T.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uDeep: { value: new T.Color('#0d5f7d') },
-      uShallow: { value: new T.Color('#39cbbd') },
-      uFoam: { value: new T.Color('#eefcf9') },
-      uSun: { value: new T.Color('#ffdca0') },
-    },
-    vertexShader: `
-      uniform float uTime;
-      varying vec3 vWorld;
-      varying float vRadial;
-      void main() {
-        vec3 p = position;
-        float r = length(p.xz);
-        vRadial = r / 5.28;
-        float edge = 1.0 - smoothstep(0.72, 1.0, vRadial);
-        float w = (0.11 * sin(p.x * 1.15 + uTime * 1.65)
-                 + 0.08 * cos(p.z * 1.35 - uTime * 1.35)
-                 + 0.05 * sin((p.x - p.z) * 1.9 + uTime * 2.2)) * edge;
-        p.y += w;
-        vec4 world = modelMatrix * vec4(p, 1.0);
-        vWorld = world.xyz;
-        gl_Position = projectionMatrix * viewMatrix * world;
-      }
-    `,
-    fragmentShader: `
-      precision highp float;
-      uniform float uTime;
-      uniform vec3 uDeep, uShallow, uFoam, uSun;
-      varying vec3 vWorld;
-      varying float vRadial;
-      void main() {
-        vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
-        if (n.y < 0.0) n = -n;
-        vec3 v = normalize(cameraPosition - vWorld);
-        vec3 sunDir = normalize(vec3(0.52, 0.52, -0.68));
-        float fres = pow(1.0 - max(dot(n, v), 0.0), 2.6);
-        float shimmer = pow(max(dot(reflect(-sunDir, n), v), 0.0), 28.0);
-        vec3 base = mix(uShallow, uDeep, smoothstep(0.08, 0.92, vRadial));
-        float rings = sin(vRadial * 26.0 - uTime * 2.2) * 0.5 + 0.5;
-        float hullRing = smoothstep(0.58, 0.34, vRadial) * smoothstep(0.14, 0.32, vRadial) * rings * 0.32;
-        float rimFoam = smoothstep(0.86, 0.99, vRadial) * (0.55 + 0.45 * sin(atan(vWorld.z, vWorld.x) * 12.0 + uTime * 1.2));
-        vec3 col = mix(base, vec3(0.58, 0.92, 0.94), fres * 0.42);
-        col += uFoam * clamp(hullRing + rimFoam * 0.65, 0.0, 0.85);
-        col += uSun * shimmer * 0.72;
-        gl_FragColor = vec4(col, 1.0);
-        #include <colorspace_fragment>
-      }
-    `,
+  const radius = 5.32;
+  const waterGeo = buildWaterDiskGeometry(radius);
+  const waterMat = createWaterShader(T, {
+    radius, waveAmp: 0.065, waveFreq: 1.65, reflectionStrength: 0.76,
+    foamStrength: 0.32, opacity: 0.97, sunDir: [-0.36, 0.36, 0.93],
   });
   const waterMesh = new T.Mesh(waterGeo, waterMat);
   waterMesh.position.y = -0.02;
-  waterMesh.receiveShadow = true;
+  waterMesh.renderOrder = -1;
   group.add(waterMesh);
   disposables.push(waterGeo, waterMat);
 
+  // Leave two wave amplitudes above the basin floor and below the keel shadow.
+  const shadow = createContactShadow(T, textures.contactShadow, { radius: 3.45, opacity: 0.65, y: 0.115 });
+  shadow.scale.x = 0.54;
+  shadow.position.z = -0.18;
+  group.add(shadow);
+  disposables.push(shadow);
+
   // Carved slate-navy basin & gilded compass rim
-  const basinGeo = new T.CylinderGeometry(5.38, 5.84, 0.82, 36);
+  const basinGeo = new T.CylinderGeometry(5.38, 5.84, 0.66, 64);
   const basinMat = new T.MeshLambertMaterial({ color: '#162844' });
   const basin = new T.Mesh(basinGeo, basinMat);
-  basin.position.y = -0.45;
+  basin.position.y = -0.53;
   basin.receiveShadow = true;
   group.add(basin);
   disposables.push(basinGeo, basinMat);
 
-  const footGeo = new T.CylinderGeometry(5.94, 6.24, 0.32, 36);
+  const footGeo = new T.CylinderGeometry(5.94, 6.24, 0.32, 64);
   const footMat = new T.MeshLambertMaterial({ color: '#101d34' });
   const foot = new T.Mesh(footGeo, footMat);
   foot.position.y = -0.95;
   group.add(foot);
   disposables.push(footGeo, footMat);
 
-  const rimGeo = new T.TorusGeometry(5.38, 0.13, 10, 48);
-  const rimMat = new T.MeshLambertMaterial({ color: '#dfa949', emissive: '#6a4412', emissiveIntensity: 0.35 });
+  const rimGeo = new T.TorusGeometry(5.38, 0.13, 10, 80);
+  const brass = textures.brass;
+  // Tile the rim in its UVs, leaving the same brass map at the ship fittings' scale.
+  const uv = rimGeo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * 16);
+  const rimMat = new T.MeshLambertMaterial({ map: brass, color: brass ? 0xffffff : 0xdfa949, emissive: 0x6a4412, emissiveIntensity: 0.35 });
   const rim = new T.Mesh(rimGeo, rimMat);
   rim.rotation.x = Math.PI / 2;
   rim.position.y = 0.0;
+  rim.receiveShadow = true;
   group.add(rim);
   disposables.push(rimGeo, rimMat);
 
@@ -249,9 +255,7 @@ function createWaterPedestal() {
   const capMat = new T.MeshLambertMaterial({ color: '#d7a143' });
   const orbGeo = new T.IcosahedronGeometry(0.22, 1);
   const orbMat = new T.MeshBasicMaterial({ color: '#ffe38d' });
-  const haloGeo = new T.TorusGeometry(0.36, 0.035, 6, 18);
-  const haloMat = new T.MeshBasicMaterial({ color: '#ffd06a', transparent: true, opacity: 0.62, blending: T.AdditiveBlending, depthWrite: false });
-  disposables.push(postGeo, postMat, capGeo, capMat, orbGeo, orbMat, haloGeo, haloMat);
+  disposables.push(postGeo, postMat, capGeo, capMat, orbGeo, orbMat);
 
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + 0.25;
@@ -262,68 +266,20 @@ function createWaterPedestal() {
     orb.position.y = 0.46;
     const cap = new T.Mesh(capGeo, capMat);
     cap.position.y = 0.78;
-    const halo = new T.Mesh(haloGeo, haloMat);
-    halo.position.y = 0.46;
-    halo.rotation.x = Math.PI / 2;
+    const halo = createBloomHalo(T, textures.bloomHalo, { color: 0xffb537, size: 2.25, opacity: 0.87 });
+    halo.position.copy(orb.position);
     buoy.add(post, orb, cap, halo);
-    buoy.position.set(Math.cos(a) * 6.6, 0.2, Math.sin(a) * 6.6);
     group.add(buoy);
+    disposables.push(halo);
     beacons.push({ buoy, halo, baseAngle: a, phase: i * 1.08 });
   }
 
-  // Warm golden twilight lantern motes floating gently around the vessel
-  const moteCount = 44;
-  const motePos = new Float32Array(moteCount * 3);
-  for (let i = 0; i < moteCount; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const rad = 2.4 + Math.random() * 5.2;
-    motePos[i * 3] = Math.cos(a) * rad;
-    motePos[i * 3 + 1] = 0.4 + Math.random() * 6.2;
-    motePos[i * 3 + 2] = Math.sin(a) * rad;
-  }
-  const moteGeo = new T.BufferGeometry();
-  moteGeo.setAttribute('position', new T.Float32BufferAttribute(motePos, 3));
-  const moteMat = new T.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: T.AdditiveBlending,
-    uniforms: { uTime: { value: 0 } },
-    vertexShader: `
-      uniform float uTime;
-      varying float vFade;
-      void main() {
-        vec3 p = position;
-        float lift = mod(p.y + uTime * 0.28, 6.4);
-        p.y = 0.35 + lift;
-        p.x += sin(uTime * 0.8 + p.z) * 0.16;
-        p.z += cos(uTime * 0.7 + p.x) * 0.16;
-        vFade = sin((lift / 6.4) * 3.14159);
-        vec4 mv = modelViewMatrix * vec4(p, 1.0);
-        gl_PointSize = clamp(24.0 / max(1.0, -mv.z), 2.0, 6.5);
-        gl_Position = projectionMatrix * mv;
-      }
-    `,
-    fragmentShader: `
-      varying float vFade;
-      void main() {
-        float d = length(gl_PointCoord - 0.5);
-        float a = smoothstep(0.5, 0.06, d) * vFade * 0.85;
-        gl_FragColor = vec4(1.0, 0.86, 0.48, a);
-      }
-    `,
-  });
-  const motes = new T.Points(moteGeo, moteMat);
-  group.add(motes);
-  disposables.push(moteGeo, moteMat);
-
-  function update(t, reduced) {
-    const tt = reduced ? t * 0.12 : t;
-    waterMat.uniforms.uTime.value = tt;
-    moteMat.uniforms.uTime.value = tt;
+  function update(t) {
+    waterMat.uniforms.uTime.value = t;
     for (const b of beacons) {
-      const a = b.baseAngle + (reduced ? 0 : t * 0.06);
-      b.buoy.position.set(Math.cos(a) * 6.6, 0.24 + Math.sin(tt * 1.7 + b.phase) * (reduced ? 0.03 : 0.18), Math.sin(a) * 6.6);
-      b.halo.rotation.z = tt * 0.9 + b.phase;
+      const a = b.baseAngle + t * 0.06;
+      b.buoy.position.set(Math.cos(a) * 6.6, 0.24 + Math.sin(t * 1.7 + b.phase) * 0.16, Math.sin(a) * 6.6);
+      b.halo.material.uniforms.uOpacity.value = 0.86 + Math.sin(t * 2.2 + b.phase) * 0.09;
     }
   }
 
@@ -331,21 +287,108 @@ function createWaterPedestal() {
     for (const item of disposables) item.dispose?.();
   }
 
-  return { group, update, dispose };
+  return { group, water: waterMat.uniforms, update, dispose };
 }
 
-function disposeObjectTree(obj) {
-  if (!obj) return;
-  obj.traverse?.(node => {
-    if (node.geometry && typeof node.geometry.dispose === 'function') node.geometry.dispose();
-    const mats = Array.isArray(node.material) ? node.material : (node.material ? [node.material] : []);
-    for (const m of mats) {
-      for (const k of ['map', 'emissiveMap', 'alphaMap']) {
-        if (m[k] && typeof m[k].dispose === 'function') m[k].dispose();
+function createStudioLighting(scene, textures, sky, water) {
+  const hemi = new T.HemisphereLight(0xffffff, 0xffffff, 1.42);
+  const keyLight = new T.DirectionalLight(0xffffff, 2.45);
+  keyLight.position.set(9, 13, -10);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(1024, 1024);
+  Object.assign(keyLight.shadow.camera, { near: 2, far: 42, left: -8, right: 8, top: 9, bottom: -6 });
+  keyLight.shadow.camera.updateProjectionMatrix();
+  keyLight.shadow.radius = 2;
+  keyLight.shadow.bias = -0.0002;
+  keyLight.shadow.normalBias = 0.025;
+  const rimLight = new T.DirectionalLight(0xffffff, 1.65);
+  rimLight.position.set(-10, 5, 8);
+  scene.add(hemi, keyLight, rimLight);
+
+  const port = createVolumetricShaft(T, textures.godRay, { opacity: 0.14, radiusTop: 0.48, radiusBottom: 2.1, height: 10 });
+  port.position.set(-3.2, 4.5, 0.15);
+  port.rotation.set(-0.12, 0, 0.48);
+  const starboard = createVolumetricShaft(T, textures.godRay, { opacity: 0.105, radiusTop: 0.32, radiusBottom: 1.6, height: 10 });
+  starboard.position.set(2.9, 4.4, 0.5);
+  starboard.rotation.set(0.23, 0, -0.46);
+  const fireflies = createFireflyField(T, { count: 54, bounds: [13, 5.8, 11], center: [0, 3.2, 0], size: 3.5 });
+  scene.add(port, starboard, fireflies.points);
+
+  // Blend from the current linear colours so a second click can interrupt a fade without a jump.
+  const colors = {
+    key: keyLight.color, rim: rimLight.color, bounce: hemi.color, ground: hemi.groundColor,
+    top: sky.uTop.value, horizon: sky.uMid.value, low: sky.uLow.value, sun: sky.uSun.value,
+    fog: scene.fog.color, deep: water.uDeep.value, shallow: water.uShallow.value, sky: water.uSky.value,
+    shaft: port.material.uniforms.uColor.value, gold: new T.Color(), glint: new T.Color(),
+  };
+  const channels = Object.keys(colors);
+  const target = new T.Color();
+  let preset = STUDIO_LIGHTS[0];
+  let fade = 0;
+
+  function blend(amount) {
+    for (const name of channels) colors[name].lerp(target.set(preset[name]), amount);
+    water.uSun.value.copy(colors.sun);
+    water.uNight.value += (preset.night - water.uNight.value) * amount;
+    sky.uNight.value = water.uNight.value;
+    sky.uClouds.value += (preset.clouds - sky.uClouds.value) * amount;
+    starboard.material.uniforms.uColor.value.copy(colors.shaft);
+    fireflies.setColors(colors.gold, colors.glint);
+  }
+  blend(1);
+
+  return {
+    resize(width) {
+      fireflies.points.material.uniforms.uSize.value = clamp(width / 180, 2.4, 3.6);
+    },
+    setLighting(next, reduced) {
+      if (next === preset) return;
+      preset = next;
+      fade = reduced ? 0 : 0.8;
+      if (reduced) blend(1);
+    },
+    update(dt, elapsed, reduced) {
+      if (fade > 0) {
+        fade = reduced ? 0 : Math.max(0, fade - dt);
+        blend(fade === 0 ? 1 : 1 - Math.exp(-7 * dt));
       }
-      if (typeof m.dispose === 'function') m.dispose();
-    }
-  });
+      port.material.uniforms.uTime.value = elapsed;
+      starboard.material.uniforms.uTime.value = elapsed;
+      fireflies.update(dt, elapsed, reduced);
+    },
+    dispose() {
+      port.dispose();
+      starboard.dispose();
+      fireflies.dispose();
+      keyLight.dispose();
+      rimLight.dispose();
+      hemi.dispose();
+    },
+  };
+}
+
+// Exact critically damped spring, with velocity in radians per second at any refresh rate.
+function orbitAxis(initial, min = -Infinity, max = Infinity) {
+  let angle = initial, target = initial, velocity = 0;
+  return {
+    turn(delta) { target = clamp(target + delta, min, max); },
+    stop() { target = angle; velocity = 0; },
+    coast() { this.turn(clamp(velocity * 0.085, -0.4, 0.4)); },
+    advance(dt, dragging, reduced) {
+      if (reduced) {
+        velocity = 0;
+        angle = target;
+      } else {
+        const rate = dragging ? 31 : 16;
+        const decay = Math.exp(-rate * dt);
+        const offset = angle - target;
+        const change = (velocity + rate * offset) * dt;
+        angle = clamp(target + (offset + change) * decay, min, max);
+        velocity = (velocity - rate * change) * decay;
+      }
+      return angle;
+    },
+  };
 }
 
 function createTurntableEngine(canvas, stageEl, initialSpec) {
@@ -358,49 +401,18 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
   }
 
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.outputColorSpace = T.SRGBColorSpace;
-  renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = T.PCFShadowMap;
+  applyFilmicRenderer(T, renderer, { exposure: 1.12, shadows: true });
 
   const scene = new T.Scene();
-  scene.fog = new T.Fog('#253156', 28, 72);
-
+  scene.fog = new T.Fog(0xffffff, 12, 27);
   const camera = new T.PerspectiveCamera(40, 16 / 9, 0.2, 160);
-  // Bow points along -Z and masts rise to ~6.0; centre camera squarely on the whole silhouette.
-  const lookTarget = new T.Vector3(0, 2.55, -0.45);
+  const lookTarget = new T.Vector3(0, 1.98, -0.45);
 
-  const hemi = new T.HemisphereLight('#d6eaff', '#1c4f69', 1.22);
-  scene.add(hemi);
-
-  // Warm sunset key illuminating the bow figurehead and emblem sail from front-starboard
-  const keyLight = new T.DirectionalLight('#ffd89c', 2.15);
-  keyLight.position.set(9, 13, -10);
-  keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(1024, 1024);
-  keyLight.shadow.camera.near = 2;
-  keyLight.shadow.camera.far = 42;
-  keyLight.shadow.camera.left = -8;
-  keyLight.shadow.camera.right = 8;
-  keyLight.shadow.camera.top = 9;
-  keyLight.shadow.camera.bottom = -6;
-  scene.add(keyLight);
-
-  // Cool twilight rim light separating the hull & sterncastle from the sky
-  const rimLight = new T.DirectionalLight('#7cc6ff', 0.95);
-  rimLight.position.set(-10, 7, 10);
-  scene.add(rimLight);
-
-  const fillLight = new T.DirectionalLight('#ffb96b', 0.48);
-  fillLight.position.set(0, 3.5, 9);
-  scene.add(fillLight);
-
+  const textures = createSurfaceTextures(T);
   const sky = createSkyDome();
-  scene.add(sky.mesh);
-
-  const pedestal = createWaterPedestal();
-  scene.add(pedestal.group);
+  const pedestal = createWaterPedestal(textures);
+  scene.add(sky.mesh, pedestal.group);
+  const lighting = createStudioLighting(scene, textures, sky.mat.uniforms, pedestal.water);
 
   const shipHolder = new T.Group();
   scene.add(shipHolder);
@@ -410,16 +422,15 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
 
   function setShip(spec) {
     activeSpec = { ...DEFAULT_SHIP, ...spec };
-    if (currentShip) {
-      shipHolder.remove(currentShip.group);
-      if (typeof currentShip.dispose === 'function') currentShip.dispose();
-      else disposeObjectTree(currentShip.group);
-      currentShip = null;
-    }
-    const built = buildCustomShip(T, activeSpec, { showcase: true });
+    currentShip?.dispose();
+    currentShip = null;
+    const built = buildCustomShip(T, activeSpec, { showcase: true, textures });
     if (built && built.group) {
       built.group.traverse?.(node => {
-        if (node.isMesh && !node.material?.transparent) node.castShadow = true;
+        if (node.isMesh && !node.material?.transparent) {
+          node.castShadow = true;
+          node.receiveShadow = true;
+        }
       });
       shipHolder.add(built.group);
       currentShip = built;
@@ -430,11 +441,10 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
 
   // Interactive 360° orbit camera starting at a flattering front-starboard 3/4 bow angle
   const still = reducedMotionQuery();
-  let azimuth = 2.48;
-  let elevation = 0.24;
-  let targetAzimuth = azimuth;
-  let targetElevation = elevation;
-  let radius = 12.2;
+  const yaw = orbitAxis(2.48);
+  const pitch = orbitAxis(0.24, 0.06, 0.78);
+  const hint = stageEl.querySelector('.studio3d-hint');
+  let radius = 13.85;
   let dragging = false;
   let pointerId = null;
   let lastX = 0;
@@ -448,19 +458,25 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
 
   function resize() {
     if (disposed) return;
-    const rect = stageEl.getBoundingClientRect();
-    const w = Math.max(240, Math.round(rect.width || 640));
-    const h = Math.max(180, Math.round(rect.height || 360));
+    const w = stageEl.clientWidth || 640;
+    const h = stageEl.clientHeight || 360;
     renderer.setSize(w, h, false);
+    lighting.resize(w);
+    // Keep the hint clear of the lighting bar when the sheet is narrow.
+    const compact = w < 620;
+    hint.style.cssText = compact ? 'top:.45rem;right:.4rem;bottom:auto;left:auto;transform:none;font-size:.65rem;padding:.1rem .4rem' : '';
+    hint.textContent = compact ? 'Drag to orbit' : 'Drag to orbit 360°';
     const aspect = w / h;
     camera.aspect = aspect;
-    camera.fov = aspect < 1.25 ? 46 : 40;
-    radius = aspect < 1.25 ? 14.0 : 12.2;
+    camera.fov = aspect < 1.5 ? 43 : 40;
+    radius = aspect < 1.5 ? 14.6 : 13.85;
     camera.updateProjectionMatrix();
   }
 
   function onPointerDown(e) {
-    if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+    if (dragging || (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse')) return;
+    yaw.stop();
+    pitch.stop();
     dragging = true;
     pointerId = e.pointerId;
     lastX = e.clientX;
@@ -476,31 +492,39 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
     const dy = e.clientY - lastY;
     lastX = e.clientX;
     lastY = e.clientY;
-    targetAzimuth -= dx * 0.0105;
-    targetElevation = clamp(targetElevation + dy * 0.0075, 0.06, 0.78);
+    yaw.turn(-dx * 0.0105);
+    pitch.turn(dy * 0.0075);
     idleDelay = 2.4;
   }
 
   function onPointerUp(e) {
-    if (!dragging) return;
+    if (!dragging || e.pointerId !== pointerId) return;
     dragging = false;
+    if (!still.matches && e.type === 'pointerup') {
+      yaw.coast();
+      pitch.coast();
+    }
     stageEl.classList.remove('is-dragging');
     try { if (pointerId !== null) canvas.releasePointerCapture(pointerId); } catch (_) {}
     pointerId = null;
-    if (e && e.type === 'pointercancel') idleDelay = 1.0;
+    if (e.type === 'pointercancel') idleDelay = 1.0;
   }
 
   function onCanvasKey(e) {
-    if (e.key === 'ArrowLeft') { e.preventDefault(); targetAzimuth += 0.35; idleDelay = 2.4; }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); targetAzimuth -= 0.35; idleDelay = 2.4; }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); targetElevation = clamp(targetElevation + 0.1, 0.06, 0.78); idleDelay = 2.4; }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); targetElevation = clamp(targetElevation - 0.1, 0.06, 0.78); idleDelay = 2.4; }
+    if (e.key === 'ArrowLeft') yaw.turn(0.35);
+    else if (e.key === 'ArrowRight') yaw.turn(-0.35);
+    else if (e.key === 'ArrowUp') pitch.turn(0.1);
+    else if (e.key === 'ArrowDown') pitch.turn(-0.1);
+    else return;
+    e.preventDefault();
+    idleDelay = 2.4;
   }
 
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerUp);
+  canvas.addEventListener('lostpointercapture', onPointerUp);
   canvas.addEventListener('keydown', onCanvasKey);
 
   let observer = null;
@@ -520,16 +544,15 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
     if (!visible) return;
 
     const reduced = !!still.matches;
-    elapsed += dt;
+    if (!reduced) elapsed += dt;
 
     if (!dragging) {
       if (idleDelay > 0) idleDelay = Math.max(0, idleDelay - dt);
-      else if (!reduced) targetAzimuth += dt * 0.25;
+      else if (!reduced) yaw.turn(dt * 0.21);
     }
 
-    const damp = Math.min(1, dt * 8.5);
-    azimuth += (targetAzimuth - azimuth) * damp;
-    elevation += (targetElevation - elevation) * damp;
+    const azimuth = yaw.advance(dt, dragging, reduced);
+    const elevation = pitch.advance(dt, dragging, reduced);
 
     const cosE = Math.cos(elevation);
     camera.position.set(
@@ -556,8 +579,9 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
       });
     }
 
-    sky.mat.uniforms.uTime.value = reduced ? elapsed * 0.12 : elapsed;
-    pedestal.update(elapsed, reduced);
+    sky.mat.uniforms.uTime.value = elapsed;
+    pedestal.update(elapsed);
+    lighting.update(dt, elapsed, reduced);
 
     renderer.render(scene, camera);
   }
@@ -566,6 +590,7 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
 
   return {
     setShip,
+    setLighting(preset) { lighting.setLighting(preset, still.matches); },
     setVisible(on) {
       visible = !!on;
       if (visible) resize();
@@ -581,16 +606,15 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('lostpointercapture', onPointerUp);
       canvas.removeEventListener('keydown', onCanvasKey);
-      if (currentShip) {
-        shipHolder.remove(currentShip.group);
-        if (typeof currentShip.dispose === 'function') currentShip.dispose();
-        else disposeObjectTree(currentShip.group);
-        currentShip = null;
-      }
+      currentShip?.dispose();
+      currentShip = null;
+      lighting.dispose();
       pedestal.dispose();
       sky.geo.dispose();
       sky.mat.dispose();
+      textures.dispose();
       renderer.dispose();
     },
   };
@@ -621,9 +645,12 @@ export function openShipyard3D(host, { initialTab = 'shipyard', island = null, o
     </div>
 
     <div class="studio3d-pane" data-pane="shipyard" role="tabpanel"${activeTab === 'shipyard' ? '' : ' hidden'}>
-      <div class="studio3d-canvas-wrap" data-stage>
+      <div class="studio3d-canvas-wrap" data-stage style="min-height:17rem;min-width:0">
         <canvas class="studio3d-canvas" aria-label="Interactive 3D ship turntable preview" tabindex="0"></canvas>
         <span class="studio3d-hint">Drag to orbit 360°</span>
+        <div class="studio3d-lights" role="group" aria-label="Studio lighting" style="width:max-content;flex-wrap:nowrap">
+          ${STUDIO_LIGHTS.map(({ id, label }, index) => `<button type="button" data-lighting="${id}" aria-pressed="${index === 0}" style="white-space:normal">${label}</button>`).join('')}
+        </div>
       </div>
       <p class="codex-trap" data-lock-note hidden></p>
 
@@ -669,6 +696,8 @@ export function openShipyard3D(host, { initialTab = 'shipyard', island = null, o
 
   const stageEl = box.querySelector('[data-stage]');
   const canvas = stageEl.querySelector('canvas');
+  const lightBar = stageEl.querySelector('.studio3d-lights');
+  const lightButtons = lightBar.querySelectorAll('[data-lighting]');
   const shipSummary = box.querySelector('[data-ship-summary]');
   const lockNote = box.querySelector('[data-lock-note]');
   const classGrid = box.querySelector('[data-pick="shipClass"]');
@@ -684,6 +713,18 @@ export function openShipyard3D(host, { initialTab = 'shipyard', island = null, o
   };
 
   let engine = null;
+
+  function setLighting(id) {
+    const preset = STUDIO_LIGHTS.find(light => light.id === id);
+    if (!engine || !preset) return false;
+    engine.setLighting(preset);
+    lightButtons.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.lighting === id)));
+    return true;
+  }
+
+  function chooseLighting(event) {
+    if (setLighting(event.currentTarget.dataset.lighting)) host.sound?.tap?.();
+  }
 
   function renderSummaryAndNotice() {
     const cls = SHIP_CLASSES.find(c => c.id === previewSpec.shipClass) || SHIP_CLASSES[0];
@@ -891,6 +932,7 @@ export function openShipyard3D(host, { initialTab = 'shipyard', island = null, o
   let api = null;
 
   const cleanup = () => {
+    lightButtons.forEach(btn => btn.removeEventListener('click', chooseLighting));
     engine?.dispose();
     engine = null;
     if (window.__shipyard === api) delete window.__shipyard;
@@ -906,8 +948,10 @@ export function openShipyard3D(host, { initialTab = 'shipyard', island = null, o
   // Boot 3D turntable engine now that the canvas is mounted in the DOM
   engine = createTurntableEngine(canvas, stageEl, previewSpec);
   if (engine) {
+    lightButtons.forEach(btn => btn.addEventListener('click', chooseLighting));
     engine.setVisible(activeTab === 'shipyard');
   } else {
+    lightBar.hidden = true;
     canvas.hidden = true;
     const hint = stageEl.querySelector('.studio3d-hint');
     if (hint) hint.hidden = true;
@@ -942,6 +986,7 @@ export function openShipyard3D(host, { initialTab = 'shipyard', island = null, o
   api = {
     preview,
     selectTab,
+    setLighting,
     close: () => sheetRef.close(),
     get tab() { return activeTab; },
     get spec() { return { ...previewSpec }; },

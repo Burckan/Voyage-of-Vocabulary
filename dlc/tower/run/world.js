@@ -4,6 +4,10 @@
 // for ever: only its angle and height change.
 import * as T from './three.js';
 import { buildScholarHero, readScholarSpec, buildCohesionSentinel, buildUpdraftPad } from './models3d.js';
+import {
+  applyFilmicRenderer, createGothicTextures, bakeVertexAO, createContactShadow, createReflectiveFloorShader,
+  createVolumetricShaft, createBloomHalo, createWindBannerShader, createFireflyField, createDampedCameraRig,
+} from './visuals3d.js';
 
 export const LANES = [-3.3, 0, 3.3];
 export const GAP = 12;                     // length of the missing piece of stairs after each gate
@@ -84,22 +88,62 @@ function stoneMaterial(extra = {}) {
 
 const STONE = rgb('#93a0c4'), STONE_DARK = rgb('#5d6b95'), WALL = rgb('#7887b2'), TRIM = rgb('#c3cce6'), WOOD = rgb('#5a4338'), GOLD = rgb('#e6b54a');
 
-function stepInto(g, i, l0, l1, cuts) {
+// 31.12.2026: unwrap the helix before instancing. Each obsidian block spans
+// one tread and one paving stone, while the wall courses run up the tower.
+function masonry(geometry, paving = false) {
+  const { position: p, normal: n } = geometry.attributes;
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i), across = Math.hypot(x, z) - R, along = Math.atan2(-z, x) * R;
+    if (paving) {
+      uv[i * 2] = (across + HALF) * 1.5 / HALF;
+      uv[i * 2 + 1] = along / (STEP * 2);
+    } else {
+      uv[i * 2] = (Math.abs(n.getX(i)) > 0.7 ? along : across) / 6;
+      uv[i * 2 + 1] = (Math.abs(n.getY(i)) > 0.7 ? along : p.getY(i)) / 4;
+    }
+  }
+  geometry.setAttribute('uv', new T.BufferAttribute(uv, 2));
+  return bakeVertexAO(geometry, { min: paving ? 0.83 : 0.62, floorY: -0.6, height: paving ? 3 : 8 });
+}
+
+function treadSheen() {
+  const mat = createReflectiveFloorShader(T, { baseColor: '#192849', opacity: 0.32, reflectivity: 0.69 });
+  // The kit's floor is a single mesh. Use the tread instances for both the
+  // world transform and the seams so the reflection never spans a missing stair.
+  mat.vertexShader = `
+    varying vec3 vWorld, vLocal, vUp;
+    #include <fog_pars_vertex>
+    void main() {
+      mat4 placement = modelMatrix * instanceMatrix;
+      vec4 world = placement * vec4(position, 1.0);
+      vWorld = world.xyz;
+      vLocal = vec3(uv.x * 2.0 - 0.5, 0.0, uv.y * 2.0 - 0.5) * 1.25;
+      vUp = mat3(placement) * normal;
+      vec4 mvPosition = viewMatrix * world;
+      gl_Position = projectionMatrix * mvPosition;
+      #include <fog_vertex>
+    }`;
+  mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -1;
+  return mat;
+}
+
+function stepInto(g, treads, i, l0, l1, cuts) {
   const s0 = i * STEP, s1 = s0 + STEP, top = RISE * (i + 1) - s0 * SLOPE;
   const w = (l1 - l0) / cuts;
   for (let k = 0; k < cuts; k++) {
     const a = l0 + k * w, b = a + w;
     const c = mul(STONE, 0.86 + rand(i * 7 + k * 3.3) * 0.2);
     const o = { light: lampLight, flat: true };
-    g.bar(s0, s1, a, b, top - 0.5, top, c, { ...o, faces: 't' });
+    treads.bar(s0, s1, a, b, top - 0.5, top, c, { ...o, faces: 't' });
     g.bar(s0, s1, a, b, top - 0.5, top, mul(c, 0.55), { ...o, faces: 'f' });
     g.bar(s0 - 0.05, s0 + 0.09, a, b, top - 0.03, top + 0.025, TRIM, { ...o, faces: 'tf' });
   }
 }
 
 function roadGeometry() {
-  const g = new Shape();
-  for (let i = 0; i < STEPS; i++) stepInto(g, i, -HALF, HALF, 6);
+  const g = new Shape(), treads = new Shape();
+  for (let i = 0; i < STEPS; i++) stepInto(g, treads, i, -HALF, HALF, 6);
   g.bar(0, SEG, HALF - 0.02, HALF, -1.6, 0.2, STONE_DARK, { faces: 'r' });
   // Outer wall: coping, balusters, and one lamp post per segment.
   for (let i = 0; i < 4; i++) {
@@ -113,7 +157,7 @@ function roadGeometry() {
   g.bar(5.72, 6.28, HALF - 0.03, HALF + 0.53, 2.6, 3.3, [0, 0, 0], { glow: mul(WARM, 1.5) });
   g.bar(5.62, 6.38, HALF - 0.13, HALF + 0.63, 3.3, 3.45, GOLD);
   g.bar(5.62, 6.38, HALF - 0.13, HALF + 0.63, 2.5, 2.6, GOLD);
-  return g.build();
+  return { stonework: masonry(g.build()), treads: masonry(treads.build(), true) };
 }
 
 function wallGeometry(seed) {
@@ -293,7 +337,7 @@ function drawSign({ cv, tex }, text, color) {
   lines.forEach((l, i) => c.fillText(l, W / 2, H / 2 + 6 + (i - (lines.length - 1) / 2) * px * 1.08));
   tex.needsUpdate = true;
 }
-function buildGates(renderer) {
+function buildGates(renderer, textures) {
   const group = new T.Group(), frame = new Shape(), lanes = [];
   const box = (x0, x1, y0, y1, z0, z1, c, glow = [0, 0, 0]) => {
     const v = (x, y, z) => [x, y, z];
@@ -308,8 +352,8 @@ function buildGates(renderer) {
     box(x - 0.13, x + 0.13, 6.5, 7.1, -0.13, 0.13, GOLD);
   }
   box(-5.35, 5.35, 4.65, 5.0, -0.4, 0.4, TRIM); box(-5.2, 5.2, 6.35, 6.55, -0.3, 0.3, TRIM);
-  const stone = new T.Mesh(frame.build(), stoneMaterial());
-  stone.castShadow = true;
+  const stone = new T.Mesh(bakeVertexAO(frame.build()), stoneMaterial());
+  stone.castShadow = stone.receiveShadow = true;
   group.add(stone);
   const archGeo = (() => {
     const pos = [], norm = [], idx = [];
@@ -337,12 +381,17 @@ function buildGates(renderer) {
     const veil = new T.Mesh(new T.PlaneGeometry(2.76, 4.4), veilMaterial(LANE_COLORS[i]));
     veil.position.set(x, 2.35, 0); group.add(veil);
     const arch = new T.Mesh(archGeo, new T.MeshLambertMaterial({ color: '#d8e2fa', emissive: LANE_COLORS[i], emissiveIntensity: 0.12 }));
+    arch.castShadow = arch.receiveShadow = true;
     arch.position.set(x, 2.35, 0); group.add(arch);
     const sign = signTexture();
     sign.tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    const board = new T.Mesh(new T.PlaneGeometry(3.2, 1.25), new T.MeshBasicMaterial({ map: sign.tex, transparent: true, fog: false }));
+    const board = new T.Mesh(new T.PlaneGeometry(3.2, 1.25), new T.MeshBasicMaterial({ map: sign.tex, transparent: true, fog: false, toneMapped: false }));
     board.position.set(x, 5.68, 0.42); group.add(board);
-    lanes.push({ veil, arch, archColor: new T.Color(LANE_COLORS[i]), board, sign, pick: 0, wantPick: 0, warmMix: 1, x });
+    const halo = createBloomHalo(T, textures.bloomHalo, { color: LANE_COLORS[i], size: 4.8, opacity: 0.32 });
+    halo.position.set(x, 5.68, 0); halo.scale.y = 0.63; group.add(halo);
+    // Paint the lettering after the additive light so choices keep their contrast.
+    board.renderOrder = 4;
+    lanes.push({ veil, arch, archColor: new T.Color(LANE_COLORS[i]), board, halo, sign, pick: 0, wantPick: 0, warmMix: 1, x });
   });
   group.visible = false;
   return { group, lanes };
@@ -409,13 +458,15 @@ function skyMaterial() {
 // ==================== THE WORLD ====================
 export function createWorld(canvas, { reducedMotion = false } = {}) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = T.PCFShadowMap;
+  applyFilmicRenderer(T, renderer, { exposure: 1.1, shadows: true });
+  const textures = createGothicTextures(T);
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 700);
+  const rig = createDampedCameraRig(camera, { stiffness: 15, swayX: 0.049, swayY: 0.028, swaySpeed: 1.35, reducedMotion });
   scene.fog = new T.Fog('#000', 34, 128);
   const hemi = new T.HemisphereLight('#fff', '#444', 1.5), sun = new T.DirectionalLight('#fff', 1.8);
-  sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.002; sun.shadow.normalBias = 0.05;
-  Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 16, bottom: -9, near: 1, far: 60 });
+  sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.04;
+  sun.shadow.radius = 2;
+  Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 19, bottom: -13, near: 0.5, far: 64 });
   sun.shadow.camera.updateProjectionMatrix();
   scene.add(hemi, sun, sun.target);
 
@@ -447,15 +498,39 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
   clouds.frustumCulled = false; scene.add(clouds);
   const cloudData = Array.from({ length: CLOUDS }, (_, i) => ({ a: rand(i) * Math.PI * 2, r: R + 24 + rand(i + 50) ** 1.4 * 190, d: 17 + rand(i + 99) * 15, w: 4 + rand(i + 7) * 11, t: rand(i + 3) * 9 }));
 
-  const stone = stoneMaterial();
+  const stone = stoneMaterial({ map: textures.ashlar });
   const inst = (geo, n, mat = stone, shadow = true) => { const m = new T.InstancedMesh(geo, mat, n); m.frustumCulled = false; m.receiveShadow = shadow; m.count = 0; scene.add(m); return m; };
-  const road = inst(roadGeometry(), VISIBLE + 2);
-  const walls = [inst(wallGeometry(1), VISIBLE), inst(wallGeometry(2), VISIBLE)];
-  const ribs = inst(ribGeometry(), VISIBLE);
+  const { stonework, treads } = roadGeometry();
+  const road = inst(stonework, VISIBLE);
+  const deck = inst(treads, VISIBLE, stoneMaterial({ map: textures.obsidian, color: new T.Color().multiplyScalar(textures.obsidian ? 4 : 1) }));
+  const sheen = inst(treads, VISIBLE, treadSheen(), false);
+  sheen.renderOrder = -1;
+  const walls = [inst(masonry(wallGeometry(1)), VISIBLE), inst(masonry(wallGeometry(2)), VISIBLE)];
+  const ribs = inst(masonry(ribGeometry()), VISIBLE);
+  road.castShadow = ribs.castShadow = true;
+  for (const wall of walls) wall.castShadow = true;
   const clothMat = stoneMaterial({ color: '#e4574c', side: T.DoubleSide });
   const cloth = inst(clothGeometry(), VISIBLE, clothMat);
-  const slabs = inst(slabGeometry(), STEPS * 3, stoneMaterial()); slabs.castShadow = true;
+  const slabs = inst(masonry(slabGeometry()), STEPS * 3); slabs.castShadow = true;
   for (let i = 0; i < STEPS * 3; i++) slabs.setColorAt(i, new T.Color(1, 1, 1));
+
+  // Swallowtails fixed under the outer lantern caps, all in one draw.
+  const bannerGeo = new T.PlaneGeometry(0.78, 1.55, 8, 12);
+  const { position: hem, uv: weave } = bannerGeo.attributes;
+  for (let i = 0; i < hem.count; i++) {
+    const notch = 1 - Math.abs(weave.getX(i) * 2 - 1);
+    hem.setY(i, hem.getY(i) + 0.36 * notch * (1 - weave.getY(i)) ** 4);
+  }
+  const banners = inst(bannerGeo, VISIBLE, createWindBannerShader(T, {
+    anchor: 'top', tipColor: '#ffcc64', sway: reducedMotion ? 0 : 0.19, speed: 2.1,
+  }), false);
+  const shafts = Array.from({ length: 4 }, (_, i) => {
+    const shaft = createVolumetricShaft(T, textures.godRay, { height: 27, radiusTop: 0.82, radiusBottom: 3.6 + i * 0.34 });
+    scene.add(shaft);
+    return shaft;
+  });
+  const fireflies = createFireflyField(T, { count: 76, bounds: [14, 8, 34], center: [2, 4.5, 0], size: 5 });
+  scene.add(fireflies.points);
 
   // Soft halos round the lamps, sparks, and floating golden-cyan arcane runes beside the high-altitude stairs.
   const halos = new Sparks(VISIBLE * 2 + 8), HALO = new T.Color('#ff9d3f').multiplyScalar(0.55);
@@ -482,12 +557,49 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     };
   });
 
-  const gates = buildGates(renderer); scene.add(gates.group);
+  const gates = buildGates(renderer, textures); scene.add(gates.group);
   const climber = buildScholarHero(T, readScholarSpec()); scene.add(climber.root);
   const sentinel = buildCohesionSentinel(T);
   sentinel.group.visible = false; scene.add(sentinel.group);
-  const padPool = [buildUpdraftPad(T)], pose = { reducedMotion };
-  padPool[0].group.visible = false; scene.add(padPool[0].group);
+  for (const root of [climber.root, sentinel.group]) root.traverse(o => {
+    if (o.isMesh && !o.material.transparent) o.castShadow = true;
+  });
+  // The models own their original parts. Keep the extra lights and decals
+  // separate for disposal, even when hidden inside a pooled pad.
+  const attachments = [];
+  function mount(parent, mesh) {
+    parent.add(mesh); attachments.push(mesh);
+    return mesh;
+  }
+  const slopeAngle = Math.atan(SLOPE);
+  const footShadow = createContactShadow(T, textures.contactShadow, { radius: 1.18 });
+  scene.add(footShadow);
+  const feverHalo = mount(climber.root, createBloomHalo(T, textures.bloomHalo, { size: 4.6, color: '#ffbe40', opacity: 0 }));
+  feverHalo.position.set(0, 1.18, -0.42);
+  feverHalo.material.uniforms.uLift.value = 0;
+  const guardianHeight = 8.87;
+  const guardianShadow = mount(sentinel.group, createContactShadow(T, textures.contactShadow, {
+    radius: 2.92, opacity: 0.36, y: RISE + 0.035 - guardianHeight,
+  }));
+  guardianShadow.rotation.x += slopeAngle;
+  const core = sentinel.group.getObjectByProperty('material', sentinel.coreMat);
+  const coreHalo = mount(core, createBloomHalo(T, textures.bloomHalo, { size: 4.2, color: '#ff963d' }));
+  coreHalo.material.uniforms.uLift.value = 0;
+  function makePad() {
+    const pad = buildUpdraftPad(T);
+    mount(pad.group, createContactShadow(T, textures.contactShadow, { radius: 2.04, opacity: 0.68, y: 0.03 }));
+    const lights = pad.rings.map(ring => {
+      const band = ring.children[0].material;
+      const halo = mount(ring, createBloomHalo(T, textures.bloomHalo, { color: band.color, size: 3.7 }));
+      return { band, opacity: halo.material.uniforms.uOpacity };
+    });
+    pad.group.visible = false; scene.add(pad.group);
+    return { ...pad, update(t) {
+      pad.update(t);
+      for (const light of lights) light.opacity.value = 0.32 * light.band.opacity;
+    } };
+  }
+  const padPool = [makePad()], pose = { reducedMotion };
   let pads = [], cast = -1, guardianS = 0;
   const BEAM_STEPS = 18, SHARDS = 54;
   const beam = inst(new T.CylinderGeometry(1, 1, 1, 5), BEAM_STEPS * 2,
@@ -651,12 +763,43 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
   setMood(1, true);
 
   const gaps = new Map();                 // segment number -> { build: null | time, fall: null | time }
-  let time = 0, camS = 0, camLat = 0, shake = 0, fov = 60, feverGlow = 0, moteDrift = 0, lastSeg = null, dirty = true, inset = { top: 0, bottom: 0 }, W = 1, H = 1, ratio = 1, orbit = 0, gateAt = 0;
+  let time = 0, previousS = 0, bank = 0, shake = 0, fov = 60, feverGlow = 0, moteDrift = 0, lastSeg = null, dirty = true, inset = { top: 0, bottom: 0 }, W = 1, H = 1, ratio = 1, orbit = 0, gateAt = 0;
   let weatherMode = 'clear', rainMix = 0, lightning = 0, lightningTimer = 4.5, justLanded = false;
   let cameraView = 'chase', camReady = false, camBack = 7.6, camHigh = 4.2, camAhead = 8, camLookY = 0.9, camLatMix = 0.55, camFovOff = 0;
   const m4 = new T.Matrix4(), q4 = new T.Quaternion(), v3 = new T.Vector3(), one = new T.Vector3(1, 1, 1), up = new T.Vector3(0, 1, 0), e3 = new T.Euler(), cloudScale = new T.Vector3();
   const turn = new T.Quaternion(), origin = new T.Vector3(), velocity = new T.Vector3(), sparkColor = new T.Color();
   const segMatrix = k => m4.compose(v3.set(0, k * SEG * SLOPE, 0), q4.setFromAxisAngle(up, (k * SEG) / R), one);
+
+  function moveAtmosphere(s, dt, t) {
+    const wind = banners.material.uniforms, wet = sheen.material.uniforms;
+    wind.uTime.value = wet.uTime.value = t;
+    wind.uBaseColor.value.copy(cur.cloth);
+    wet.uSheenColor.value.copy(hemi.color);
+    wet.uReflectivity.value = 0.69 + rainMix * 0.49;
+    wet.uOpacity.value = 0.32 + rainMix * 0.12;
+    const inner = Math.ceil((s - 4) / SEG) * SEG, outer = Math.ceil((s - 10) / SEG) * SEG + 6;
+    position(wet.uWarmPos1.value, inner, -HALF + 0.9, inner * SLOPE + 4.1);
+    position(wet.uWarmPos2.value, outer, HALF + 0.25, outer * SLOPE + 2.95);
+    wet.uWarmColor.value.copy(moteGold).multiplyScalar(gaps.has(Math.floor(outer / SEG)) ? 0.35 : 1);
+
+    // Anchor each beam to a fixed station. Cross the wrap point only at zero
+    // opacity, behind the high camera and again at the far end of the climb.
+    const span = shafts.length * SEG * 2;
+    for (let i = 0; i < shafts.length; i++) {
+      const shaft = shafts[i], u = shaft.material.uniforms, start = SEG * (1 + 2 * i);
+      const station = start + Math.ceil((s - 16 - start) / span) * span;
+      const distance = station - s;
+      const fade = Math.max(0, Math.min(1, (distance + 16) / 12, (span - 16 - distance) / 28));
+      place(shaft, station, 4.1, 9);
+      shaft.rotation.set(0.18, station / R, -0.54, 'YXZ');
+      u.uColor.value.copy(sun.color).lerp(hemi.color, 0.24 + rainMix * 0.46);
+      u.uTime.value = t;
+      u.uOpacity.value = fade * (0.19 - rainMix * 0.088);
+    }
+    place(fireflies.points, s + 15);
+    fireflies.points.rotation.set(slopeAngle, (s + 15) / R, 0, 'YXZ');
+    fireflies.update(dt, t, reducedMotion);
+  }
 
   // Two armillary spheres, three independently turning circles each. Recycle
   // one only after it has passed the camera, with its successor hidden by fog.
@@ -689,6 +832,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       if (sentinel.group.visible) sentinel.update(t, 1, 0);
       return;
     }
+    const before = cast;
     cast += dt;
     const target = sentinel.group.position, yaw = guardianS / R, x = Math.cos(yaw), z = Math.sin(yaw);
     if (cast < 0.34) {
@@ -718,6 +862,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       beam.count = n; beam.instanceMatrix.needsUpdate = true;
     } else { beam.count = 0; sentinel.group.visible = false; }
     if (cast < 0.185) return;
+    if (before < 0.185 && !reducedMotion) rig.impulse(z * 0.28, 0.13, x * 0.28);
     const age = cast - 0.185;
     if (age >= 1.04) { cast = -1; shards.count = 0; return; }
     for (let i = 0; i < SHARDS; i++) {
@@ -748,7 +893,12 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     wallCounts.fill(0);
     for (let k = k0; k < k0 + VISIBLE; k++) {
       segMatrix(k);
-      if (!gaps.has(k)) road.setMatrixAt(r++, m4);
+      if (!gaps.has(k)) {
+        road.setMatrixAt(r, m4); deck.setMatrixAt(r, m4); sheen.setMatrixAt(r, m4);
+        const station = k * SEG + 5.73;
+        position(v3, station, HALF + 0.25, (k * SEG + 6) * SLOPE + 1.75);
+        banners.setMatrixAt(r++, rim.compose(v3, q4.setFromAxisAngle(up, station / R), one));
+      }
       const v = ((k % 2) + 2) % 2; walls[v].setMatrixAt(wallCounts[v]++, m4);
       if (((k % 3) + 3) % 3 === 0 && !gaps.has(k) && !gaps.has(k - 1)) ribs.setMatrixAt(rib++, m4);
       if (((k % 2) + 2) % 2 === 0) cloth.setMatrixAt(cl++, m4);
@@ -758,7 +908,8 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     for (; halo < halos.max; halo++) halos.size[halo] = 0;
     const attrs = halos.points.geometry.attributes;
     attrs.position.needsUpdate = attrs.color.needsUpdate = attrs.size.needsUpdate = true;
-    countInstances(road, r); countInstances(ribs, rib); countInstances(cloth, cl);
+    countInstances(road, r); countInstances(deck, r); countInstances(sheen, r); countInstances(banners, r);
+    countInstances(ribs, rib); countInstances(cloth, cl);
     countInstances(walls[0], wallCounts[0]); countInstances(walls[1], wallCounts[1]);
   }
 
@@ -802,7 +953,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
 
   // A phone needs a moment to prepare each kind of material the first time it is drawn. Bridge stones, coins and books
   // are drawn once, invisibly small, behind the title, so the first right answer does not freeze the run.
-  let warm = false;
+  let warm = false, disposed = false;
   function prepare(s) {
     warm = true;
     const had = [slabs.count, coinMesh.count], b = bookStack(s + 8, 1, 1), a = archBeam(s + 11, 1);
@@ -824,7 +975,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       sentinel.group.visible = !!active;
       if (!active) return;
       guardianS = s;
-      place(sentinel.group, s, 0, 8.87);
+      place(sentinel.group, s, 0, guardianHeight);
       sentinel.update(reducedMotion ? 0 : time, 1, 0);
     },
     shatterSentinel() {
@@ -833,9 +984,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       cast = 0;
     },
     setPads(list) {
-      while (padPool.length < list.length) {
-        const pad = buildUpdraftPad(T); scene.add(pad.group); padPool.push(pad);
-      }
+      while (padPool.length < list.length) padPool.push(makePad());
       for (const model of padPool) model.group.visible = false;
       pads = list.map((pad, i) => {
         const g = padPool[i].group, lat = pad.lat ?? LANES[pad.lane ?? 1];
@@ -967,8 +1116,20 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       pose.slide = view.slide; pose.fever = feverPulse; pose.mode = view.mode; pose.dt = dt; pose.landed = justLanded;
       climber.pose(time, pose);
       const motionTime = reducedMotion ? 0 : time;
+      moveAtmosphere(s, dt, motionTime);
       moveArmillaries(s, motionTime);
       moveGuardian(dt, motionTime);
+      coreHalo.material.uniforms.uOpacity.value = Math.min(1, 0.24 + sentinel.coreMat.emissiveIntensity * 0.54);
+      guardianShadow.material.opacity = cast < 0 ? 0.36 : 0.36 * Math.max(0, 1 - cast / 0.34);
+      feverHalo.visible = feverPulse > 0.005;
+      feverHalo.material.uniforms.uOpacity.value = feverPulse * 0.82;
+      feverHalo.position.y = 1.18 - (view.slide || 0) * 0.55;
+      const lift = Math.min(1, Math.max(0, view.h / 3.2));
+      footShadow.visible = !!textures.contactShadow && view.mode !== 'teeter';
+      place(footShadow, s, lat, RISE + 0.032);
+      footShadow.rotation.set(slopeAngle - Math.PI / 2, s / R, 0, 'YXZ');
+      footShadow.scale.setScalar(1 - lift * 0.42);
+      footShadow.material.opacity = 0.74 - lift * 0.65;
       for (let i = 0; i < pads.length; i++) {
         const pad = pads[i];
         pad.g.visible = !pad.hit && pad.s > s - 6;
@@ -1033,7 +1194,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       if (gates.group.visible) for (const l of gates.lanes) {
         l.power += (l.want - l.power) * Math.min(1, dt * 9);
         l.pick += (l.wantPick - l.pick) * Math.min(1, dt * 10);
-        const u = l.veil.material.uniforms; u.uTime.value = time; u.uPower.value = l.power;
+        const u = l.veil.material.uniforms; u.uTime.value = motionTime; u.uPower.value = l.power;
         const breath = reducedMotion ? 0 : Math.sin(time * 5.2) * 0.022 * l.pick;
         const big = 1 + Math.max(0, l.power - 0.6) * 0.12 + breath * 0.7; l.board.scale.setScalar(big);
         l.arch.material.emissive.copy(l.archColor).lerp(warmGateGold, l.warmMix * l.pick * 0.42);
@@ -1041,6 +1202,9 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
         l.arch.scale.set(1 + l.pick * 0.035 + breath, 1 + l.pick * 0.02 + breath * 0.5, 1 + l.pick * 0.14 + breath * 1.4);
         const near = Math.max(0, Math.min(1, (gateAt - s - 5) / 7));
         l.board.material.opacity = view.title ? 1 : near * (l.faded ? 0.35 : 1); l.board.visible = view.title || near > 0.01;
+        l.halo.visible = l.board.visible;
+        l.halo.material.uniforms.uColor.value.copy(l.arch.material.emissive);
+        l.halo.material.uniforms.uOpacity.value = l.board.material.opacity * (0.19 + 0.36 * l.power);
         if (s > gateAt + 0.4 && view.mode !== 'teeter') { l.want = 0; l.wantPick = 0; l.power *= Math.max(0, 1 - dt * 9); }
       }
       // floating golden-cyan arcane runes / star motes beside the staircase (accelerate into golden speed-sparks in Fever)
@@ -1093,10 +1257,9 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       clouds.instanceMatrix.needsUpdate = true;
 
       // camera: behind and above the climber (chase / close / high views); on the title screen it drifts round in front of the gates
-      const tall = camera.aspect < 0.8, ti = tall ? 1 : 0, k = Math.min(1, dt * 7);
-      camS = view.title ? s : camS + (s - camS) * Math.min(1, dt * 14);
-      if (Math.abs(s - camS) > 6) camS = s;
-      camLat += (lat - camLat) * k;
+      const tall = camera.aspect < 0.8, ti = tall ? 1 : 0;
+      const snap = !camReady || Math.abs(s - previousS) > 6;
+      previousS = s;
       orbit += dt;
       const preset = CAM_VIEWS[cameraView] || CAM_VIEWS.chase;
       // Frame the crown as well as the runner while the beam crosses the arch.
@@ -1108,7 +1271,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       const wantLookY = view.title ? 3.0 : preset.lookY[ti] + (3.21 - preset.lookY[ti]) * focus;
       const wantLatMix = view.title ? (tall ? 0.72 : 0.55) : preset.lat[ti];
       const wantFovOff = view.title ? 0 : preset.fov;
-      const cl = !camReady || reducedMotion ? 1 : Math.min(1, dt * 5.5);
+      const cl = snap || reducedMotion ? 1 : Math.min(1, dt * 5.5);
       camReady = true;
       camBack += (wantBack - camBack) * cl;
       camHigh += (wantHigh - camHigh) * cl;
@@ -1119,12 +1282,22 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
 
       const back = camBack, high = camHigh - (view.slide || 0) * 0.45;
       const side = view.title && !reducedMotion ? Math.sin(orbit * 0.22) * 1.6 + 1.3 : 0;
-      const eye = position(v3, camS - back, camLat * camLatMix + side, (camS - back) * SLOPE + high + view.h * 0.25);
-      const look = position(origin, camS + camAhead, camLat * 0.45 + (view.title ? -0.6 : 0), (camS + camAhead) * SLOPE + camLookY);
+      // A vault rises well above a normal jump. Lift the aim with it while
+      // keeping the landing ring in frame, and reset the rig on a new run.
+      const vault = reducedMotion ? 0 : Math.max(0, view.h - 1.35);
+      const eye = position(v3, s - back, lat * camLatMix + side, (s - back) * SLOPE + high + view.h * 0.25 + vault * 0.31);
+      const look = position(origin, s + camAhead, lat * 0.45 + (view.title ? -0.6 : 0), (s + camAhead) * SLOPE + camLookY + vault * 0.47);
+      rig.setTarget(eye, look);
+      if (snap || reducedMotion) { rig.snap(); bank = 0; }
+      else {
+        rig.update(dt, time);
+        const lean = view.title ? 0 : -(view.pull || 0) * 0.046;
+        bank += (lean - bank) * (1 - Math.exp(-8 * dt));
+        camera.rotateZ(bank);
+      }
       shake = Math.max(0, shake - dt * 1.6);
       const j = shake * shake * 0.5;
-      camera.position.set(eye.x + (Math.random() - 0.5) * j, eye.y + (Math.random() - 0.5) * j, eye.z + (Math.random() - 0.5) * j);
-      camera.lookAt(look);
+      if (j > 0) camera.position.add(v3.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(j));
       const wantFov = (tall ? 72 : 56) + camFovOff + (reducedMotion ? 0 : view.sprint ? 16 : (view.fever ? 5 : 0) + Math.max(0, view.speed - 11) * 0.85);
       fov += (wantFov - fov) * Math.min(1, dt * 5);
       camera.fov = fov;
@@ -1134,13 +1307,20 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       sky.position.copy(camera.position); sky.rotation.y = (s / R) * 0.985;
       hills.position.set(camera.position.x, camera.position.y - 34 - Math.min(70, y * 0.22), camera.position.z);
       sparks.uScale.value = halos.uScale.value = (H * ratio) / (2 * Math.tan((fov * Math.PI) / 360));
-      const a = s / R, c = climber.root.position;
-      sun.position.set(c.x + Math.cos(a) * 9 + Math.sin(a) * 10, c.y + 19, c.z - Math.sin(a) * 9 + Math.cos(a) * 10); // from behind on the right: it lights the climber's back and the front of the steps
-      position(sun.target.position, s + 3, lat * 0.5, (s + 3) * SLOPE);
+      // Track the Scholar along the helix, keeping light direction steady
+      // through lane changes and vaults so the arch shadows stay on the stone.
+      const a = s / R, target = position(sun.target.position, s + 3, lat * 0.5, (s + 3) * SLOPE);
+      sun.position.set(target.x + Math.cos(a) * 9 + Math.sin(a) * 13, target.y + 19, target.z - Math.sin(a) * 9 + Math.cos(a) * 13);
       if (!warm) prepare(s);
       renderer.render(scene, camera);
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
+      fireflies.dispose();
+      for (const mesh of attachments) {
+        mesh.removeFromParent(); mesh.geometry.dispose(); mesh.material.dispose();
+      }
       scene.remove(climber.root, sentinel.group);
       climber.dispose(); sentinel.dispose();
       for (const pad of padPool) { scene.remove(pad.group); pad.dispose(); }
@@ -1150,9 +1330,11 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       scene.traverse(o => {
         if (o.isInstancedMesh) resources.add(o);
         if (o.geometry) resources.add(o.geometry);
-        if (o.material) { if (o.material.map) resources.add(o.material.map); resources.add(o.material); }
+        if (o.material) resources.add(o.material);
       });
       for (const resource of resources) resource.dispose();
+      for (const lane of gates.lanes) lane.sign.tex.dispose();
+      textures.dispose();
       sun.shadow.dispose();
       renderer.dispose(); renderer.forceContextLoss();
     },

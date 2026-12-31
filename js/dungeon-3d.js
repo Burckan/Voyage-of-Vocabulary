@@ -1,17 +1,24 @@
 // 29.12.2026 — Keep the vault on the game's clock. Only the active encounter
 // owns GPU resources, and each rigid assembly shares one vertex-coloured mesh.
+// 31.12.2026 — Film light: real and contact shadows, carved stone, marble and brass, reflecting water, moonbeams, halos, kelp
+// and a sprung camera, all from visuals3d.js. The palette of an act lives in `now`; materials hold those very colours.
 import * as T from './three.js';
+import {
+  applyFilmicRenderer, bakeVertexAO, createBloomHalo, createContactShadow, createDampedCameraRig, createFireflyField,
+  createSurfaceTextures, createVolumetricShaft, createWaterShader, createWindFoliageShader,
+} from './visuals3d.js';
 
 const PI = Math.PI, TAU = 2 * PI, HALF = PI / 2, SIDES = [-1, 1];
 const GOLD = 0xedb449, LIGHT = 0xffe29a, BRONZE = 0x925131, IVORY = 0xfff2cf;
 const NAVY = 0x192d4a, INK = 0x0e1225, OAK = 0x814127, RED = 0xcd2941, CYAN = 0x70fffa;
-const HERO = -2.24, FOE = 2.12, FRONT = 1.04, BACK = -0.35;
+const SLATE = 0x334257, EDGE = 0x526278, BASE = 0x19263d, COURSE = 0x3f5066, FLOOR = 0x2c4a70, BORDER = 0x3c5270, LEATHER = 0x7a3d25;
+const HERO = -2.24, FOE = 2.12, FRONT = 1.04, BACK = -0.35, TIDE = -0.42, WET = -0.33; // WET clears the highest crest
 const ACTS = [
-  { fog: 0x0b3643, deep: 0x052438, tide: 0x13baab, rune: 0x67ffe2, rim: 0x41ffdc },
-  { fog: 0x32365d, deep: 0x111734, tide: 0x5364de, rune: 0x91dfff, rim: 0x969aff },
-  { fog: 0x511b34, deep: 0x220e29, tide: 0xe03a42, rune: 0xffcf62, rim: 0xff563c },
+  { fog: 0x0b3643, deep: 0x052438, tide: 0x13baab, sky: 0x58d8cf, rune: 0x67ffe2, rim: 0x41ffdc, beam: 0x86fff0, moth: 0x59eaff },
+  { fog: 0x32365d, deep: 0x111734, tide: 0x5364de, sky: 0x8d9af2, rune: 0x91dfff, rim: 0x969aff, beam: 0xaab6ff, moth: 0x9fd0ff },
+  { fog: 0x511b34, deep: 0x220e29, tide: 0xe03a42, sky: 0xd0507f, rune: 0xffcf62, rim: 0xff563c, beam: 0xff86b4, moth: 0xff7d9c },
 ];
-const STORM = { fog: 0x411e62, deep: 0x190e37, tide: 0x9242ce, rune: 0xffda75, rim: 0xc769ff };
+const STORM = { fog: 0x411e62, deep: 0x190e37, tide: 0x9242ce, sky: 0xa468ee, rune: 0xffda75, rim: 0xc769ff, beam: 0xcf95ff, moth: 0xd58aff };
 const BOSSES = ['reef_kraken', 'mist_admiral', 'leviathan_lord'];
 
 function place(parent, object, x = 0, y = 0, z = 0) {
@@ -22,31 +29,115 @@ function place(parent, object, x = 0, y = 0, z = 0) {
 const group = (parent, x, y, z) => place(parent, new T.Group(), x, y, z);
 const mesh = (parent, geo, mat, x, y, z) => place(parent, new T.Mesh(geo, mat), x, y, z);
 const additive = (color, opacity = 1) => new T.MeshBasicMaterial({
-  color, transparent: true, blending: T.AdditiveBlending, depthWrite: false, opacity, fog: false,
+  color, transparent: true, blending: T.AdditiveBlending, depthWrite: false, opacity, fog: false, toneMapped: false,
 });
 
 function release(root) {
   const resources = new Set();
   root.traverse(o => {
-    if (o.isInstancedMesh) resources.add(o);
+    if (o.isInstancedMesh || o.isLight) resources.add(o); // a light owns its shadow map
     if (o.geometry) resources.add(o.geometry);
-    if (o.material) resources.add(o.material);
+    for (const m of o.material ? [].concat(o.material) : []) resources.add(m); // never the maps: they belong to the look
   });
   for (const resource of resources) resource.dispose();
   root.removeFromParent();
   root.clear();
 }
 
+// What a colour is made of. A map must add grain and leave the painted colour alone, so each one is divided by its own average
+// (linear RGB of visuals3d.js, measured 31.12.2026). `tile` is maps per unit; `cell` finds the middle of one block, plank or sheet,
+// so that a small part shows clean material and only a large one shows the joints.
+const GRAIN = {
+  plain: { gloss: 0.35, edge: 0.3 },
+  stone: { map: 'stone', gain: [2.18, 2.35, 2.84], tile: 0.31, bump: 2.2, gloss: 0.25, edge: 0.16, cell: i => [i%4*0.25+0.25, 0.875-0.25*(i%4)] },
+  marble: { map: 'marble', gain: [21, 14, 10], tile: 0.21, bump: 0, gloss: 1.1, edge: 0.05, cell: () => [0.5, 0.5] },
+  brass: { map: 'brass', gain: [1.5, 2.1, 4.2], tile: 0.9, bump: 0.5, gloss: 1.9, edge: 0.2, cell: () => [0.5, 0.5] },
+  wood: { map: 'wood', gain: [2.56, 5.5, 14.7], tile: 0.56, bump: 1.4, gloss: 0.3, edge: 0.2, cell: i => [i*0.37%1, i%4*0.25+0.125] },
+};
+const KINDS = new Map(Object.entries({
+  stone: [SLATE, EDGE, BASE, COURSE, 0x26364f, 0x55657f, 0x3d4a63, 0x457a7c, 0x304772], marble: [FLOOR, BORDER],
+  brass: [GOLD, LIGHT, BRONZE, 0xffde91, 0xe9b64c], wood: [OAK, 0x5f2b1c, 0xa85a35],
+}).flatMap(([kind, colors]) => colors.map(c => [c, kind])));
+
+// Lambert has no highlight. This adds two: a thin rim in the colour of the act, which lifts a dark figure off a dark hall, and
+// a gleam on metal and wet stone. The gleam is a share of the direct light, so it goes out where a shadow falls.
+function lacquer(mat, rim, { gloss, edge }) {
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, { uRim: rim, uGloss: { value: gloss }, uEdge: { value: edge } });
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      uniform vec3 uRim; uniform float uGloss, uEdge;`).replace('#include <opaque_fragment>', `{
+        vec3 toEye = normalize(vViewPosition);
+        float rim = 1.0 - saturate(dot(normal, toEye));
+        outgoingLight += uRim * rim*rim*rim * uEdge * (0.55 + 0.45*normal.y);
+        #if NUM_DIR_LIGHTS > 0
+          float gleam = pow(saturate(dot(normal, normalize(directionalLights[0].direction + toEye))), 22.0);
+          outgoingLight += reflectedLight.directDiffuse * gleam * uGloss;
+        #endif
+      }
+      #include <opaque_fragment>`);
+  };
+  return mat;
+}
+// The maps and materials of one chamber. Without a canvas every map is null and the painted colours stand alone.
+function createLook(rimColor) {
+  const maps = createSurfaceTextures(T), rim = { value: rimColor };
+  return {
+    maps,
+    skin(kind) {
+      const g = GRAIN[kind], map = g.map ? maps[g.map] : null;
+      const mat = new T.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: T.DoubleSide });
+      if (map) { mat.map = map; mat.color.setRGB(...g.gain); if (g.bump) { mat.bumpMap = map; mat.bumpScale = g.bump; } }
+      return lacquer(mat, rim, g);
+    },
+  };
+}
+
+// bakeVertexAO knows height and underside; this knows the neighbours. Every surface is ticked off in a coarse grid of cells, and a
+// vertex that looks into filled cells lies in a crevice: under a collar, behind a strap, where an arm meets the body.
+function bakeCrevices(geo, cell, depth) {
+  const at = geo.attributes.position, n = geo.attributes.normal, color = geo.attributes.color, idx = geo.index;
+  geo.computeBoundingBox();
+  const { min, max } = geo.boundingBox, w = Math.ceil((max.x-min.x)/cell)+3, h = Math.ceil((max.y-min.y)/cell)+3, d = Math.ceil((max.z-min.z)/cell)+3;
+  const full = new Uint8Array(w*h*d), slot = (x, y, z) => {
+    const i = Math.floor((x-min.x)/cell)+1, j = Math.floor((y-min.y)/cell)+1, k = Math.floor((z-min.z)/cell)+1;
+    return i < 0 || j < 0 || k < 0 || i >= w || j >= h || k >= d ? -1 : (k*h+j)*w+i;
+  };
+  for (let t = 0; t < idx.count; t += 3) {
+    const [a, b, c] = [idx.getX(t), idx.getX(t+1), idx.getX(t+2)], ax = at.getX(a), ay = at.getY(a), az = at.getZ(a);
+    const ux = at.getX(b)-ax, uy = at.getY(b)-ay, uz = at.getZ(b)-az, vx = at.getX(c)-ax, vy = at.getY(c)-ay, vz = at.getZ(c)-az;
+    const steps = Math.min(24, Math.ceil(Math.max(Math.hypot(ux, uy, uz), Math.hypot(vx, vy, vz))/cell));
+    for (let i = 0; i <= steps; i++) for (let j = 0; j <= steps-i; j++) {
+      const u = i/(steps || 1), v = j/(steps || 1), here = slot(ax+u*ux+v*vx, ay+u*uy+v*vy, az+u*uz+v*vz);
+      if (here >= 0) full[here] = 1;
+    }
+  }
+  const LOOK = [[0, 0], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]];
+  for (let i = 0; i < at.count; i++) {
+    const nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i), flat = Math.hypot(nx, nz) || 1;
+    // two directions across the normal: one level, one upright
+    const px = Math.abs(ny) > 0.95 ? 1 : nz/flat, pz = Math.abs(ny) > 0.95 ? 0 : -nx/flat, qx = ny*pz, qy = nz*px-nx*pz, qz = -ny*px;
+    let shut = 0;
+    for (const [p, q] of LOOK) for (let k = 1; k <= 3; k++) {
+      const r = cell*(0.75+1.05*k), here = slot(at.getX(i)+r*(nx+p*px+q*qx), at.getY(i)+r*(ny+q*qy), at.getZ(i)+r*(nz+p*pz+q*qz));
+      if (here >= 0 && full[here]) { shut += (1.15-0.25*k)/5; break; }
+    }
+    const open = 1-depth*Math.min(1, shut);
+    color.setXYZ(i, color.getX(i)*open, color.getY(i)*open, color.getZ(i)*open);
+  }
+}
+
 // Bake the primitives at build time. The same technique is used for small
-// brass fittings at the shipyard. No per-part scene nodes or texture atlas.
+// brass fittings at the shipyard. No per-part scene nodes or texture atlas:
+// one geometry, one draw call for each material in it.
 class Carving {
   constructor() {
-    this.xyz = []; this.rgb = []; this.index = [];
+    this.xyz = []; this.rgb = []; this.uv = []; this.index = {}; this.parts = 0;
     this.point = new T.Vector3(); this.color = new T.Color();
     this.up = new T.Vector3(0, 1, 0); this.q = new T.Quaternion();
   }
+  get empty() { return !this.xyz.length; }
   put(geo, color, x, y, z, sx = 1, sy = sx, sz = sx, rx = 0, ry = 0, rz = 0) {
-    const p = geo.attributes.position, base = this.xyz.length / 3;
+    const p = geo.attributes.position, base = this.xyz.length / 3, kind = KINDS.get(color) || 'plain';
     const c = this.color.set(color);
     if (rx !== null) this.q.setFromEuler(new T.Euler(rx, ry, rz));
     for (let i = 0; i < p.count; i++) {
@@ -54,9 +145,33 @@ class Carving {
       this.xyz.push(x + v.x, y + v.y, z + v.z);
       this.rgb.push(c.r, c.g, c.b);
     }
-    const idx = geo.index;
-    for (let i = 0; i < (idx ? idx.count : p.count); i++) this.index.push(base + (idx ? idx.getX(i) : i));
+    this.lay(geo, kind, sx, sy, sz);
+    const idx = geo.index, list = this.index[kind] ||= [];
+    for (let i = 0; i < (idx ? idx.count : p.count); i++) list.push(base + (idx ? idx.getX(i) : i));
     geo.dispose();
+  }
+  // uv in world units, so chisel marks and wood grain have one size everywhere. Grain and brushing run along the longer side.
+  lay(geo, kind, sx, sy, sz) {
+    const g = GRAIN[kind], { uv, position: p, normal: n } = geo.attributes, o = geo.parameters, part = this.parts++;
+    const type = geo.type, polished = kind === 'brass' && type === 'IcosahedronGeometry'; // a cut gem has facets, not brush marks
+    if (!g.map || polished) { for (let i = 0; i < p.count; i++) this.uv.push(0.5, 0.5); return; }
+    const box = type === 'BoxGeometry', drum = type === 'CylinderGeometry' || type === 'ConeGeometry', along = kind !== 'stone' && kind !== 'marble';
+    const r = Math.max(o.radiusTop || 0, o.radiusBottom || 0, o.radius || 0);
+    let wide = box ? 0 : TAU*r*Math.max(sx, sz), tall = drum ? o.height*sy : type === 'TorusGeometry' ? TAU*o.tube : PI*r*sy;
+    if (type === 'TorusGeometry') wide *= o.arc/TAU;
+    const whole = kind === 'marble' || kind === 'stone' && Math.max(wide, tall, box ? Math.max(o.width, o.height, o.depth) : 0) > 1.45;
+    const [cu, cv] = whole ? [0, 0] : g.cell(part);
+    if (drum && kind === 'stone' && wide > 1) wide = Math.max(1, Math.round(wide*g.tile*2))/(2*g.tile); // blocks close around a column
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i)*sx, y = p.getY(i)*sy, z = p.getZ(i)*sz, nx = Math.abs(n.getX(i)), ny = Math.abs(n.getY(i));
+      let u, v, turn;
+      if (box || drum && ny > 0.99) { // flat sides and the ends of a drum
+        [u, v] = nx > 0.7 && box ? [z, y] : ny > 0.7 ? [x, z] : [x, y];
+        turn = box && (nx > 0.7 ? o.height > o.depth : ny > 0.7 ? o.depth > o.width : o.height > o.width);
+      } else { u = (uv.getX(i)-0.5)*wide; v = (uv.getY(i)-0.5)*tall; turn = tall > wide; }
+      if (along && turn) [u, v] = [v, u];
+      this.uv.push(cu+u*g.tile, cv+v*g.tile);
+    }
   }
   box(c, x, y, z, w, h, d, rx, ry, rz) {
     this.put(new T.BoxGeometry(w, h, d), c, x, y, z, 1, 1, 1, rx, ry, rz);
@@ -79,30 +194,42 @@ class Carving {
     this.put(new T.CylinderGeometry(tip, r, length, n), c, (a[0]+b[0])/2, (a[1]+b[1])/2, (a[2]+b[2])/2, 1, 1, 1, null);
   }
   face(color, a, b, c, d) {
-    const start = this.xyz.length / 3, tint = this.color.set(color);
+    const start = this.xyz.length / 3, tint = this.color.set(color), kind = KINDS.get(color) || 'plain', list = this.index[kind] ||= [], k = 0.4*(GRAIN[kind].tile || 0);
     for (const p of d ? [a, b, c, d] : [a, b, c]) {
-      this.xyz.push(...p); this.rgb.push(tint.r, tint.g, tint.b);
+      this.xyz.push(...p); this.rgb.push(tint.r, tint.g, tint.b); this.uv.push(0.5+p[0]*k, 0.5+(p[1]+p[2])*k);
     }
-    this.index.push(start, start+1, start+2);
-    if (d) this.index.push(start, start+2, start+3);
+    list.push(start, start+1, start+2);
+    if (d) list.push(start, start+2, start+3);
   }
-  build(parent, unlit = false) {
-    const geo = new T.BufferGeometry();
+  // With a look: lit, shadowed, one material for each kind and baked occlusion. `ao` goes to bakeVertexAO; `ao.cell` sizes the
+  // crevice grid and 0 leaves it out. Without a look the carving is a light of its own.
+  build(parent, look = null, ao = {}) {
+    const geo = new T.BufferGeometry(), kinds = Object.keys(this.index), index = [];
     geo.setAttribute('position', new T.Float32BufferAttribute(this.xyz, 3));
     geo.setAttribute('color', new T.Float32BufferAttribute(this.rgb, 3));
-    geo.setIndex(this.index);
+    if (look) geo.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2));
+    kinds.forEach((kind, i) => {
+      if (look && kinds.length > 1) geo.addGroup(index.length, this.index[kind].length, i);
+      for (const j of this.index[kind]) index.push(j);
+    });
+    geo.setIndex(index);
     geo.computeVertexNormals();
-    const mat = unlit ? new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide })
-      : new T.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: T.DoubleSide });
-    return mesh(parent, geo, mat);
+    if (!look) return mesh(parent, geo, new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide, toneMapped: false }));
+    const { cell = 0.1, depth = 0.62, ...rest } = ao;
+    if (cell) bakeCrevices(geo, cell, depth);
+    bakeVertexAO(geo, { min: 0.6, radialWeight: 0.3, ...rest });
+    const skins = kinds.map(kind => look.skin(kind)), body = mesh(parent, geo, skins.length > 1 ? skins : skins[0]);
+    body.castShadow = body.receiveShadow = true;
+    return body;
   }
 }
+const skinsOf = body => [].concat(body.material);
 
-// Soft light volumes and contact shadows use analytic falloff, no image files.
+// A wash of light on a wall or a floor: an ellipse with analytic falloff, no image file. Pass a Color to share it.
 function glow(parent, x, y, z, w, h, color, strength, ground = false) {
   const mat = new T.ShaderMaterial({
-    transparent: true, depthWrite: false, side: T.DoubleSide,
-    uniforms: { tint: { value: new T.Color(color) }, strength: { value: strength } },
+    transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending,
+    uniforms: { tint: { value: color.isColor ? color : new T.Color(color) }, strength: { value: strength } },
     vertexShader: `varying vec2 v;
       void main() { v = 2.0*uv-1.0; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
     fragmentShader: `varying vec2 v; uniform vec3 tint; uniform float strength;
@@ -112,87 +239,136 @@ function glow(parent, x, y, z, w, h, color, strength, ground = false) {
         #include <colorspace_fragment>
       }`,
   });
-  if (color !== INK) mat.blending = T.AdditiveBlending;
   const plane = mesh(parent, new T.PlaneGeometry(w, h), mat, x, y, z);
   if (ground) plane.rotation.x = -HALF;
   return mat.uniforms;
 }
 
-function flame(parent, x, y, z, size) {
+// A halo that turns to the camera. `beat` and `phase` drive its pulse; whoever owns it calls breathe().
+function halo(parent, look, x, y, z, color, size, power, phase = 0) {
+  const m = place(parent, createBloomHalo(T, look.maps.bloomHalo, { color, size, opacity: power }), x, y, z);
+  if (color.isColor) m.material.uniforms.uColor.value = color; // shared with the act
+  return { level: m.material.uniforms.uOpacity, power, phase };
+}
+const breathe = (h, t, lift = 1) => { h.level.value = h.power*lift*(0.86+0.14*Math.sin(2.7*t+h.phase)); };
+// A soft dark seat under whatever stands on the floor or in the water.
+const seatShadow = (parent, look, x, y, z, radius, opacity, deep = 1) => {
+  const m = place(parent, createContactShadow(T, look.maps.contactShadow, { radius, opacity }), x, y, z); m.scale.y = deep; return m;
+};
+
+function flame(parent, look, x, y, z, size, washes = []) {
   const pivot = group(parent, x, y, z);
   const fire = new Carving();
   fire.ball(0xff691b, 0, 0.18, 0, 0.19, 0.23, 0.19);
   fire.put(new T.ConeGeometry(0.185, 0.62, 7), 0xff951d, 0.046, 0.46, 0, 1, 1, 1, 0, 0, -0.16);
   fire.put(new T.ConeGeometry(0.125, 0.43, 7), 0xfff2a1, -0.025, 0.27, 0.095, 1, 1, 1, 0, 0, 0.15);
   fire.ball(0xfff5c3, 0, 0.145, 0.1, 0.115, 0.14, 0.115);
-  fire.build(pivot, true).scale.setScalar(size);
-  const light = glow(pivot, 0, 0.32*size, size*0.23, 2.65*size, 2.9*size, 0xff8326, 0.8);
-  return { pivot, light };
+  fire.build(pivot).scale.setScalar(size);
+  return { pivot, light: halo(pivot, look, 0, 0.34*size, size*0.2, 0xff8a30, 2.9*size, 0.92), washes: washes.map(w => [w, w.strength.value]) };
 }
 function flicker(f, t) {
   const intensity = Math.sin(t*8.3)*0.09 + Math.sin(t*16.7)*0.055 + Math.sin(t*23)*0.035;
   f.pivot.scale.y = 1 + intensity;
   f.pivot.rotation.z = 0.09*Math.sin(t*6.4);
-  f.light.strength.value = 0.87 + intensity;
+  f.light.level.value = f.light.power*(1+intensity);
+  for (const [wash, strength] of f.washes) wash.strength.value = strength*(1+0.8*intensity); // the wall and the water answer
 }
 
-function tidewater(scene) {
-  const mat = new T.ShaderMaterial({
-    uniforms: { deep: { value: new T.Color() }, tide: { value: new T.Color() }, time: { value: 0 } },
-    vertexShader: `varying vec2 p;
+// The tide: moonlit water that takes its four colours from the act, and a lap of foam where it meets the dais.
+function tidewater(scene, now) {
+  const mat = createWaterShader(T, { waveAmp: 0.02, waveFreq: 1.45, opacity: 0.95, reflectionStrength: 0.38, foamStrength: 0.08, sunDir: [0.05, 0.15, -0.98] }); // the moon stands low behind the arches: its path glitters there and the water in front stays calm under the words
+  const u = mat.uniforms; u.uDeep.value = now.deep; u.uShallow.value = now.tide; u.uSky.value = now.sky; u.uSun.value = now.moon;
+  const water = mesh(scene, new T.PlaneGeometry(64, 64, 56, 56), mat, 0, TIDE, 0);
+  water.rotation.x = -HALF; water.renderOrder = -1; // before every shadow, wash and beam that lies on it
+  const lap = new T.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { tide: { value: now.tide }, time: { value: 0 }, power: { value: 1 } },
+    vertexShader: `varying vec2 p; void main() { p = position.xy; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `varying vec2 p; uniform float time, power; uniform vec3 tide;
       void main() {
-        vec4 world = modelMatrix * vec4(position,1.0);
-        p = world.xz;
-        gl_Position = projectionMatrix * viewMatrix * world;
-      }`,
-    fragmentShader: `varying vec2 p; uniform float time; uniform vec3 deep, tide;
-      void main() {
-        float ripples = sin(p.y*13.0 + sin(p.x*4.5 + time) + 1.7*time)
-                      + sin(p.y*24.0 + p.x*2.8 - 1.2*time) * 0.67;
-        float r = length(p) + ripples*0.042;
-        float foam = 1.0 - smoothstep(4.68, 4.84, r);
-        float pool = exp(-abs(r-4.7)*0.82);
-        float sparkle = smoothstep(1.32, 1.67, ripples);
-        vec3 c = mix(deep, tide, 0.07 + pool*0.24 + sparkle*0.17);
-        c += tide * (foam*0.56 + sparkle*pool*0.52);
-        float lane = abs(mod(p.x + ripples*0.11, 4.0) - 2.0);
-        c += vec3(1.0,0.36,0.06) * exp(-lane*3.8) * (0.035 + sparkle*0.57);
-        gl_FragColor = vec4(c, 1.0);
+        float a = atan(p.y,p.x), r = length(p) + 0.05*sin(9.0*a+1.1*time) + 0.03*sin(23.0*a-1.7*time);
+        float edge = 4.9 + 0.06*sin(0.9*time), gap = max(r-edge,0.0);
+        float lace = 0.55 + 0.45*sin(41.0*a+3.0*sin(7.0*a+0.6*time))*sin(17.0*r-1.4*time);
+        float foam = (1.0-smoothstep(0.02,0.2,gap))*(0.5+0.5*lace);
+        float ring = smoothstep(0.86,1.0,sin(7.5*(r-0.16*time)))*exp(-1.5*gap)*(0.4+0.6*lace);
+        gl_FragColor = vec4(mix(tide,vec3(1.0),0.3*foam), power*(foam*0.62+ring*0.4+0.2*exp(-1.35*gap))*(1.0-smoothstep(6.6,7.4,r)));
         #include <colorspace_fragment>
       }`,
   });
-  const water = mesh(scene, new T.PlaneGeometry(64, 64), mat, 0, -0.42, 0);
-  water.rotation.x = -HALF;
+  mesh(scene, new T.PlaneGeometry(15, 15), lap, 0, WET, 0).rotation.x = -HALF;
+  return { water: u, lap: lap.uniforms };
+}
+
+// Moonlight falls in through three arches and the broken roof. Every beam ends in a pool on the compass.
+const BEAMS = [ // from, to, radius at the source, radius on the floor, strength
+  [[-6.4, 7, -8.7], [-1.9, 0, -0.9], 0.5, 1.15, 1.45],
+  [[1.9, 7.2, -9], [0.3, 0, -1.3], 0.45, 1, 1.3],
+  [[7.2, 7, -8.7], [2.7, 0, -1.1], 0.5, 1.15, 1.7],
+  [[-5.4, 9.8, -2.4], [-0.3, 0, 0.6], 0.4, 1.35, 0.8],
+];
+function moonbeams(scene, look, now) {
+  return BEAMS.map(([from, to, top, floor, power], i) => {
+    const axis = new T.Vector3(from[0]-to[0], from[1]-to[1], from[2]-to[2]), length = axis.length(), run = 1.22; // it runs on under the floor, so that it has thinned out where it lands
+    const m = createVolumetricShaft(T, look.maps.godRay, { opacity: power, radiusTop: top, radiusBottom: floor*run, height: length*run });
+    axis.normalize(); m.quaternion.setFromUnitVectors(UP, axis); m.position.set(...from).addScaledVector(axis, -length*run/2); scene.add(m);
+    const u = m.material.uniforms; u.uColor.value = now.beam;
+    const pool = glow(scene, to[0], 0.052, to[2], floor*2.9, floor*2.3, now.beam, 0.2, true);
+    return { u, pool, power, phase: i*1.9 };
+  });
+}
+
+// Kelp around the dais: one clump of three ribbons, planted 128 times in one draw call, in beds of four with open water between.
+function kelpRing(scene, now) {
+  const xyz = [], uv = [], normal = [], index = [], steps = 7;
+  for (let k = 0; k < 3; k++) {
+    const a = k*TAU/3+0.3, ca = Math.cos(a), sa = Math.sin(a), tall = 1-0.17*k, lean = 0.1+0.09*k;
+    for (let i = 0; i <= steps; i++) {
+      const u = i/steps, half = 0.078*Math.sin(PI*(0.16+0.84*u))**0.7*(1+0.3*Math.sin(15*u+k)), out = 0.03+lean*u*u;
+      for (const s of SIDES) { xyz.push(out*sa+s*half*ca, tall*u, out*ca-s*half*sa); uv.push((s+1)/2, u); normal.push(sa, 0.25, ca); }
+      if (i) { const p = 2*i+k*2*(steps+1); index.push(p-2, p-1, p, p, p-1, p+1); }
+    }
+  }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(xyz, 3)); geo.setAttribute('normal', new T.Float32BufferAttribute(normal, 3)); geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); geo.setIndex(index);
+  const mat = createWindFoliageShader(T, { baseColor: 0x07302f, sway: 0.2, speed: 1.25 }), count = 128, bed = new T.InstancedMesh(geo, mat, count);
+  mat.uniforms.uTip.value = now.kelp; mat.uniforms.uGlow.value = now.glint;
+  const turn = new T.Euler();
+  for (let i = 0; i < count; i++) {
+    const plot = i >> 2, a = 2.39996*plot+0.045*(i%4-1.5), front = Math.max(0, Math.cos(a)), far = plot*0.618%1, r = 5.2+(2.2-1.7*front)*far*far+0.2*(i*0.755%1), tall = (0.75+1.05*(i*0.367%1))*(1-0.42*front); // low in front: it frames the fight, never hides it
+    bed.setMatrixAt(i, POSE.compose(SPOT.set(r*Math.sin(a), TIDE-0.16, r*Math.cos(a)), TURN.setFromEuler(turn.set(0, 5.1*i, 0)), SIZE.set(1, tall, 1)));
+    bed.setColorAt(i, TINT.set(plot%7 === 3 ? 0xffa58c : i%5 === 0 ? 0xe2d3a0 : i%2 ? 0xd6e2dc : 0x8ea39e));
+  }
+  bed.frustumCulled = false; scene.add(bed);
   return mat.uniforms;
 }
 
-function buildVault(scene) {
-  const stone = new Carving(), inlay = new Carving(), torches = [];
-  const slate = 0x334257, edge = 0x526278, base = 0x19263d;
+function buildVault(scene, look, now) {
+  const stone = new Carving(), dais = new Carving(), inlay = new Carving(), torches = [];
   // Two rows of recessed arches, flutes, alternating voussoirs and keystones.
   for (const rear of [false, true]) {
     const z = rear ? -10.6 : -5.8;
     for (let i = -4; i <= 3; i++) {
       const x = 4*i+2;
-      stone.cyl(base, x, 1.08, z, 0.38, 0.49, 3.1);
+      stone.cyl(BASE, x, 1.08, z, 0.38, 0.49, 3.1);
       if (!rear) for (let k = 0; k < 10; k++) {
         const a = k*TAU/10;
-        stone.cyl(slate, x+0.39*Math.cos(a), 1.2, z+0.39*Math.sin(a), 0.082, 0.115, 2.8, 6);
+        stone.cyl(SLATE, x+0.39*Math.cos(a), 1.2, z+0.39*Math.sin(a), 0.082, 0.115, 2.8, 6);
       }
       for (const y of [0, 2.55]) {
-        stone.cyl(slate, x, y, z, 0.57, 0.64, 0.28);
+        stone.cyl(SLATE, x, y, z, 0.57, 0.64, 0.28);
         stone.cyl(BRONZE, x, y+0.14, z, 0.54, 0.54, 0.07);
       }
+      stone.box(BASE, x, 4.38, z, 1.5, 0.96, 0.72); stone.box(BASE, x, 4.73, z, 2.7, 0.4, 0.66); // the wall between two arches
+      if (!rear && Math.abs(x) < 11) seatShadow(scene, look, x, WET, z, 1.35, 0.7);
       if (i === 3) continue;
       for (let k = 0; k < 13; k++) {
         const a = PI*(k+0.5)/13;
-        stone.box(k === 6 ? edge : k%2 ? slate : 0x3f5066, x+2+2*Math.cos(a), 2.63+2*Math.sin(a), z,
+        stone.box(k === 6 ? EDGE : k%2 ? SLATE : COURSE, x+2+2*Math.cos(a), 2.63+2*Math.sin(a), z,
           k === 6 ? 1.03 : 0.72, 0.47, k === 6 ? 1.2 : 0.86, 0, 0, a);
       }
-      stone.ring(base, x+2, 2.63, z, 2, 0.34, 0, 0, 0, PI);
+      stone.ring(BASE, x+2, 2.63, z, 2, 0.34, 0, 0, 0, PI);
       stone.ring(BRONZE, x+2, 2.63, z+0.39, 1.68, 0.049, 0, 0, 0, PI);
       stone.gem(GOLD, x+2, 4.61, z+0.64, 0.18, 0.31, 0.1);
-      stone.box(base, x+2, 6.6, z, 4.01, 3.45, 0.82);
+      stone.box(BASE, x+2, 6.6, z, 4.01, 3.45, 0.82);
       if (!rear) inlay.ring(IVORY, x+2, 2.63, z+0.41, 1.61, 0.016, 0, 0, 0, PI);
     }
   }
@@ -200,9 +376,9 @@ function buildVault(scene) {
     stone.rod(BRONZE, [x, 1.25, -5.32], [x, 1.83, -4.85], 0.08, 0.115);
     stone.cyl(GOLD, x, 1.86, -4.85, 0.26, 0.11, 0.25);
     stone.ring(LIGHT, x, 2, -4.85, 0.24, 0.04, HALF);
-    torches.push(flame(scene, x, 2, -4.85, 1.05));
-    glow(scene, x, 2.23, -5.19, 3.55, 3.85, 0xff7422, 0.56);
-    glow(scene, x, -0.4, -4.8, 2, 4.6, 0xff8726, 0.58, true);
+    torches.push(flame(scene, look, x, 2, -4.85, 1.05, [
+      glow(scene, x, 2.23, -5.19, 3.55, 3.85, 0xff7422, 0.42), glow(scene, x, WET+0.01, -4.4, 2.2, 5.4, 0xff8726, 0.62, true),
+    ]));
   }
   // Suspended armillary compass, visible through the central arch.
   stone.rod(GOLD, [0, 3.38, -5.4], [0, 4.6, -5.4], 0.025);
@@ -213,18 +389,18 @@ function buildVault(scene) {
     const a = i*PI/4, r = i%2 ? 0.49 : 0.92;
     stone.rod(GOLD, [0,2.65,-5.4], [r*Math.sin(a),2.65+r*Math.cos(a),-5.4], 0.11, 0.005, 4);
   }
-  const mist = glow(scene, 0, 2, -9, 18, 10, CYAN, 0.38);
-  // A raised compass rose above the tide. The radial seams break up the slate.
-  stone.cyl(base, 0, -0.42, 0, 4.64, 4.82, 0.64, 72);
-  stone.cyl(slate, 0, -0.06, 0, 4.54, 4.64, 0.12, 72);
-  stone.cyl(0x233856, 0, 0.004, 0, 3.64, 3.64, 0.01, 72);
-  for (const r of [0.49, 2.88, 3.55, 4.44]) stone.ring(GOLD, 0, 0.015, 0, r, 0.031, HALF);
+  const mist = glow(scene, 0, 2, -9, 18, 10, now.rim, 0.38), star = halo(scene, look, 0, 2.65, -5.2, now.rune, 1.9, 0.55);
+  // A raised compass rose above the tide: a slate drum, a marble floor, brass inlays. The radial seams break up the slate.
+  dais.cyl(BASE, 0, -0.42, 0, 4.64, 4.82, 0.64, 72);
+  dais.cyl(BORDER, 0, -0.06, 0, 4.54, 4.64, 0.12, 72);
+  dais.cyl(FLOOR, 0, 0.004, 0, 3.64, 3.64, 0.01, 72);
+  for (const r of [0.49, 2.88, 3.55, 4.44]) dais.ring(GOLD, 0, 0.015, 0, r, 0.031, HALF);
   for (const r of [0.62, 3.43, 4.32]) inlay.ring(IVORY, 0, 0.026, 0, r, 0.027, HALF);
   inlay.ring(IVORY, 0, -0.23, 0, 4.72, 0.041, HALF);
   for (let i = 0; i < 48; i++) {
     const a = i*TAU/48, s = Math.sin(a), c = Math.cos(a);
     const point = (r, side = 0) => [s*r+c*side, 0.025, c*r-s*side];
-    stone.box(i%3 ? GOLD : base, s*4, 0.016, c*4, 0.046, 0.02, i%3 ? 0.26 : 0.78, 0, a);
+    dais.box(i%3 ? GOLD : BASE, s*4, 0.016, c*4, 0.046, 0.02, i%3 ? 0.26 : 0.78, 0, a);
     if (i%3 === 0) {
       inlay.rod(IVORY, point(3.04,-0.11), point(3.29), 0.026);
       inlay.rod(IVORY, point(3.29), point(3.04,0.11), 0.026);
@@ -232,13 +408,15 @@ function buildVault(scene) {
     }
     if (i%6) continue;
     const tip = point(i%12 ? 1.9 : 2.78);
-    stone.face(GOLD, point(0.58), point(0.61,-0.24), tip);
-    stone.face(0xffde91, point(0.58), point(0.61,0.24), tip);
+    dais.face(GOLD, point(0.58), point(0.61,-0.24), tip);
+    dais.face(0xffde91, point(0.58), point(0.61,0.24), tip);
     inlay.gem(IVORY, s*3.94, 0.045, c*3.94, 0.12, 0.05, 0.12);
   }
-  stone.build(scene);
-  const runes = inlay.build(scene, true).material;
-  return { runes, torches, mist, water: tidewater(scene) };
+  stone.build(scene, look, { cell: 0.17, depth: 0.7, min: 0.42, floorY: -0.5, height: 2.6, radialWeight: 0 });
+  dais.build(scene, look, { cell: 0, min: 0.5, height: 0.62, radialWeight: 0 }).castShadow = false; // the floor only receives
+  seatShadow(scene, look, 0, WET-0.01, 0, 7.6, 0.75);
+  const runes = inlay.build(scene).material;
+  return { runes, torches, mist, star, beams: moonbeams(scene, look, now), kelp: kelpRing(scene, now), ...tidewater(scene, now) };
 }
 
 // Local +Z is the face. Both crews share the same curved, bevelled cutlass.
@@ -265,12 +443,12 @@ function lantern(b, lit, x, y, z, r) {
   }
 }
 
-function navigator(root) {
+function navigator(root, look) {
   const b = new Carving(), lit = new Carving(), skin = 0xdd9364, coat = 0x245989;
   for (const s of SIDES) {
     const x = s*0.235, z = s*0.14;
     b.rod(NAVY, [s*0.14,1.02,0], [x,0.34,z], 0.18, 0.115);
-    b.cyl(OAK, x, 0.31, z, 0.148, 0.122, 0.42);
+    b.cyl(LEATHER, x, 0.31, z, 0.148, 0.122, 0.42);
     b.cyl(GOLD, x, 0.5, z, 0.16, 0.16, 0.055);
     b.ball(INK, x, 0.15, z+0.07, 0.159, 0.133, 0.24);
     b.face(coat, [s*0.04,1.18,0.17], [s*0.33,1.16,0.12], [s*0.6,0.53,-0.28], [s*0.28,0.42,-0.51]);
@@ -302,9 +480,8 @@ function navigator(root) {
   b.gem(GOLD, 0, 2.45, 0.435, 0.096, 0.136, 0.05);
   b.rod(OAK, [-0.63,0.17,0.26], [-0.63,1.85,0.26], 0.037);
   lantern(b, lit, -0.63, 1.97, 0.26, 0.155);
-  glow(root, -0.63, 1.97, 0.45, 1.33, 1.5, 0xffb339, 0.57);
-  lit.build(root, true);
-  return b.build(root).material;
+  lit.build(root);
+  return { skins: skinsOf(b.build(root, look, { height: 1.7 })), lamp: halo(root, look, -0.63, 1.97, 0.26, 0xffb443, 2.1, 0.9) };
 }
 
 function buccaneer(b, lit, id) {
@@ -323,7 +500,7 @@ function buccaneer(b, lit, id) {
     const hand = [s*0.68,1.16,0.43];
     b.rod(NAVY, [s*0.19,1,0], [s*0.259,0.45,s*0.12], 0.184, 0.115);
     b.cyl(INK, s*0.259, 0.319, s*0.12, 0.163, 0.128, 0.48);
-    b.ball(OAK, s*0.259, 0.14, s*0.12+0.07, 0.18, 0.118, 0.26);
+    b.ball(LEATHER, s*0.259, 0.14, s*0.12+0.07, 0.18, 0.118, 0.26);
     b.rod(coat, [s*0.37,1.64,0], [s*0.63,1.29,0.04], 0.198, 0.14);
     b.rod(IVORY, [s*0.63,1.29,0.04], hand, 0.088);
     b.ball(IVORY, ...hand, 0.12);
@@ -367,7 +544,7 @@ function spellRings(root, radius, y, armor) {
       b.gem(i ? GOLD : CYAN, r*Math.cos(a), r*Math.sin(a), 0, 0.069, armor ? 0.186 : 0.088, 0.06, a);
       if (armor) b.ring(k%2 ? 0x78619f : 0x444889, 0, 0, 0, r, 0.078, 0, 0, a+0.07, 0.49);
     }
-    rings.push(b.build(pivot, true));
+    rings.push(b.build(pivot));
   }
   return rings;
 }
@@ -438,10 +615,9 @@ const ease = u => 1-(1-u)*(1-u)*(1-u);
 
 // Limbs that bend are instances of one joint: a whole kraken costs two draw calls.
 function limb(s, geo, count, paint) {
-  const mat = new T.MeshLambertMaterial({ flatShading: true });
-  const joints = new T.InstancedMesh(geo, mat, count);
+  const mat = s.look.skin('plain'), joints = new T.InstancedMesh(bakeVertexAO(geo, { min: 0.42, radialWeight: 0 }), mat, count); // dark where one joint slips into the next
   joints.instanceMatrix.setUsage(T.DynamicDrawUsage);
-  joints.frustumCulled = false;
+  joints.frustumCulled = false; joints.castShadow = joints.receiveShadow = true;
   for (let i = 0; i < count; i++) joints.setColorAt(i, TINT.set(paint(i)));
   s.body.add(joints); s.skins.push(mat);
   return joints;
@@ -540,7 +716,8 @@ function trenchSerpent(b, lit, s) {
       h.face(i%2 ? 0xff9a5c : 0xff6a7d, a, c, d); h.rod(GOLD, a, c, 0.025, 0.01, 5);
     }
   }
-  s.skins.push(h.build(head).material); glare.build(head, true);
+  s.skins.push(...skinsOf(h.build(head, s.look, { min: 0.8 }))); glare.build(head);
+  s.halos.push(halo(head, s.look, 0, 0.16, 0.42, 0xffd23c, 1.5, 0.6));
   s.ticks.push(t => {
     let ax = 0, ay = 0, az = 0;
     for (let i = 0; i <= n; i++) {
@@ -595,7 +772,7 @@ function leviathanLord(b, lit, s) {
       const next = tips[i+1]; if (next) w.face(i%2 ? 0xc2314a : 0x9d2147, i < 3 ? elbow : root, tip, [(tip[0]+next[0])/2*0.9,(tip[1]+next[1])/2+0.06,(tip[2]+next[2])/2], next);
     });
     w.face(0x9d2147, root, elbow, tips[3]);
-    s.skins.push(w.build(wing).material);
+    s.skins.push(...skinsOf(w.build(wing, s.look, { cell: 0, min: 0.72 })));
     s.ticks.push(t => { wing.rotation.y = x*(0.12+0.13*Math.sin(1.5*t)); wing.rotation.z = x*0.07*Math.sin(1.5*t+0.7); });
   }
   // The sceptre is a vault key as tall as its keeper.
@@ -626,7 +803,7 @@ function relicsOf(id, s) {
     // Torn lines of text circle the hood.
     const ring = group(s.body, 0, 1.36, 0), torn = new Carving();
     for (let i = 0; i < 9; i++) { const a = i*TAU/9; torn.box(i%3 ? 0xffd98c : CYAN, 1.12*Math.sin(a), 0.2*Math.sin(3*a), 1.12*Math.cos(a), 0.2+0.09*(i%3), 0.055, 0.02, 0, a, 0.2*Math.sin(5*a)); }
-    torn.build(ring, true);
+    torn.build(ring);
     s.ticks.push(t => { ring.rotation.y = 0.75*t; pivot.rotation.z = 0.05*Math.sin(1.6*t); });
   } else {
     for (const x of SIDES) {
@@ -638,8 +815,8 @@ function relicsOf(id, s) {
     for (let i = 0; i < 5; i++) b.gem(i%2 ? 0xff8f84 : 0xffc2a4, (i-2)*0.17, 2.72-Math.abs(i-2)*0.09, 0.27, 0.075, 0.2, 0.07, (2-i)*0.24);
     s.ticks.push(t => { pivot.position.y = 0.04*Math.sin(2.1*t+1); });
   }
-  if (b.index.length) s.skins.push(b.build(pivot).material);
-  if (lit.index.length) lit.build(pivot, true);
+  if (!b.empty) s.skins.push(...skinsOf(b.build(pivot, s.look, { cell: 0.07, min: 0.8 })));
+  if (!lit.empty) lit.build(pivot);
 }
 
 function treasureChest(b, lit, s) {
@@ -657,8 +834,8 @@ function treasureChest(b, lit, s) {
   const hinge = group(s.body, 0, 0.98, -0.5), lid = new Carving();
   lid.cyl(OAK, 0, 0.02, 0.5, 0.51, 0.51, 1.6, 14, 0, 0, HALF);
   for (const x of [-0.66,0,0.66]) lid.cyl(GOLD, x, 0.02, 0.5, 0.545, 0.545, 0.15, 14, 0, 0, HALF);
-  s.skins.push(lid.build(hinge).material);
-  glow(s.root, 0, 1.55, 0.1, 3.6, 3.4, 0xffc94d, 0.62); glow(s.root, 0, 0.05, 0.2, 5, 4, 0xffb13d, 0.4, true);
+  s.skins.push(...skinsOf(lid.build(hinge, s.look, { min: 0.62 })));
+  s.halos.push(halo(s.root, s.look, 0, 1.4, 0.1, 0xffc244, 4.4, 0.85)); glow(s.root, 0, 0.06, 0.2, 5, 4, 0xffb13d, 0.4, true);
   s.ticks.push(t => { hinge.rotation.x = -1.16+0.03*Math.sin(1.3*t); });
 }
 
@@ -673,8 +850,8 @@ function campfireRest(b, lit, s) {
   b.cyl(OAK, 1.5, 0.24, 0.24, 0.24, 0.27, 1.5, 9, HALF, 0, 0.3); b.cyl(0xd3a26c, 1.74, 0.24, 0.98, 0.2, 0.2, 0.03, 9, HALF, 0, 0.3);
   b.box(RED, -1.42, 0.09, -0.35, 0.72, 0.13, 1.5, 0, 0.3); b.cyl(IVORY, -1.65, 0.24, -1.02, 0.17, 0.17, 0.74, 9, 0, 0.3, HALF);
   b.rod(OAK, [1.42,0,-0.86], [1.42,1.72,-0.86], 0.05); b.rod(OAK, [1.42,1.66,-0.86], [1.02,1.66,-0.76], 0.035); lantern(b, lit, 1.03, 1.38, -0.76, 0.14);
-  s.flames.push(flame(s.body, 0, 0.18, 0, 1.75));
-  glow(s.root, 0, 0.05, 0.3, 6.6, 5.4, 0xff7a26, 0.74, true); glow(s.root, 0, 1.2, 0.2, 5.2, 4.6, 0xff8b33, 0.4);
+  s.flames.push(flame(s.body, s.look, 0, 0.18, 0, 1.75, [glow(s.root, 0, 0.06, 0.3, 6.6, 5.4, 0xff7a26, 0.74, true), glow(s.root, 0, 1.2, 0.2, 5.2, 4.6, 0xff8b33, 0.3)]));
+  s.halos.push(halo(s.body, s.look, 1.03, 1.38, -0.76, 0xffb443, 1.5, 0.75, 2));
 }
 
 function merchantStall(b, lit, s) {
@@ -682,7 +859,7 @@ function merchantStall(b, lit, s) {
   b.box(OAK, 0, 0.5, 0.42, 2.5, 0.86, 0.74); b.box(0xa85a35, 0, 0.98, 0.42, 2.72, 0.12, 0.92); b.box(GOLD, 0, 0.9, 0.86, 2.74, 0.05, 0.05);
   for (let i = -2; i <= 2; i++) b.box(i%2 ? 0x5f2b1c : BRONZE, i*0.5, 0.5, 0.81, 0.42, 0.7, 0.03);
   b.gem(GOLD, 0, 0.52, 0.84, 0.17, 0.22, 0.05);
-  for (const x of SIDES) { for (const z of [0.72,-0.62]) b.rod(OAK, [x*1.26,0,z], [x*1.26,z > 0 ? 2.42 : 2.86,z], 0.06); b.ball(GOLD, x*1.26, 2.5, 0.78, 0.08); lantern(b, lit, x*1.12, 2.06, 0.92, 0.135); b.rod(BRONZE, [x*1.12,2.44,0.92], [x*1.12,2.26,0.92], 0.015); }
+  for (const x of SIDES) { for (const z of [0.72,-0.62]) b.rod(OAK, [x*1.26,0,z], [x*1.26,z > 0 ? 2.42 : 2.86,z], 0.06); b.ball(GOLD, x*1.26, 2.5, 0.78, 0.08); lantern(b, lit, x*1.12, 2.06, 0.92, 0.135); s.halos.push(halo(s.body, s.look, x*1.12, 2.06, 0.92, 0xffb443, 1.8, 0.8, x)); b.rod(BRONZE, [x*1.12,2.44,0.92], [x*1.12,2.26,0.92], 0.015); }
   // The awning: seven stripes with a scalloped hem.
   for (let i = 0; i < 7; i++) {
     const l = -1.5+i*3/7, r = l+3/7, m = (l+r)/2, c = i%2 ? IVORY : RED;
@@ -697,19 +874,31 @@ function merchantStall(b, lit, s) {
   b.rod(GOLD, [0.02,1.04,0.64], [0.02,1.56,0.64], 0.03); b.cyl(GOLD, 0.02, 1.06, 0.64, 0.1, 0.16, 0.05); b.rod(GOLD, [-0.24,1.5,0.64], [0.28,1.56,0.64], 0.02);
   for (const [x,y] of [[-0.24,1.27],[0.28,1.33]]) { b.cyl(LIGHT, x, y, 0.64, 0.12, 0.05, 0.05, 10); b.rod(BRONZE, [x,y,0.64], [x,y+0.23,0.64], 0.009); }
   b.cyl(BRONZE, 0.86, 1.08, 0.5, 0.06, 0.14, 0.08); b.ball(0x2f78b0, 0.86, 1.3, 0.5, 0.18); b.ring(GOLD, 0.86, 1.3, 0.5, 0.215, 0.018, 0, 0.5, 0.35); b.gem(0x5fcf80, 0.9, 1.35, 0.6, 0.1, 0.09, 0.09);
-  glow(s.root, 0, 1.75, 0.9, 5, 3.8, 0xffb84a, 0.34); glow(s.root, 0, 0.05, 0.9, 5, 3.6, 0xffa03a, 0.38, true);
+  glow(s.root, 0, 1.75, 0.9, 5, 3.8, 0xffb84a, 0.34); glow(s.root, 0, 0.06, 0.9, 5, 3.6, 0xffa03a, 0.38, true);
 }
 
 const SPIRITS = ['siren', 'phantom', 'wraith'], CREWS = ['reaver', 'corsair', 'mist_admiral'], GIANTS = ['mimic', 'golem', 'warden_elite'];
 const PLACES = { treasure: treasureChest, campfire: campfireRest, merchant: merchantStall };
 
 // Whoever or whatever stands on the right. `root` keeps its place, `body` breathes, lunges and is thrown back.
-function buildSubject(parent, roomType, id, boss) {
+// `at` [x, y, z, size, power] lists what glows on it: a core, a pair of eyes, a charged gem.
+const EMBERS = {
+  siren: [[0, 1.64, 0.55, 1.5, 0.7], [0, 2.29, 0.5, 1.1, 0.5]], phantom: [[0, 1.64, 0.55, 1.3, 0.6], [0, 2.29, 0.5, 1.2, 0.6]], wraith: [[0, 1.64, 0.55, 1.5, 0.7], [0, 2.29, 0.5, 1.1, 0.5]],
+  mimic: [[0, 1.62, 0.66, 1.9, 0.8], [0, 2.79, 0.46, 1.3, 0.5]], golem: [[0, 1.62, 0.66, 1.9, 0.8], [0, 2.53, 0.46, 1.2, 0.5]], warden_elite: [[0, 1.62, 0.66, 2, 0.85, 0xff6f92], [0, 2.53, 0.46, 1.2, 0.55, 0xff6f92]],
+  reaver: [[0, 1.68, 0.5, 0.9, 0.6, 0xffa42c], [-0.17, 2.14, 0.4, 0.8, 0.65, 0xffa42c]], corsair: [[0, 1.68, 0.5, 0.9, 0.6], [0, 2.14, 0.4, 1.2, 0.6]],
+  mist_admiral: [[0, 1.68, 0.5, 1.1, 0.7], [0, 2.14, 0.4, 1.3, 0.65], [0.91, 1.32, 1, 1.2, 0.75], [-0.91, 1.32, 1, 1.2, 0.75]],
+  reef_kraken: [[0, 2.36, 0.85, 1.3, 0.7], [0.42, 1.94, 0.86, 1.3, 0.7, 0xffc93c], [-0.42, 1.94, 0.86, 1.3, 0.7, 0xffc93c]],
+  leviathan_lord: [[0, 2.06, 0.8, 2.1, 0.85, 0xffc93c], [-1.24, 3.3, 0.72, 1.5, 0.75], [0, 3.06, 0.5, 1.4, 0.55, 0xffd23c]],
+};
+// Radius and darkness of the seat, by what stands on it. Everybody else takes 1.35.
+const SEATS = { mimic: 1.75, golem: 1.75, warden_elite: 1.75, serpent: 2.35, reef_kraken: 3, mist_admiral: 2, leviathan_lord: 2.7, treasure: 2, campfire: 1.9, merchant: 2.4 };
+
+function buildSubject(parent, look, roomType, id, boss) {
   const root = group(parent, 0, 0, 0), body = group(root, 0, 0, 0), b = new Carving(), lit = new Carving();
-  const place = PLACES[roomType], s = { root, body, skins: [], flames: [], ticks: [], rings: [], aura: null, foe: !place, boss, grow: 1, float: 0, aim: 1.6 };
+  const place = PLACES[roomType], s = { root, body, look, skins: [], flames: [], ticks: [], rings: [], halos: [], aura: null, seat: null, foe: !place, boss, grow: 1, float: 0, aim: 1.6 };
+  s.seat = seatShadow(root, look, 0, 0.056, 0, SEATS[id] || (boss ? 2.4 : 1.35), 0.82, 0.86); // above the brass rings of the floor
   if (place) place(b, lit, s);
   else {
-    glow(root, 0, 0.032, 0, boss ? 4.6 : 3, boss ? 3.9 : 2.5, INK, 1.25, true);
     if (SPIRITS.includes(id)) { s.float = 0.16; spectre(b, lit, id); relicsOf(id, s); }
     else if (GIANTS.includes(id)) colossus(b, lit, id);
     else if (id === 'serpent') trenchSerpent(b, lit, s);
@@ -722,8 +911,9 @@ function buildSubject(parent, roomType, id, boss) {
       s.aura = glow(root, 0, 1.9, -1.15, 7.4, 6.6, 0xb14dff, 0);
     }
   }
-  if (b.index.length) s.skins.push(b.build(body).material);
-  if (lit.index.length) lit.build(body, true);
+  if (!b.empty) s.skins.push(...skinsOf(b.build(body, look, { height: place ? 1.2 : 1.9 })));
+  if (!lit.empty) lit.build(body);
+  if (!place) (EMBERS[id] || (id === 'serpent' ? [] : EMBERS.reaver)).forEach(([x, y, z, size, power, color = 0x4fe8ff], i) => s.halos.push(halo(body, look, x, y, z, color, size, power, 1.7*i)));
   return s;
 }
 
@@ -852,7 +1042,7 @@ function shieldDome(scene) {
   const dome = mesh(root, new T.SphereGeometry(1, 40, 26), mat, 0, 1.24, 0); dome.scale.setScalar(1.5); dome.renderOrder = 4;
   const crown = group(root, 0, 0.07, 0); b.ring(GOLD, 0, 0, 0, 1.4, 0.032, HALF); b.ring(CYAN, 0, 0, 0, 1.28, 0.016, HALF);
   for (let i = 0; i < 8; i++) { const a = i*PI/4; b.gem(i%2 ? GOLD : CYAN, 1.4*Math.sin(a), 0.03, 1.4*Math.cos(a), 0.075, 0.15, 0.075); }
-  b.build(crown, true); root.visible = false;
+  b.build(crown); root.visible = false;
   return { root, crown, uniforms: mat.uniforms };
 }
 
@@ -900,7 +1090,7 @@ function stormBolt(scene) {
     if (Math.random() < 0.45) b.rod(0xc9a0ff, [nx,ny,0], [nx+between(-1.3, 1.3),ny-between(0.5, 1.1),0], 0.035, 0.004, 4);
     x = nx; y = ny;
   }
-  const bolt = b.build(scene, true), m = bolt.material;
+  const bolt = b.build(scene), m = bolt.material;
   m.transparent = true; m.blending = T.AdditiveBlending; m.depthWrite = false; m.fog = false; bolt.position.z = -4.3; bolt.visible = false;
   return bolt;
 }
@@ -913,23 +1103,30 @@ const reach = t => (t < 0 || t >= RISE+HOME ? 0 : t < RISE ? 1-(1-t/RISE)**2 : 0
 // A barrage strikes again before the last lunge is home, so the next one starts from where the body is now.
 const again = t => RISE*(1-Math.sqrt(1-reach(t)));
 
+const KEY = 5, HEMI = 1.55, BACKLIGHT = 2.6; // the filmic curve swallows about a third of the old light
+
 /** The 3D chamber behind the dungeon. dungeon.js owns the clock and calls update(dt) once a frame. */
 export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.outputColorSpace = T.SRGBColorSpace; renderer.toneMapping = T.NoToneMapping;
+  applyFilmicRenderer(T, renderer, { exposure: 1.12, shadows: true });
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(36, 1, 0.1, 120), still = !!reducedMotion;
 
   // The biome: the scene holds these very colours, so blending them repaints everything at once.
   const now = {}, goal = {}, TONES = Object.keys(STORM);
   for (const k of TONES) { now[k] = new T.Color(ACTS[0][k]); goal[k] = new T.Color(ACTS[0][k]); }
-  const vault = buildVault(scene), dust = motes(scene), bolt = stormBolt(scene);
+  now.kelp = new T.Color(); now.glint = new T.Color(); now.moon = new T.Color(); // mixed from the others in paint()
+  const look = createLook(now.rim), vault = buildVault(scene, look, now), dust = motes(scene), bolt = stormBolt(scene);
+  const moths = createFireflyField(T, { count: 56, bounds: [13, 4.4, 9], center: [0, 2.2, -2.2], color: 0xffbe4d, altColor: ACTS[0].moth, size: 7 }); scene.add(moths.points);
   scene.background = now.fog; scene.fog = new T.Fog(0, 10, 32); scene.fog.color = now.fog;
-  vault.water.deep.value = now.deep; vault.water.tide.value = now.tide; vault.runes.color = now.rune; vault.mist.tint.value = now.rim; dust.tint.value = now.rune;
-  const hemi = new T.HemisphereLight(0xffffff, 0x1b2740, 1.75), key = new T.DirectionalLight(0xffdfb0, 2.5), rim = new T.DirectionalLight(0xffffff, 2.2), torch = new T.DirectionalLight(0xff8a3c, 0.9);
-  key.position.set(-3.5, 7, 8); rim.position.set(3, 5, -7); torch.position.set(-6, 2.5, -3); rim.color = now.rim; scene.add(hemi, key, rim, torch);
+  vault.runes.color = now.rune; dust.tint.value = now.rune;
+  const hemi = new T.HemisphereLight(0xffffff, 0x1b2740, HEMI), key = new T.DirectionalLight(0xffdfb0, KEY), rim = new T.DirectionalLight(0xffffff, BACKLIGHT), torch = new T.DirectionalLight(0xff8a3c, 1.3);
+  key.position.set(-5.4, 8.6, 6.2); rim.position.set(3, 5, -7); torch.position.set(-6, 2.5, -3); rim.color = now.rim; scene.add(hemi, key, rim, torch);
+  // The key light throws the only real shadows. Its frame holds the dais and the tallest boss and nothing else, so 1024 texels are about 1 cm each.
+  key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.0006; key.shadow.normalBias = 0.035; key.shadow.radius = 2.6;
+  Object.assign(key.shadow.camera, { left: -5.4, right: 5.4, bottom: -4.6, top: 5.6, near: 2, far: 24 }); key.shadow.camera.updateProjectionMatrix();
 
-  const heroRoot = group(scene, HERO, 0, FRONT), heroBody = group(heroRoot, 0, 0, 0), heroSkin = navigator(heroBody);
-  glow(heroRoot, 0, 0.032, 0, 2.3, 2, INK, 1.2, true); heroRoot.rotation.y = 0.92;
+  const heroRoot = group(scene, HERO, 0, FRONT), heroBody = group(heroRoot, 0, 0, 0), hero = navigator(heroBody, look);
+  seatShadow(heroRoot, look, 0, 0.056, 0, 1.2, 0.82, 0.86); heroRoot.rotation.y = 0.92;
   const ward = shieldDome(scene), veil = lensVeil(scene), sparks = sparkPool(scene, 280), shards = shardPool(scene, 130), arc = crescent();
   const blades = Array.from({ length: 6 }, () => {
     const mat = additive(0xffffff); mat.vertexColors = true; mat.side = T.DoubleSide;
@@ -943,9 +1140,12 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
 
   let subject = null, wide = 640, high = 400, home = ACTS[0], gone = true, dead = false, clock = 0, pulse = 0, fresh = true, enter = 1;
   let heroX = HERO, foeX = FOE, storm = 0, stormGoal = 0, guard = 0, guardGoal = 0, flare = 0, hit = 0, hurt = 0, shake = 0, veilPower = 0, boltLeft = 0;
-  let heroStroke = -1, foeStroke = -1, fall = -1, eyeX = 0, eyeY = 2.6, eyeZ = 11, lookY = 0.9;
+  let heroStroke = -1, foeStroke = -1, fall = -1, eyeX = 0, eyeY = 2.6, eyeZ = 11, lookY = 0.9, closer = 0;
+  const rig = createDampedCameraRig(camera, { stiffness: 4.2, swayX: 0.12, swayY: 0.055, swaySpeed: 0.42, reducedMotion: still }), eye = new T.Vector3(), focus = new T.Vector3();
   const heroPush = spring(), foePush = spring(), heroAt = new T.Vector3(), foeAt = new T.Vector3(), cues = [];
   const cue = (seconds, run) => { cues.push({ left: seconds, run }); };
+  // Bodies lean into a blow and the camera takes it: a push that springs back by itself, plus a short rumble for the heavy ones.
+  const jolt = (dx, dy, dz, rumble = 0) => { rig.impulse(dx, dy, dz); if (!still) shake = Math.max(shake, rumble); };
   const flash = (color, power, edge) => { veil.uniforms.tint.value.copy(color); veil.uniforms.edge.value = edge; veilPower = power; };
 
   function aim() { // where blows land; both move with the layout and with the size of the enemy
@@ -972,7 +1172,7 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     if (!subject || gone) return;
     aim(); hit = Math.min(1, 0.55+0.45*power);
     if (still) return;
-    foePush.v += 3.4+3.6*power; shake = Math.max(shake, 0.2+0.4*power);
+    foePush.v += 3.4+3.6*power; jolt(0.05+0.11*power, -0.02-0.04*power, -0.1-0.22*power, 0.12+0.36*power);
     burst(foeAt, Math.round(20+34*power), HOT.gold, power > 0.8 ? HOT.light : HOT.cyan, 3.6+2.6*power, 0.2+0.09*power);
     wave(foeAt.x, foeAt.y, foeAt.z+0.9, power > 0.6 ? HOT.light : HOT.gold, 1.1+0.9*power, 0.34+0.12*power, false);
   }
@@ -984,8 +1184,12 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
   function paint(share) {
     for (const k of TONES) now[k].lerp(goal[k], share);
     storm += (stormGoal-storm)*share;
+    now.kelp.copy(now.tide).lerp(now.moth, 0.3).multiplyScalar(0.55); now.glint.copy(now.rune).multiplyScalar(0.05+0.06*storm); now.moon.copy(now.beam).multiplyScalar(0.3);
     hemi.color.setRGB(1, 1, 1).lerp(now.rim, 0.4); hemi.groundColor.copy(now.deep).lerp(now.tide, 0.25);
-    hemi.intensity = 1.75-0.35*storm; key.intensity = 2.5-0.95*storm; rim.intensity = 2.2+2*storm;
+    hemi.intensity = HEMI-0.35*storm; key.intensity = KEY-1.3*storm; rim.intensity = BACKLIGHT+2*storm;
+    // A fury stirs the tide, dims its sky and fills the beams.
+    const sea = vault.water; sea.uWaveAmp.value = 0.02+0.018*storm; sea.uNight.value = 0.74+0.06*storm; sea.uFoam.value = 0.08+0.14*storm; vault.lap.power.value = 0.55+0.2*storm;
+    moths.setColors(storm > 0.02 ? HOT.gold : undefined, now.moth);
   }
   function frame(w, h) {
     // On a tall phone the two stand closer together, and the camera steps back until both fit.
@@ -995,6 +1199,11 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     eyeZ = Math.max(10.4, (2.24*close+1.2)/(lens*aspect)+0.5); eyeY = 1.7+0.09*eyeZ; eyeX = aspect > 1.25 ? 0.52 : 0;
     lookY = 1.42-(aspect < 1 ? 0.055 : 0.17)*eyeZ*lens; camera.aspect = aspect; camera.updateProjectionMatrix();
     scene.fog.near = eyeZ+1; scene.fog.far = eyeZ+25;
+    closer = still ? 0 : aspect < 1 ? 0.22 : 0.55; // how far a boss in fury pulls the camera in; a phone has no width to give away
+    track();
+  }
+  function track() { // in fury the camera comes closer and looks up a little, so that horns stay under the strip at the top
+    const near = closer*storm; rig.setTarget(eye.set(eyeX, eyeY+0.1*near, eyeZ-near), focus.set(eyeX+0.12*near, lookY+0.42*near, 0));
   }
 
   function pose(dt) {
@@ -1002,7 +1211,8 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     heroRoot.position.set(heroX+(foeX-heroX)*0.2*swing-0.32*heroPush.x, 0, FRONT-0.28*swing);
     heroRoot.rotation.y = 0.92+0.16*swing; heroBody.rotation.set(0.2*swing-0.2*heroPush.x, 0, 0);
     const breath = Math.sin(1.9*clock); heroBody.scale.set(1-0.006*breath, 1+0.012*breath, 1-0.006*breath);
-    heroSkin.emissive.setRGB(0.85*hurt, 0.1*hurt, 0.12*hurt);
+    for (const skin of hero.skins) skin.emissive.setRGB(0.85*hurt, 0.1*hurt, 0.12*hurt);
+    breathe(hero.lamp, clock, 1+0.06*Math.sin(11.3*clock));
     if (!s) return;
     const rage = 1+0.55*storm; pulse += still ? 0 : dt*rage;
     const grown = still ? 1 : ease(enter), size = s.grow*(s.boss && wide < high ? 0.8 : 1)*(1+0.05*storm)*(0.82+0.18*grown);
@@ -1016,6 +1226,8 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     for (const tick of s.ticks) tick(pulse);
     for (let i = 0; i < s.rings.length; i++) s.rings[i].rotation.z = (i ? -0.62 : 0.5)*pulse;
     for (const f of s.flames) flicker(f, clock);
+    for (const h of s.halos) breathe(h, pulse, (1+0.45*storm+0.5*hit)*(s.foe && fall >= 0 ? 1.6 : 1));
+    if (s.float > 0) s.seat.material.opacity = 0.62-0.9*(s.body.position.y-s.float); // a spirit that rises leaves a paler shadow
     if (s.aura) s.aura.strength.value = storm*(0.62+0.2*Math.sin(3.1*clock));
     const glare = hit*hit, end = fall >= 0 ? clamp(fall/0.13) : 0, fury = storm*(0.035+0.025*Math.sin(3.1*clock));
     for (const skin of s.skins) skin.emissive.setRGB(0.66*glare+end+fury, 0.52*glare+0.72*end, 0.3*glare+0.3*end+1.3*fury);
@@ -1044,7 +1256,8 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
   const api = {
     resize(w, h, dpr = 1) {
       if (dead) return;
-      renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); wide = w; high = h; frame(w, h);
+      renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); wide = w; high = h; frame(w, h); rig.snap(); // a new shape of screen is not a camera move
+      moths.points.material.uniforms.uPixelRatio.value = dpr;
       sparks.lens.value = dust.lens.value = h*dpr/(2*Math.tan(camera.fov*PI/360)); aim();
     },
     setRoom({ act = 1, roomType = 'combat', enemyId = 'reaver', isBoss = false, phase = 1 } = {}) {
@@ -1053,11 +1266,11 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       rest();
       if (!subject || gone || subject.name !== name) {
         if (subject) release(subject.root);
-        subject = buildSubject(scene, roomType, id, boss); subject.name = name; subject.root.rotation.y = place ? -0.34 : -0.66; enter = still || fresh ? 1 : 0;
+        subject = buildSubject(scene, look, roomType, id, boss); subject.name = name; subject.root.rotation.y = place ? -0.34 : -0.66; enter = still || fresh ? 1 : 0;
       }
       gone = false; home = ACTS[act-1] || ACTS[0]; stormGoal = boss && phase > 1 ? 1 : 0; tone(stormGoal ? STORM : home);
       if (fresh || still) paint(1);
-      fresh = false; frame(wide, high); aim(); pose(0); renderer.compile(scene, camera);
+      frame(wide, high); if (fresh || still) rig.snap(); fresh = false; aim(); pose(0); renderer.compile(scene, camera);
     },
     playerAttack({ kind = 'strike', crit = false } = {}) {
       if (dead || !subject || gone || !subject.foe) return;
@@ -1085,10 +1298,10 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       if (!blocked) { const from = SIZE.copy(at); from.x += 1.1; from.y += 0.25; for (let i = 0; i < (power > 0.6 ? 3 : 2); i++) cut(from, at, { wait: 0.05+0.025*i, span: 0.1, size: 0.95+0.5*power-0.14*i, roll: 0.5-0.42*i, color: storm > 0.5 ? HOT.violet : HOT.red, flip: -1 }); }
       cue(RISE, () => {
         aim();
-        if (blocked) { flare = still ? 0.3 : 1; shake = Math.max(shake, still ? 0 : 0.16+0.14*power); burst(heroAt, 26, HOT.cyan, HOT.gold, 3.4, 0.19, 0.6, 0.9); if (!still) wave(heroX+0.95, 1.4, FRONT+0.8, HOT.cyan, 1.1, 0.34, false); return; }
+        if (blocked) { flare = still ? 0.3 : 1; jolt(-0.06-0.06*power, 0.02, 0.08+0.08*power, 0.1+0.12*power); burst(heroAt, 26, HOT.cyan, HOT.gold, 3.4, 0.19, 0.6, 0.9); if (!still) wave(heroX+0.95, 1.4, FRONT+0.8, HOT.cyan, 1.1, 0.34, false); return; }
         hurt = still ? 0.45 : 1; flash(HOT.red, (still ? 0.16 : 0.26)+0.26*power, 1); if (guard > 0.4) flare = 0.8;
         if (still) return;
-        shake = Math.max(shake, 0.34+0.62*power); heroPush.v += 4+4*power; burst(heroAt, Math.round(16+26*power), HOT.red, HOT.ember, 3.4+2*power, 0.2);
+        jolt(-0.1-0.16*power, 0.03+0.05*power, 0.14+0.24*power, 0.24+0.5*power); heroPush.v += 4+4*power; burst(heroAt, Math.round(16+26*power), HOT.red, HOT.ember, 3.4+2*power, 0.2);
       });
     },
     setBossPhase(phase = 2) {
@@ -1097,9 +1310,9 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       if (stormGoal || gone) return;
       stormGoal = 1; tone(STORM); if (still) return;
       // One strike with one echo: dramatic, and still far below the rate at which flashing is unsafe.
-      aim(); bolt.position.x = foeX-0.5; boltLeft = 0.34; flash(HOT.violet, 0.4, 0.35); shake = 1; hit = 1;
+      aim(); bolt.position.x = foeX-0.5; boltLeft = 0.34; flash(HOT.violet, 0.4, 0.35); jolt(0.12, 0.1, 0.42, 0.85); hit = 1;
       wave(foeX, 0.08, BACK, HOT.violet, 4.6, 0.95, true); wave(foeAt.x, foeAt.y, foeAt.z+0.9, HOT.gold, 2.5, 0.7, false); burst(foeAt, 70, HOT.violet, HOT.gold, 5.4, 0.27, 1.2);
-      cue(0.4, () => { bolt.position.x = foeX+0.9; boltLeft = 0.2; flash(HOT.violet, 0.2, 0.5); shake = Math.max(shake, 0.5); });
+      cue(0.4, () => { bolt.position.x = foeX+0.9; boltLeft = 0.2; flash(HOT.violet, 0.2, 0.5); jolt(-0.1, -0.05, 0.12, 0.45); });
     },
     enemyDefeat() {
       if (dead || !subject || gone || fall >= 0 || !subject.foe) return;
@@ -1109,7 +1322,7 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
         aim(); if (!still) shards.shatter(end, foeAt.x, foeAt.y-0.3, foeAt.z);
         end.root.visible = false; gone = true; fall = -1; wave(foeX, 0.08, BACK, HOT.gold, big ? 5.4 : 3.6, big ? 1.15 : 0.85, true);
         if (still) return;
-        wave(foeAt.x, foeAt.y, foeAt.z+0.8, HOT.light, big ? 3 : 2, 0.6, false); flash(HOT.gold, big ? 0.34 : 0.2, 0.6); shake = big ? 1 : 0.5; burst(foeAt, big ? 110 : 60, HOT.gold, HOT.light, big ? 6 : 4.4, 0.26, 2);
+        wave(foeAt.x, foeAt.y, foeAt.z+0.8, HOT.light, big ? 3 : 2, 0.6, false); flash(HOT.gold, big ? 0.34 : 0.2, 0.6); jolt(0, 0.06, big ? 0.4 : 0.22, big ? 0.8 : 0.4); burst(foeAt, big ? 110 : 60, HOT.gold, HOT.light, big ? 6 : 4.4, 0.26, 2);
       });
     },
     update(dt = 0) {
@@ -1124,17 +1337,21 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       guard += (guardGoal-guard)*(1-Math.exp(-(guardGoal ? 13 : 7)*step));
       ward.root.visible = guard > 0.01;
       if (ward.root.visible) { const u = ward.uniforms; u.level.value = guard; u.flare.value = flare; u.time.value = clock; ward.root.position.set(heroX, 0, FRONT); ward.root.scale.setScalar((still ? 1 : 0.72+0.28*guard)*(1+0.05*flare)); ward.crown.rotation.y = 0.6*clock; }
-      vault.water.time.value = dust.time.value = clock; vault.mist.strength.value = 0.38+0.2*storm+0.03*Math.sin(0.7*clock);
+      vault.water.uTime.value = vault.lap.time.value = vault.kelp.uTime.value = dust.time.value = clock; vault.mist.strength.value = 0.38+0.2*storm+0.03*Math.sin(0.7*clock);
+      moths.update(step, clock, still); breathe(vault.star, clock);
+      for (const b of vault.beams) { // clouds pass over the moon, each beam in its own time
+        const veiled = 0.84+0.16*Math.sin(0.37*clock+b.phase); b.u.uTime.value = clock; b.u.uOpacity.value = b.power*veiled*(1+0.2*storm); b.pool.strength.value = 0.2*veiled*(1+0.4*storm);
+      }
       for (let i = 0; i < vault.torches.length; i++) flicker(vault.torches[i], clock+7.3*i);
-      torch.intensity = 0.9+0.12*Math.sin(9*clock)*Math.sin(5.3*clock);
-      const jolt = shake*shake*0.17, drift = still ? 0 : 1;
-      camera.position.set(eyeX+drift*0.1*Math.sin(0.31*clock)+jolt*Math.sin(71*clock), eyeY+drift*0.05*Math.sin(0.43*clock)+jolt*Math.sin(83*clock+1), eyeZ);
-      camera.lookAt(eyeX+0.4*jolt*Math.sin(97*clock), lookY, 0);
+      torch.intensity = 1.3+0.18*Math.sin(9*clock)*Math.sin(5.3*clock);
+      track(); rig.update(step, clock);
+      const rumble = shake*shake*0.1; camera.position.x += rumble*Math.sin(71*clock); camera.position.y += rumble*Math.sin(83*clock+1);
       renderer.render(scene, camera);
     },
     dispose() {
       if (dead) return;
-      dead = true; cues.length = 0; subject = null; release(scene);
+      dead = true; cues.length = 0; subject = null;
+      moths.dispose(); release(scene); look.maps.dispose(); // the maps are shared, so they go once and last
       renderer.dispose(); renderer.forceContextLoss();
     },
   };

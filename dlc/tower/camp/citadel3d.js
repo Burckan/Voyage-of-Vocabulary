@@ -3,6 +3,10 @@
 // and 40 examiner-grade Band 6 -> Band 9 IELTS Cohesion Masterclass upgrade drills.
 import * as T from '../run/three.js';
 import {
+  applyFilmicRenderer, createGothicTextures, createContactShadow, createReflectiveFloorShader,
+  createVolumetricShaft, createBloomHalo, createFireflyField,
+} from '../run/visuals3d.js';
+import {
   SCHOLAR_OUTFITS,
   RELIC_STAVES,
   DEFAULT_SCHOLAR,
@@ -21,6 +25,21 @@ const CAMP_SAVE_KEY = 'ielts_tower_camp_v1';
 const RUN_SAVE_KEY = 'ielts_tower_run_v1';
 const MASTERCLASS_SAVE_KEY = 'ielts_tower_masterclass_v1';
 const EXTRA_STYLE_ID = 'obs3d-extra-css';
+
+const LIGHTING = {
+  twilight: {
+    label: 'Twilight', sky: 0x0c1230, bounce: 0xb7caff, ground: 0x493060, ambient: 1.35,
+    key: 0xffdfaf, strength: 2.45, rim: 0x64d9ff, edge: 2.2, sheen: 0x9486ff, warm: 0xffbf60,
+  },
+  dawn: {
+    label: 'Dawn Gold', sky: 0x352038, bounce: 0xffedd5, ground: 0x703d53, ambient: 1.56,
+    key: 0xffce89, strength: 3.1, rim: 0xff99a6, edge: 1.85, sheen: 0xffab80, warm: 0xffda79,
+  },
+  storm: {
+    label: 'Citadel Storm', sky: 0x080e22, bounce: 0x92acff, ground: 0x312653, ambient: 1.1,
+    key: 0xc2eaff, strength: 2.12, rim: 0xb081ff, edge: 3.35, sheen: 0x47daff, warm: 0xff8556,
+  },
+};
 
 const DEFAULT_CHAPTERS = [
   { id: 1, numeral: 'I', name: 'Foundation Courtyard', sub: 'Band 6.0 · Core Cohesion' },
@@ -49,7 +68,9 @@ function ensureExtraStyles() {
   style.id = EXTRA_STYLE_ID;
   style.textContent = `
     :where(#tower-obs3d .obs3d-panel){display:grid;gap:12px;}
-    :where(#tower-obs3d .obs3d-stage-tag){position:absolute;z-index:2;top:10px;left:12px;padding:4px 11px;border-radius:999px;background:rgba(7,12,32,.78);border:1px solid rgba(255,209,102,.38);color:#ffd166;font-size:12px;font-weight:700;pointer-events:none;}
+    :where(#tower-obs3d .obs3d-stage-tag){position:absolute;z-index:2;top:10px;left:12px;padding:4px 11px;border-radius:999px;background:rgba(7,12,32,.78);border:1px solid rgba(255,209,102,.38);color:#ffd166;font-size:12px;font-weight:700;pointer-events:none;max-width:calc(100% - 140px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    :where(#tower-obs3d .obs3d-lights){width:max-content;}
+    @media(max-width:700px){#tower-obs3d .obs3d-hint{display:none;}}
     :where(#tower-obs3d .obs3d-reset){position:absolute;z-index:2;top:10px;right:12px;padding:4px 11px;border-radius:999px;background:rgba(7,12,32,.8);border:1px solid rgba(76,201,255,.42);color:#9ee7ff;font-size:11.5px;font-weight:700;}
     :where(#tower-obs3d .obs3d-fallback){position:absolute;z-index:3;inset:0;display:grid;place-content:center;gap:6px;padding:20px;text-align:center;background:radial-gradient(circle at 50% 25%,rgba(76,201,255,.16),rgba(7,12,30,.96) 72%);}
     :where(#tower-obs3d .obs3d-fallback strong){color:#ffd166;font-size:16px;}
@@ -87,8 +108,8 @@ function measureObjectBounds(obj, fallback = { minY: 0, maxY: 3, centerY: 1.5, r
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     const corner = new T.Vector3();
     obj.traverse(child => {
-      if (!child.isMesh || !child.geometry) return;
-      const geo = child.geometry;
+      if (!child.isMesh || !child.geometry || child.material?.transparent) return;
+      const geo = child.isInstancedMesh ? child : child.geometry;
       if (!geo.boundingBox) geo.computeBoundingBox();
       const bb = geo.boundingBox;
       if (!bb) return;
@@ -132,76 +153,188 @@ function disposeObjectTree(root) {
   for (const m of mats) { try { m.dispose(); } catch (_) {} }
 }
 
-function buildSculptedPedestal() {
-  const group = new T.Group();
-  const slateDark = new T.MeshLambertMaterial({ color: '#172144' });
-  const slateMid = new T.MeshLambertMaterial({ color: '#243261' });
-  const trimGold = new T.MeshLambertMaterial({ color: '#f3c356', emissive: '#6e4a08', emissiveIntensity: 0.45 });
-  const runeCyan = new T.MeshBasicMaterial({ color: '#4cc9ff', transparent: true, opacity: 0.72 });
-  const runeGold = new T.MeshBasicMaterial({ color: '#ffd166', transparent: true, opacity: 0.82 });
+// 31.12.2026 - Both displays meet the stone at y=0. The Spire's floating clouds
+// dip below its foot, so its bounding box is only for framing the camera.
+function buildSculptedPedestal(group, textures, spire) {
+  const radius = spire ? 2.85 : 1.23;
+  const slate = new T.MeshLambertMaterial({ color: 0x45558b, map: textures.ashlar });
+  const stone = new T.MeshLambertMaterial({ color: textures.obsidian ? 0xffffff : 0x192144, map: textures.obsidian });
+  const gold = new T.MeshLambertMaterial({ color: 0xffe5a0, map: textures.goldTrim, emissive: 0x623810, emissiveIntensity: 0.38 });
+  textures.ashlar?.repeat.set(5, 0.5);
+  textures.goldTrim?.repeat.set(8, 1);
 
-  const baseWide = new T.Mesh(new T.CylinderGeometry(1.52, 1.8, 0.28, 12), slateDark);
-  baseWide.position.y = -0.34;
-  group.add(baseWide);
+  function drum(top, bottom, h, y, material) {
+    const mesh = new T.Mesh(new T.CylinderGeometry(top, bottom, h, 48), material);
+    mesh.position.y = y;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  const baseRadius = radius + 0.36;
+  drum(radius + 0.23, baseRadius, 0.18, -0.33, stone);
+  drum(radius + 0.04, radius + 0.22, 0.16, -0.16, slate);
+  drum(radius, radius + 0.05, 0.08, -0.04, stone);
 
-  const plinthMid = new T.Mesh(new T.CylinderGeometry(1.2, 1.42, 0.24, 12), slateMid);
-  plinthMid.position.y = -0.12;
-  group.add(plinthMid);
+  function ring(r, y, tube, material) {
+    const mesh = new T.Mesh(new T.TorusGeometry(r, tube, 8, 64), material);
+    mesh.rotation.x = Math.PI / 2;
+    mesh.position.y = y;
+    group.add(mesh);
+    return mesh;
+  }
+  ring(radius, -0.008, 0.031, gold);
+  const rune = new T.MeshBasicMaterial({ transparent: true, opacity: 0.7, depthWrite: false });
+  const pulseRing = ring(radius + 0.11, -0.067, 0.014, rune);
+  const crystal = new T.MeshBasicMaterial();
+  ring(radius + 0.26, -0.24, 0.013, crystal);
 
-  const topDisc = new T.Mesh(new T.CylinderGeometry(1.14, 1.18, 0.08, 24), slateDark);
-  topDisc.position.y = 0.02;
-  group.add(topDisc);
+  const lampX = radius * 0.87, lampY = spire ? 0.34 : 0.21, lampZ = -radius * 0.26;
+  const floor = createReflectiveFloorShader(T, {
+    radius, baseColor: 0x141931, reflectivity: 0.65, opacity: 0.74,
+    warmPos1: [-lampX, lampY, lampZ], warmPos2: [lampX, lampY, lampZ],
+  });
+  const disc = new T.PlaneGeometry(radius * 2, radius * 2);
+  const reflection = new T.Mesh(disc, floor);
+  reflection.rotation.x = -Math.PI / 2;
+  reflection.position.y = 0.004;
+  reflection.renderOrder = -1;
+  group.add(reflection);
+  if (textures.stainedCaustic) {
+    const glass = new T.Mesh(disc, new T.MeshBasicMaterial({
+      map: textures.stainedCaustic, transparent: true, blending: T.AdditiveBlending,
+      opacity: 0.36, depthWrite: false, toneMapped: false,
+    }));
+    glass.rotation.x = -Math.PI / 2;
+    glass.position.y = 0.007;
+    group.add(glass);
+  }
+  group.add(createContactShadow(T, textures.contactShadow, {
+    radius: spire ? radius : 0.93, opacity: spire ? 0.94 : 0.74, y: 0.01,
+  }));
 
-  const brassRim = new T.Mesh(new T.TorusGeometry(1.16, 0.032, 8, 36), trimGold);
-  brassRim.rotation.x = Math.PI / 2;
-  brassRim.position.y = 0.055;
-  group.add(brassRim);
-
-  const outerRing = new T.Mesh(new T.TorusGeometry(1.66, 0.018, 6, 48), runeCyan);
-  outerRing.rotation.x = Math.PI / 2;
-  outerRing.position.y = -0.18;
-  group.add(outerRing);
-
-  const haloRing = new T.Mesh(new T.TorusGeometry(1.36, 0.016, 6, 40), runeGold);
-  haloRing.rotation.x = Math.PI / 2;
-  haloRing.position.y = -0.02;
-  group.add(haloRing);
-
-  const embers = [];
-  const emberGeo = new T.IcosahedronGeometry(0.032, 0);
-  const emberGoldMat = new T.MeshBasicMaterial({ color: '#ffd166', transparent: true, opacity: 0.85 });
-  const emberCyanMat = new T.MeshBasicMaterial({ color: '#4cc9ff', transparent: true, opacity: 0.8 });
-  for (let i = 0; i < 16; i++) {
-    const m = new T.Mesh(emberGeo, i % 2 === 0 ? emberGoldMat : emberCyanMat);
-    const a = (i / 16) * Math.PI * 2;
-    const r = 1.06 + (i % 3) * 0.24;
-    m.position.set(Math.cos(a) * r, 0.2 + (i % 6) * 0.38, Math.sin(a) * r);
-    group.add(m);
-    embers.push({ mesh: m, a, r, y0: (i % 6) * 0.42, sp: 0.24 + (i % 4) * 0.06, ph: i * 0.9 });
+  // The two crystals and their reflections share positions and a single animated tint.
+  crystal.color = floor.uniforms.uWarmColor.value;
+  rune.color = floor.uniforms.uSheenColor.value;
+  const socket = new T.CylinderGeometry(lampY * 0.45, lampY * 0.68, lampY * 0.55, 8);
+  const gem = new T.IcosahedronGeometry(lampY * 0.36, 0);
+  for (const source of [floor.uniforms.uWarmPos1, floor.uniforms.uWarmPos2]) {
+    const foot = new T.Mesh(socket, gold);
+    foot.position.copy(source.value);
+    foot.position.y = lampY * 0.275;
+    const beacon = new T.Mesh(gem, crystal);
+    beacon.scale.y = 1.55;
+    beacon.position.copy(source.value);
+    const glow = createBloomHalo(T, textures.bloomHalo, { size: lampY * 4.4, opacity: 0.82 });
+    glow.material.uniforms.uColor.value = crystal.color;
+    glow.position.copy(source.value);
+    group.add(foot, beacon, glow);
   }
 
   let pulse = 0;
   return {
-    group,
-    topY: 0.06,
+    baseRadius, warm: crystal.color, sheen: rune.color,
     triggerPulse() { pulse = 1; },
     update(t, dt, motionOn) {
-      if (pulse > 0) pulse = Math.max(0, pulse - dt * 2.2);
-      const s = 1 + pulse * 0.14;
-      haloRing.scale.set(s, s, 1);
-      runeGold.opacity = 0.65 + pulse * 0.35;
-      if (!motionOn) return;
-      outerRing.rotation.z = t * 0.28;
-      haloRing.rotation.z = -t * 0.42;
-      for (const e of embers) {
-        const y = ((e.y0 + t * e.sp) % 2.65) + 0.14;
-        const ang = e.a + t * 0.22;
-        e.mesh.position.set(Math.cos(ang) * e.r, y, Math.sin(ang) * e.r);
-        e.mesh.rotation.y = t * 1.4 + e.ph;
-      }
+      floor.uniforms.uTime.value = t;
+      pulse = motionOn ? Math.max(0, pulse - dt * 2.2) : 0;
+      pulseRing.scale.set(1 + pulse * 0.1, 1 + pulse * 0.1, 1);
+      rune.opacity = 0.7 + pulse * 0.3;
+    },
+  };
+}
+
+function lightModel(root) {
+  root.traverse(node => {
+    if (!node.isMesh || !node.material.isMeshLambertMaterial || node.material.transparent) return;
+    node.castShadow = true;
+    node.receiveShadow = true;
+  });
+}
+
+function buildStudio(scene, spire, summitY) {
+  const textures = createGothicTextures(T);
+  const group = new T.Group();
+  const rig = new T.Group();
+  scene.add(group);
+  group.add(rig);
+  const pedestal = buildSculptedPedestal(group, textures, spire);
+  const center = spire ? 3.1 : 1.2;
+  const hemi = new T.HemisphereLight();
+  const key = new T.DirectionalLight();
+  const rim = new T.DirectionalLight();
+  key.position.set(5.5, center + 9, 7);
+  key.target.position.y = center;
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  const span = spire ? 5.2 : 2.4;
+  Object.assign(key.shadow.camera, { left: -span, right: span, top: span, bottom: -span, near: 1, far: 24 });
+  key.shadow.camera.updateProjectionMatrix();
+  key.shadow.bias = -0.00016;
+  key.shadow.normalBias = spire ? 0.016 : 0.008;
+  key.shadow.radius = 2.5;
+  rim.position.set(-5, 4, -7);
+  rig.add(key, key.target, rim, hemi);
+
+  const shafts = [];
+  for (const side of [-1, 1]) {
+    const shaft = createVolumetricShaft(T, textures.godRay, {
+      height: center * 3.9, radiusTop: center * 0.19, radiusBottom: center * 0.74,
+      opacity: side < 0 ? 0.23 : 0.17,
+    });
+    shaft.position.set(side * center * 1.14, center * 1.2, -center * 0.65);
+    shaft.rotation.z = -side * 0.32;
+    shaft.material.uniforms.uColor.value = side < 0 ? rim.color : pedestal.sheen;
+    rig.add(shaft);
+    shafts.push(shaft);
+  }
+  const haze = createBloomHalo(T, textures.bloomHalo, { size: center * 5.6, opacity: 0.24 });
+  haze.position.set(0, center, -center * 1.9);
+  haze.material.uniforms.uColor.value = pedestal.sheen;
+  haze.material.uniforms.uLift.value = 0;
+  rig.add(haze);
+  if (spire) {
+    // Keep a broad outer glow around the smaller pulsing beacon on the model.
+    const crown = createBloomHalo(T, textures.bloomHalo, { size: 2.5, opacity: 0.31 });
+    crown.position.y = summitY - 0.18;
+    crown.material.uniforms.uColor.value = pedestal.warm;
+    group.add(crown);
+  }
+  const fireflies = createFireflyField(T, {
+    count: spire ? 78 : 56, size: spire ? 5.8 : 2.45,
+    bounds: spire ? [16, 8.8, 8] : [7.8, 3.9, 3.5], center: [0, center, 0],
+  });
+  group.add(fireflies.points);
+  const tint = new T.Color();
+  return {
+    baseRadius: pedestal.baseRadius,
+    triggerPulse: pedestal.triggerPulse,
+    illuminate(preset, k) {
+      scene.background.lerp(tint.set(preset.sky), k);
+      scene.fog.color.copy(scene.background);
+      hemi.color.lerp(tint.set(preset.bounce), k);
+      hemi.groundColor.lerp(tint.set(preset.ground), k);
+      hemi.intensity += (preset.ambient - hemi.intensity) * k;
+      key.color.lerp(tint.set(preset.key), k);
+      key.intensity += (preset.strength - key.intensity) * k;
+      rim.color.lerp(tint.set(preset.rim), k);
+      rim.intensity += (preset.edge - rim.intensity) * k;
+      pedestal.sheen.lerp(tint.set(preset.sheen), k);
+      pedestal.warm.lerp(tint.set(preset.warm), k);
+      fireflies.setColors(pedestal.warm, rim.color);
+    },
+    update(t, dt, motionOn, azimuth) {
+      // Keep the beams behind the silhouette through a full revolution.
+      rig.rotation.y = azimuth;
+      pedestal.update(t, dt, motionOn);
+      for (const shaft of shafts) shaft.material.uniforms.uTime.value = t;
+      fireflies.update(dt, t, !motionOn);
     },
     dispose() {
+      group.removeFromParent();
+      fireflies.dispose();
+      key.dispose();
+      rim.dispose();
       disposeObjectTree(group);
+      textures.dispose();
     },
   };
 }
@@ -254,7 +387,7 @@ function buildStudioStarfield() {
       void main() {
         float d = length(gl_PointCoord - vec2(0.5));
         if (d > 0.5) discard;
-        float a = smoothstep(0.5, 0.08, d) * 0.78 * vTwinkle;
+        float a = (1.0 - smoothstep(0.08, 0.5, d)) * 0.78 * vTwinkle;
         gl_FragColor = vec4(vColor, a);
       }
     `,
@@ -414,6 +547,11 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
         <div class="obs3d-stage-tag" data-stage-tag>3D Spire of Cohesion</div>
         <button type="button" class="obs3d-reset" data-reset-orbit>Reset View</button>
         <div class="obs3d-hint">Drag 360° to orbit</div>
+        <div class="obs3d-lights" role="group" aria-label="Studio lighting">
+          ${Object.entries(LIGHTING).map(([id, preset]) =>
+            `<button type="button" data-lighting="${id}" aria-pressed="${id === 'twilight'}">${preset.label}</button>`
+          ).join('')}
+        </div>
         <div class="obs3d-fallback" data-fallback hidden>
           <strong>3D WebGL preview unavailable on this device</strong>
           <p>Your browser could not create a WebGL context. Chapter progress, Scholar Relic selection, and all 40 Band 9 Cohesion Masterclass drills remain fully playable below.</p>
@@ -479,23 +617,28 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
   let renderer = null;
   let scene = null;
   let camera = null;
-  let spireStage = null;
+  let studio = null;
+  let lightingId = 'twilight';
+  let fadeLeft = 0;
   let spireDiorama = null;
   let spireBounds = { minY: 0, maxY: 6.6, centerY: 3.3, radius: 3.8 };
-  let relicStage = null;
-  let pedestal = null;
   let heroObj = null;
   let heroBounds = { minY: 0, maxY: 2.6, centerY: 1.3, radius: 1.6 };
   let starfield = null;
   let webglFailed = false;
   let resizeObs = null;
+  let topSlope, bottomSlope, sideSlope;
+  let needsFrame = true;
 
   const orbit = {
     azimuth: 0.48,
     elevation: 0.3,
     velAz: 0,
-    targetAz: null,
-    targetElev: null,
+    velElev: 0,
+    coast: 0,
+    pause: 0,
+    targetAz: 0,
+    targetElev: 0,
     targetYOffset: 0,
     curYOffset: 0,
     dragging: false,
@@ -505,7 +648,8 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
   };
 
   function resizeRenderer() {
-    if (!renderer || !camera || !stageWrap) return;
+    if (!renderer || !camera || stageWrap.hidden) return;
+    needsFrame = true;
     const rect = stageWrap.getBoundingClientRect();
     const w = Math.max(160, Math.round(rect.width));
     const h = Math.max(140, Math.round(rect.height));
@@ -513,147 +657,180 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+
+    // Reserve space only where the labels actually cross the model on narrow screens.
+    const middle = rect.left + rect.width / 2;
+    const tag = stageTag.getBoundingClientRect();
+    const pills = $('.obs3d-lights').getBoundingClientRect();
+    const headroom = tag.right > middle - h * 0.12 ? tag.bottom - rect.top + 6 : h * 0.09;
+    const footroom = pills.left < middle + h * 0.24 ? rect.bottom - pills.top + 5 : h * 0.08;
+    const slope = Math.tan(camera.fov * Math.PI / 360);
+    topSlope = slope * Math.max(0.4, 1 - 2 * headroom / h);
+    bottomSlope = slope * Math.max(0.4, 1 - 2 * footroom / h);
+    sideSlope = slope * camera.aspect * 0.92;
+  }
+
+  function setLighting(id) {
+    if (done || typeof id !== 'string' || !Object.prototype.hasOwnProperty.call(LIGHTING, id) || lightingId === id) return lightingId;
+    lightingId = id;
+    needsFrame = true;
+    root.querySelectorAll('[data-lighting]').forEach(btn => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.lighting === id));
+    });
+    fadeLeft = studio && !prefersReduced() ? 0.72 : 0;
+    if (!fadeLeft) studio?.illuminate(LIGHTING[id], 1);
+    return lightingId;
+  }
+
+  root.querySelectorAll('[data-lighting]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      tone('tick');
+      setLighting(btn.dataset.lighting);
+    });
+  });
+
+  function releaseModel(model, object) {
+    object?.removeFromParent();
+    if (model?.dispose) model.dispose();
+    else disposeObjectTree(object);
   }
 
   function mountHeroModel(spec) {
-    if (!relicStage) return;
-    if (heroObj) {
-      if (heroObj.root) relicStage.remove(heroObj.root);
-      if (typeof heroObj.dispose === 'function') heroObj.dispose();
-      else if (heroObj.root) disposeObjectTree(heroObj.root);
-      heroObj = null;
-    }
-    try {
-      heroObj = buildScholarHero(T, spec);
-      if (heroObj && heroObj.root) {
-        // Local -Z is forward in run/models3d.js; face +Z toward default camera.
-        heroObj.root.rotation.y = Math.PI;
-        relicStage.add(heroObj.root);
-        heroBounds = measureObjectBounds(heroObj.root, { minY: 0, maxY: 2.6, centerY: 1.3, radius: 1.6 });
-        const topY = pedestal ? pedestal.topY : 0.06;
-        heroObj.root.position.y = topY - heroBounds.minY;
-        heroBounds = measureObjectBounds(heroObj.root, { minY: topY, maxY: topY + 2.6, centerY: topY + 1.3, radius: 1.6 });
-        if (pedestal) pedestal.triggerPulse();
-      }
-    } catch (_) {
-      heroObj = null;
-    }
+    if (!scene || currentTab !== 'relics') return;
+    releaseModel(heroObj, heroObj?.root);
+    heroObj = buildScholarHero(T, spec);
+    const figure = heroObj.root;
+    // Local -Z is forward in run/models3d.js. Face the default camera.
+    figure.rotation.y = Math.PI;
+    lightModel(figure);
+    scene.add(figure);
+    heroBounds = measureObjectBounds(figure, { minY: 0, maxY: 2.6 });
+    figure.position.y = -heroBounds.minY;
+    needsFrame = true;
+    studio?.triggerPulse();
   }
 
-  function mountSpireModel() {
-    if (!spireStage) return;
-    if (spireDiorama) {
-      if (spireDiorama.group) spireStage.remove(spireDiorama.group);
-      if (typeof spireDiorama.dispose === 'function') spireDiorama.dispose();
-      else if (spireDiorama.group) disposeObjectTree(spireDiorama.group);
-      spireDiorama = null;
-    }
-    try {
-      spireDiorama = buildSpireDiorama(T, progress);
-      if (spireDiorama && spireDiorama.group) {
-        spireStage.add(spireDiorama.group);
-        spireBounds = measureObjectBounds(spireDiorama.group, { minY: 0, maxY: 6.6, centerY: 3.3, radius: 3.8 });
-      }
-    } catch (_) {
-      spireDiorama = null;
-    }
+  // 31.12.2026 - Only the visible turntable owns GPU resources. The drills need
+  // no WebGL context on entry, and can change the next Spire's unlocked floors.
+  function disposeStage() {
+    cancelAnimationFrame(raf);
+    raf = 0;
+    endDrag();
+    releaseModel(spireDiorama, spireDiorama?.group);
+    releaseModel(heroObj, heroObj?.root);
+    spireDiorama = heroObj = null;
+    studio?.dispose();
+    starfield?.dispose();
+    studio = starfield = scene = null;
+    renderer?.renderLists?.dispose();
   }
 
-  function init3D() {
+  function mountStage() {
+    if (scene || webglFailed) return;
     try {
-      renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-      renderer.outputColorSpace = T.SRGBColorSpace;
-      renderer.toneMapping = T.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.12;
-      renderer.shadowMap.enabled = false;
+      if (!renderer) {
+        renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+        applyFilmicRenderer(T, renderer, { exposure: 1.12, shadows: true });
+        camera = new T.PerspectiveCamera(38, 16 / 9, 0.1, 100);
+        if (typeof ResizeObserver !== 'undefined') {
+          resizeObs = new ResizeObserver(resizeRenderer);
+          resizeObs.observe(stageWrap);
+        }
+        window.addEventListener('resize', resizeRenderer);
+      }
+      scene = new T.Scene();
+      scene.background = new T.Color();
+      scene.fog = new T.Fog(0x091028, 22, 56);
+      starfield = buildStudioStarfield();
+      scene.add(starfield.points);
+      const spire = currentTab === 'spire';
+      if (spire) {
+        spireDiorama = buildSpireDiorama(T, progress);
+        lightModel(spireDiorama.group);
+        scene.add(spireDiorama.group);
+        spireBounds = measureObjectBounds(spireDiorama.group, spireBounds);
+      } else {
+        mountHeroModel(previewSpec);
+      }
+      studio = buildStudio(scene, spire, spireBounds.maxY);
+      studio.illuminate(LIGHTING[lightingId], 1);
+      fadeLeft = 0;
+      lastTs = performance.now();
+      raf = requestAnimationFrame(tick3D);
     } catch (_) {
+      disposeStage();
       webglFailed = true;
       fallbackBox.hidden = false;
       canvas.hidden = true;
-      return;
+      $('.obs3d-lights').hidden = true;
+      $('[data-reset-orbit]').hidden = true;
     }
-
-    scene = new T.Scene();
-    scene.background = new T.Color('#091028');
-    scene.fog = new T.Fog('#091028', 22, 56);
-
-    camera = new T.PerspectiveCamera(38, 16 / 9, 0.1, 100);
-
-    // Dramatic warm-gold key + cool-cyan rim + sky-indigo bounce studio lighting
-    const hemi = new T.HemisphereLight('#a6ceff', '#1b1636', 1.2);
-    scene.add(hemi);
-
-    const keyLight = new T.DirectionalLight('#ffd98c', 2.05);
-    keyLight.position.set(7.5, 11, 8.5);
-    scene.add(keyLight);
-
-    const rimLight = new T.DirectionalLight('#4cc9ff', 1.28);
-    rimLight.position.set(-7.5, 6.5, -7);
-    scene.add(rimLight);
-
-    const fillLight = new T.DirectionalLight('#ffae66', 0.55);
-    fillLight.position.set(3, 2.5, -7);
-    scene.add(fillLight);
-
-    starfield = buildStudioStarfield();
-    scene.add(starfield.points);
-
-    spireStage = new T.Group();
-    scene.add(spireStage);
-    mountSpireModel();
-
-    relicStage = new T.Group();
-    relicStage.visible = false;
-    scene.add(relicStage);
-    pedestal = buildSculptedPedestal();
-    relicStage.add(pedestal.group);
-    mountHeroModel(previewSpec);
-
-    resizeRenderer();
-    if (typeof ResizeObserver !== 'undefined') {
-      resizeObs = new ResizeObserver(() => resizeRenderer());
-      resizeObs.observe(stageWrap);
-    }
-    window.addEventListener('resize', resizeRenderer);
   }
 
   function resetOrbitForTab(tab) {
-    orbit.velAz = 0;
-    orbit.targetAz = null;
-    orbit.targetElev = null;
-    if (tab === 'relics') {
-      orbit.azimuth = 0.28;
-      orbit.elevation = 0.18;
-      orbit.targetYOffset = 0;
-      orbit.curYOffset = 0;
-    } else {
-      orbit.azimuth = 0.52;
-      orbit.elevation = 0.28;
-      orbit.targetYOffset = 0;
-      orbit.curYOffset = 0;
-    }
+    endDrag();
+    orbit.velAz = orbit.velElev = orbit.coast = 0;
+    orbit.azimuth = orbit.targetAz = tab === 'relics' ? 0.28 : 0.52;
+    orbit.elevation = orbit.targetElev = tab === 'relics' ? 0.21 : 0.26;
+    orbit.targetYOffset = orbit.curYOffset = 0;
+    orbit.pause = 1;
+    needsFrame = true;
   }
 
   function focusChapterOnSpire(chapterId) {
     selectedChapter = clamp(Number(chapterId) || 1, 1, 5);
     const span = Math.max(2, spireBounds.maxY - spireBounds.minY);
     const frac = (selectedChapter - 1) / 4;
-    orbit.targetYOffset = (frac - 0.5) * span * 0.45;
-    orbit.targetAz = 0.35 + (selectedChapter - 1) * 0.95;
+    const turn = 0.35 + (selectedChapter - 1) * 0.95 - orbit.azimuth;
+    orbit.targetYOffset = (frac - 0.5) * span * 0.39;
+    orbit.targetAz = orbit.azimuth + Math.atan2(Math.sin(turn), Math.cos(turn));
     orbit.targetElev = 0.16 + frac * 0.24;
+    orbit.velAz = orbit.velElev = orbit.coast = 0;
+    orbit.pause = 2.4;
+    needsFrame = true;
     renderSpirePanel();
+  }
+
+  // Closed-form critical damping stays stable at both 30 and 120 Hz.
+  function spring(axis, velocity, target, speed, dt) {
+    const offset = orbit[axis] - target;
+    const impulse = (orbit[velocity] + speed * offset) * dt;
+    const decay = Math.exp(-speed * dt);
+    orbit[axis] = target + (offset + impulse) * decay;
+    orbit[velocity] = (orbit[velocity] - speed * impulse) * decay;
+  }
+
+  function updateOrbit(dt, motionOn) {
+    if (!motionOn) {
+      orbit.velAz = orbit.velElev = orbit.coast = 0;
+      orbit.azimuth = orbit.targetAz;
+      orbit.elevation = orbit.targetElev;
+      orbit.curYOffset = orbit.targetYOffset;
+      return;
+    }
+    if (!orbit.dragging) {
+      orbit.pause = Math.max(0, orbit.pause - dt);
+      const spin = orbit.pause ? 0 : currentTab === 'relics' ? 0.16 : 0.11;
+      const decay = Math.exp(-5.8 * dt);
+      orbit.targetAz += spin * dt + (orbit.coast - spin) * (1 - decay) / 5.8;
+      orbit.coast = spin + (orbit.coast - spin) * decay;
+    }
+    const speed = orbit.dragging ? 42 : 12;
+    spring('azimuth', 'velAz', orbit.targetAz, speed, dt);
+    spring('elevation', 'velElev', orbit.targetElev, speed, dt);
+    orbit.curYOffset += (orbit.targetYOffset - orbit.curYOffset) * (1 - Math.exp(-6 * dt));
   }
 
   // ---------- 360° Drag-to-Orbit Pointer Handlers ----------
   stageWrap.addEventListener('pointerdown', e => {
-    if (webglFailed || e.target.closest('button')) return;
+    if (!studio || orbit.dragging || e.target.closest('button, .obs3d-lights')) return;
     orbit.dragging = true;
     orbit.pointerId = e.pointerId;
     orbit.lastX = e.clientX;
     orbit.lastY = e.clientY;
-    orbit.velAz = 0;
-    orbit.targetAz = null;
-    orbit.targetElev = null;
+    orbit.velAz = orbit.velElev = orbit.coast = 0;
+    orbit.targetAz = orbit.azimuth;
+    orbit.targetElev = orbit.elevation;
     try { stageWrap.setPointerCapture(e.pointerId); } catch (_) {}
   });
   stageWrap.addEventListener('pointermove', e => {
@@ -662,21 +839,24 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
     const dy = e.clientY - orbit.lastY;
     orbit.lastX = e.clientX;
     orbit.lastY = e.clientY;
-    const dAz = -dx * 0.0115;
-    orbit.azimuth += dAz;
-    orbit.velAz = dAz * 24;
+    needsFrame = true;
+    orbit.targetAz -= dx * 0.0115;
     const minEl = currentTab === 'relics' ? 0.04 : 0.08;
     const maxEl = currentTab === 'relics' ? 0.64 : 0.86;
-    orbit.elevation = clamp(orbit.elevation + dy * 0.0075, minEl, maxEl);
+    orbit.targetElev = clamp(orbit.targetElev + dy * 0.0075, minEl, maxEl);
   });
   function endDrag(e) {
     if (!orbit.dragging || (e && orbit.pointerId !== e.pointerId)) return;
     orbit.dragging = false;
+    orbit.pause = 1.7;
+    orbit.coast = e?.type === 'pointerup' && !prefersReduced() ? clamp(orbit.velAz, -4, 4) : 0;
+    orbit.velAz = orbit.velElev = 0;
     try { if (orbit.pointerId != null) stageWrap.releasePointerCapture(orbit.pointerId); } catch (_) {}
     orbit.pointerId = null;
   }
   stageWrap.addEventListener('pointerup', endDrag);
   stageWrap.addEventListener('pointercancel', endDrag);
+  stageWrap.addEventListener('lostpointercapture', endDrag);
   $('[data-reset-orbit]').addEventListener('click', () => {
     tone('tick');
     resetOrbitForTab(currentTab);
@@ -919,7 +1099,6 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
         if (!item) return;
         const correct = picked === item.drill.right;
         drillAnswers.set(id, { picked, correct });
-        const prevChapters = progress.chapters;
         if (correct) {
           solvedIds.add(id);
           persistMasterclass();
@@ -928,9 +1107,6 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
           tone('wrong', 0);
         }
         progress = computeProgress();
-        if (progress.chapters !== prevChapters && !webglFailed) {
-          mountSpireModel();
-        }
         renderSpirePanel();
         renderRelicsPanel();
         renderMasterclassPanel();
@@ -953,6 +1129,8 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
   // ---------- Tab Switching & Public QA Helpers ----------
   function selectTab(tabName) {
     const next = ['spire', 'relics', 'masterclass'].includes(tabName) ? tabName : 'spire';
+    if (done) return currentTab;
+    if (next !== currentTab) disposeStage();
     currentTab = next;
 
     root.querySelectorAll('[data-tab]').forEach(btn => {
@@ -966,12 +1144,11 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
 
     const show3d = next === 'spire' || next === 'relics';
     stageWrap.hidden = !show3d;
-    if (spireStage) spireStage.visible = next === 'spire';
-    if (relicStage) relicStage.visible = next === 'relics';
 
     if (show3d) {
       resetOrbitForTab(next);
       updateStageTag();
+      mountStage();
       resizeRenderer();
     }
     if (next === 'spire') renderSpirePanel();
@@ -989,9 +1166,9 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
     if (oObj && isOutfitUnlocked(oObj) && sObj && isStaffUnlocked(sObj)) {
       equippedSpec = saveScholarSpec(previewSpec);
     }
-    mountHeroModel(previewSpec);
     if (currentTab !== 'relics') selectTab('relics');
     else {
+      mountHeroModel(previewSpec);
       updateStageTag();
       renderRelicsPanel();
     }
@@ -1033,78 +1210,56 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
   let lastTs = 0;
   let elapsed = 0;
 
-  function tick3D(ts) {
-    if (done) return;
-    raf = requestAnimationFrame(tick3D);
-    if (!lastTs) { lastTs = ts; return; }
-    const dt = Math.min(0.05, (ts - lastTs) / 1000);
-    lastTs = ts;
+  function frameTurntable() {
+    const spire = currentTab === 'spire';
+    const peak = spire ? spireBounds.maxY : heroBounds.maxY - heroBounds.minY;
+    const radius = studio.baseRadius;
+    const sin = Math.sin(orbit.elevation), cos = Math.cos(orbit.elevation);
+    // Fit the peak and the nearest edge of the plinth to the two free sight lines.
+    const above = cos / topSlope + sin;
+    const below = cos / bottomSlope - sin;
+    const center = (peak * above - 0.42 * below - radius * (sin / bottomSlope + cos)) / (above + below);
+    const dist = Math.max((peak - center) * above, radius * Math.hypot(1, 1 / sideSlope) - center * sin);
+    const lookY = center + orbit.curYOffset;
+    camera.position.set(
+      Math.sin(orbit.azimuth) * dist * cos,
+      lookY + sin * dist,
+      Math.cos(orbit.azimuth) * dist * cos,
+    );
+    camera.lookAt(0, lookY, 0);
+  }
 
-    if (webglFailed || !renderer || currentTab === 'masterclass' || document.hidden) return;
+  function tick3D(ts) {
+    if (done || !studio) return;
+    raf = requestAnimationFrame(tick3D);
+    const dt = clamp((ts - lastTs) / 1000, 0, 0.05);
+    lastTs = ts;
+    if (document.hidden) return;
 
     const motionOn = !prefersReduced();
-    elapsed += dt;
-
-    if (!orbit.dragging) {
-      if (orbit.targetAz !== null) {
-        orbit.azimuth += (orbit.targetAz - orbit.azimuth) * Math.min(1, dt * 6);
-        if (Math.abs(orbit.targetAz - orbit.azimuth) < 0.008) orbit.targetAz = null;
-      } else if (Math.abs(orbit.velAz) > 0.01) {
-        orbit.azimuth += orbit.velAz * dt;
-        orbit.velAz *= Math.max(0, 1 - 4.8 * dt);
-      } else if (motionOn) {
-        orbit.azimuth += (currentTab === 'relics' ? 0.34 : 0.24) * dt;
-      }
-      if (orbit.targetElev !== null) {
-        orbit.elevation += (orbit.targetElev - orbit.elevation) * Math.min(1, dt * 6);
-        if (Math.abs(orbit.targetElev - orbit.elevation) < 0.005) orbit.targetElev = null;
+    // Avoid redrawing the 1024px shadow map while a reduced-motion view is idle.
+    if (!motionOn && !needsFrame) return;
+    needsFrame = motionOn;
+    if (motionOn) elapsed += dt;
+    if (fadeLeft > 0) {
+      const remaining = motionOn ? Math.max(0, fadeLeft - dt) : 0;
+      studio.illuminate(LIGHTING[lightingId], 1 - (remaining / fadeLeft) ** 3);
+      fadeLeft = remaining;
+    }
+    updateOrbit(dt, motionOn);
+    starfield.update(elapsed);
+    studio.update(elapsed, dt, motionOn, orbit.azimuth);
+    if (spireDiorama) {
+      spireDiorama.update(elapsed);
+      // Drift around the outer edge instead of cutting through the polished top.
+      for (const cloud of spireDiorama.clouds) {
+        cloud.position.x *= 1.56;
+        cloud.position.z *= 1.56;
+        cloud.position.y -= 0.25;
       }
     }
-    orbit.curYOffset += (orbit.targetYOffset - orbit.curYOffset) * Math.min(1, dt * 5.5);
-
-    if (starfield) starfield.update(motionOn ? elapsed : 0);
-
-    if (currentTab === 'spire') {
-      if (spireDiorama && typeof spireDiorama.update === 'function') {
-        try { spireDiorama.update(motionOn ? elapsed : 0); } catch (_) {}
-      }
-      const fovRad = (camera.fov * Math.PI) / 180;
-      const halfH = Math.max(2.2, (spireBounds.maxY - spireBounds.minY) * 0.5);
-      const dist = Math.max(7.2, (halfH / Math.tan(fovRad * 0.5)) * 1.32);
-      const lookY = spireBounds.centerY + orbit.curYOffset;
-      const cosE = Math.cos(orbit.elevation);
-      camera.position.set(
-        Math.sin(orbit.azimuth) * dist * cosE,
-        lookY + Math.sin(orbit.elevation) * dist * 0.72,
-        Math.cos(orbit.azimuth) * dist * cosE,
-      );
-      camera.lookAt(0, lookY, 0);
-    } else if (currentTab === 'relics') {
-      if (pedestal) pedestal.update(elapsed, dt, motionOn);
-      if (heroObj && typeof heroObj.pose === 'function') {
-        try {
-          heroObj.pose(motionOn ? elapsed : 0, {
-            mode: 'idle',
-            time: elapsed,
-            dt,
-            speed: 0,
-            reducedMotion: !motionOn,
-          });
-        } catch (_) {}
-      }
-      const fovRad = (camera.fov * Math.PI) / 180;
-      const halfH = Math.max(1.25, (heroBounds.maxY + 0.42) * 0.5);
-      const dist = Math.max(4.6, (halfH / Math.tan(fovRad * 0.5)) * 1.28);
-      const lookY = (heroBounds.maxY - 0.36) * 0.5;
-      const cosE = Math.cos(orbit.elevation);
-      camera.position.set(
-        Math.sin(orbit.azimuth) * dist * cosE,
-        lookY + Math.sin(orbit.elevation) * dist * 0.65,
-        Math.cos(orbit.azimuth) * dist * cosE,
-      );
-      camera.lookAt(0, lookY, 0);
-    }
-
+    heroObj?.pose(elapsed, { mode: 'idle', time: elapsed, dt: motionOn ? dt : 0, speed: 0, reducedMotion: !motionOn });
+    frameTurntable();
     renderer.render(scene, camera);
   }
 
@@ -1112,23 +1267,11 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
   function close(reason = 'back') {
     if (done) return;
     done = true;
-    cancelAnimationFrame(raf);
+    disposeStage();
     window.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('resize', resizeRenderer);
     if (resizeObs) { try { resizeObs.disconnect(); } catch (_) {} resizeObs = null; }
 
-    if (spireDiorama) {
-      if (typeof spireDiorama.dispose === 'function') spireDiorama.dispose();
-      else if (spireDiorama.group) disposeObjectTree(spireDiorama.group);
-      spireDiorama = null;
-    }
-    if (heroObj) {
-      if (typeof heroObj.dispose === 'function') heroObj.dispose();
-      else if (heroObj.root) disposeObjectTree(heroObj.root);
-      heroObj = null;
-    }
-    if (pedestal) { pedestal.dispose(); pedestal = null; }
-    if (starfield) { starfield.dispose(); starfield = null; }
     if (renderer) {
       try { renderer.dispose(); } catch (_) {}
       renderer = null;
@@ -1151,18 +1294,15 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
   }
 
   // ---------- Startup ----------
-  init3D();
   renderSpirePanel();
   renderRelicsPanel();
   renderMasterclassPanel();
   selectTab(currentTab);
-  lastTs = performance.now();
-  raf = requestAnimationFrame(tick3D);
 
   const closeBtn = $('[data-close]');
   if (closeBtn) closeBtn.focus({ preventScroll: true });
 
-  active = { selectTab, previewScholar, close };
+  active = { selectTab, previewScholar, setLighting, close };
   window.__observatory = active;
   return active;
 }

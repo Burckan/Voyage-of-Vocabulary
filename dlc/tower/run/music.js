@@ -111,51 +111,195 @@ function makeKit(ctx) {
 // builds the string instruments, reverb or music scheduler.
 function cueSamples(name) {
   const tau = 2 * Math.PI;
-  function bell(note, t, length, gain) {
+  // Gothic tower bell partial model: hum, prime, detuned octave, quint & fleeting shimmer.
+  function bell(note, t, length, gain, bright = 1) {
     if (t <= 0 || t >= length) return 0;
     const p = tau * hz(note) * t;
-    const env = Math.min(1, t / 0.004) * (1 - t / length) ** 2;
-    return gain * env * (Math.sin(p) + 0.23 * Math.sin(2.008 * p) * Math.exp(-16 * t));
+    const env = Math.min(1, t / 0.0035) * (1 - t / length) ** 2.1;
+    const body = Math.sin(p) + 0.14 * Math.sin(0.5 * p) * Math.exp(-5 * t);
+    const over = (0.28 * Math.sin(2.006 * p) * Math.exp(-9 * t)
+      + 0.14 * Math.sin(2.996 * p) * Math.exp(-18 * t)
+      + 0.07 * Math.sin(4.014 * p) * Math.exp(-28 * t)) * bright;
+    return gain * env * (body + over);
+  }
+  // Crystalline ward / shimmer voice with gently beating twin partials.
+  function crystal(note, t, length, gain) {
+    if (t <= 0 || t >= length) return 0;
+    const p = tau * hz(note) * t;
+    const env = Math.min(1, t / 0.011) * (1 - t / length) ** 1.85;
+    const shimmer = 0.62 * Math.sin(p) + 0.38 * Math.sin(1.0036 * p)
+      + 0.24 * Math.sin(2.005 * p) * Math.exp(-6.5 * t)
+      + 0.11 * Math.sin(3.009 * p) * Math.exp(-15 * t);
+    return gain * env * shimmer;
+  }
+  // Deep Gothic pipe organ principal + octave + nazard fifth + swelling upper reed.
+  function organ(freq, t, length, gain, swellExp = 0.72) {
+    if (t <= 0 || t >= length) return 0;
+    const u = t / length, p = tau * freq * t;
+    const swell = Math.sin(Math.PI * u ** swellExp) ** 1.8;
+    const pipes = 0.56 * Math.sin(p) + 0.34 * Math.sin(1.0022 * p)
+      + 0.44 * Math.sin(2 * p)
+      + 0.26 * Math.sin(3.005 * p) * (0.45 + 0.55 * swell)
+      + 0.15 * Math.sin(4 * p) * swell
+      + 0.08 * Math.sin(5.012 * p) * swell * swell;
+    return gain * swell * pipes;
+  }
+  // Subtle cathedral early-reflection diffusion + peak safety + click-free tail fade.
+  function hallTail(raw, wet = 0.22) {
+    const out = new Float32Array(raw.length);
+    const taps = [
+      [Math.floor(RATE * 0.023), 0.34 * wet],
+      [Math.floor(RATE * 0.041), 0.26 * wet],
+      [Math.floor(RATE * 0.067), 0.19 * wet],
+      [Math.floor(RATE * 0.103), 0.13 * wet],
+    ];
+    let lp = 0, peak = 0;
+    for (let i = 0; i < raw.length; i++) {
+      let echo = 0;
+      for (let k = 0; k < taps.length; k++) {
+        const idx = i - taps[k][0];
+        if (idx >= 0) echo += raw[idx] * taps[k][1];
+      }
+      lp += (echo - lp) * 0.28;
+      const v = raw[i] + lp;
+      out[i] = v;
+      peak = Math.max(peak, Math.abs(v));
+    }
+    const fade = Math.min(Math.floor(RATE * 0.015), Math.floor(out.length * 0.25));
+    const norm = peak > 0.88 ? 0.88 / peak : 1;
+    for (let i = 0; i < out.length; i++) {
+      const tail = i > out.length - fade ? (out.length - i) / fade : 1;
+      out[i] *= norm * tail;
+    }
+    return out;
   }
   switch (name) {
-    case 'move':
-      return sound(0.035, t => 0.085 * Math.sin(Math.PI * t / 0.035) * Math.sin(tau * t * (680 + 110 * t / 0.035)));
-    case 'select':
-      return sound(0.18, t => bell(74, t, 0.18, 0.091) + bell(81, t, 0.18, 0.065));
-    case 'shield':
-      return sound(0.54, t => bell(78, t, 0.48, 0.073) + bell(81, t - 0.018, 0.49, 0.06)
-        + bell(86, t - 0.036, 0.50, 0.054) + bell(98, t - 0.11, 0.36, 0.019));
+    case 'move': {
+      let click = 0;
+      return hallTail(sound(0.055, t => {
+        const r = random();
+        click += (r - click) * 0.45;
+        const tick = (r - click) * Math.exp(-t * 360) * 0.055;
+        const toneEnv = Math.sin(Math.PI * Math.min(1, t / 0.042));
+        const p = tau * t * (680 + 160 * Math.min(1, t / 0.042));
+        return tick + 0.072 * toneEnv * (Math.sin(p) + 0.18 * Math.sin(2.005 * p) * Math.exp(-55 * t));
+      }), 0.08);
+    }
+    case 'select': {
+      let click = 0;
+      return hallTail(sound(0.28, t => {
+        const r = random();
+        click += (r - click) * 0.4;
+        const seal = (r - click) * Math.exp(-t * 310) * 0.06;
+        return seal + bell(74, t, 0.23, 0.082) + bell(81, t - 0.014, 0.24, 0.064)
+          + crystal(86, t - 0.024, 0.21, 0.024);
+      }), 0.16);
+    }
+    case 'moveBack': {
+      let click = 0, bodyPhase = 0;
+      return hallTail(sound(0.22, t => {
+        const r = random();
+        click += (r - click) * 0.34;
+        const quill = (r - click) * Math.exp(-t * 280) * 0.055;
+        bodyPhase += ((190 - 65 * Math.min(1, t / 0.06)) / RATE) * tau;
+        const stone = Math.sin(bodyPhase) * Math.exp(-t * 48) * 0.032;
+        return quill + stone + bell(76, t, 0.095, 0.054, 0.72)
+          + bell(74, t - 0.044, 0.155, 0.060, 0.65);
+      }), 0.13);
+    }
+    case 'shield': {
+      let thudPhase = 0;
+      return hallTail(sound(0.74, t => {
+        thudPhase += ((152 - 78 * Math.min(1, t / 0.09)) / RATE) * tau;
+        const ward = Math.sin(thudPhase) * Math.min(1, t / 0.004) * Math.exp(-t * 26) * 0.09;
+        return ward + bell(78, t, 0.52, 0.058, 0.9) + crystal(78, t, 0.56, 0.038)
+          + crystal(81, t - 0.02, 0.56, 0.044) + crystal(86, t - 0.042, 0.58, 0.046)
+          + crystal(93, t - 0.072, 0.55, 0.030) + crystal(98, t - 0.105, 0.54, 0.022);
+      }), 0.26);
+    }
     case 'relic':
-      return sound(0.78, t => bell(74, t, 0.42, 0.08) + bell(78, t - 0.078, 0.42, 0.077)
-        + bell(81, t - 0.156, 0.42, 0.073) + bell(86, t - 0.234, 0.54, 0.077));
-    case 'roar':
-      return sound(1.36, t => {
-        const p = tau * t * (68 - 8 * t / 1.36);
-        const swell = Math.sin(Math.PI * (t / 1.36) ** 0.72) ** 2;
-        const brass = Math.sin(2 * p) + 0.62 * Math.sin(3.014 * p) + 0.34 * Math.sin(5 * p);
-        return swell * (0.16 * Math.sin(p) + 0.074 * brass * swell);
-      });
+      return hallTail(sound(1.06, t => bell(62, t, 0.72, 0.042, 0.45)
+        + bell(74, t, 0.48, 0.076) + bell(78, t - 0.074, 0.50, 0.074)
+        + bell(81, t - 0.148, 0.52, 0.072) + bell(86, t - 0.222, 0.60, 0.074)
+        + bell(90, t - 0.296, 0.66, 0.062)
+        + crystal(93, t - 0.28, 0.58, 0.024) + crystal(98, t - 0.36, 0.62, 0.022)), 0.28);
+    case 'roar': {
+      let phase = 0, rumble1 = 0, rumble2 = 0, grit = 0;
+      return hallTail(sound(1.56, t => {
+        const u = t / 1.56;
+        const freq = 73.4 * (1 - 0.18 * u);
+        phase += (freq / RATE) * tau;
+        const swell = Math.sin(Math.PI * u ** 0.72) ** 1.85;
+        const pipes = 0.56 * Math.sin(phase) + 0.34 * Math.sin(1.5 * phase)
+          + 0.42 * Math.sin(2 * phase) + 0.28 * Math.sin(3.01 * phase) * swell
+          + 0.14 * Math.sin(4 * phase) * swell;
+        const r = random();
+        rumble1 += (r - rumble1) * 0.045;
+        rumble2 += (rumble1 - rumble2) * 0.05;
+        grit += (r - grit) * 0.18;
+        const tremor = 0.72 + 0.28 * Math.sin(tau * 5.8 * t);
+        const stone = (rumble2 * 0.48 + (grit - rumble1) * 0.11) * swell * tremor;
+        const shock = Math.sin(tau * 54 * t) * Math.exp(-t * 14) * 0.12;
+        return shock + swell * 0.19 * pipes + stone;
+      }), 0.26);
+    }
+    case 'phaseShift': {
+      let shockPhase = 0, crack = 0, airHi = 0, airLo = 0;
+      return hallTail(sound(1.68, t => {
+        shockPhase += ((96 - 56 * Math.min(1, t / 0.24)) / RATE) * tau;
+        const shock = Math.sin(shockPhase) * Math.min(1, t / 0.005) * Math.exp(-t * 9.5) * 0.16;
+        const r = random();
+        crack += (r - crack) * 0.35;
+        const shatter = (r - crack) * Math.exp(-t * 44) * 0.09;
+        // Rising crystalline surge air
+        const surge = Math.exp(-((t - 0.52) ** 2) * 10);
+        airHi += (r - airHi) * (0.24 + 0.5 * surge);
+        airLo += (airHi - airLo) * (0.08 + 0.2 * surge);
+        const dust = (airHi - airLo) * surge * 0.09;
+        // Dramatic Gothic pipe-organ fifth + dark modal tension
+        const pipes = organ(hz(38), t, 1.56, 0.15, 0.68)
+          + organ(hz(45), t - 0.03, 1.52, 0.11, 0.70)
+          + organ(hz(50), t - 0.06, 1.48, 0.08, 0.72)
+          + organ(hz(53), t - 0.14, 1.36, 0.045, 0.78);
+        // Shimmering crystal surge crest
+        const crystals = crystal(81, t - 0.22, 0.92, 0.038)
+          + crystal(86, t - 0.29, 0.96, 0.042)
+          + crystal(89, t - 0.36, 0.98, 0.036)
+          + crystal(93, t - 0.44, 1.02, 0.040)
+          + crystal(98, t - 0.53, 1.06, 0.034);
+        return shock + shatter + dust + pipes + crystals;
+      }), 0.28);
+    }
     case 'slash':
     case 'crit': {
-      let low = 0, high = 0;
+      let low = 0, high = 0, subPhase = 0;
       const crit = name === 'crit';
-      return sound(crit ? 0.48 : 0.32, t => {
-        const sweep = Math.exp(-((t - 0.057) ** 2) * 650);
+      return hallTail(sound(crit ? 0.72 : 0.40, t => {
+        const sweep = Math.exp(-((t - 0.056) ** 2) * 650);
         high += (random() - high) * (0.21 + 0.68 * sweep);
         low += (high - low) * (0.055 + 0.32 * sweep);
-        const wind = (high - low) * Math.min(1, t / 0.008) * sweep * 0.29;
-        return wind + bell(86, t - 0.056, 0.26, 0.061)
-          + (crit ? bell(90, t - 0.066, 0.32, 0.053) + bell(93, t - 0.078, 0.4, 0.045) : 0);
-      });
+        const wind = (high - low) * Math.min(1, t / 0.008) * sweep * 0.28;
+        const dt = t - 0.046;
+        let impact = 0;
+        if (dt > 0) {
+          const f = crit ? 124 - 82 * Math.min(1, dt / 0.16) : 148 - 92 * Math.min(1, dt / 0.08);
+          subPhase += (f / RATE) * tau;
+          impact = Math.sin(subPhase) * Math.min(1, dt / 0.003) * Math.exp(-dt * (crit ? 14 : 32)) * (crit ? 0.21 : 0.085);
+        }
+        return wind + impact + bell(86, t - 0.054, crit ? 0.42 : 0.30, crit ? 0.064 : 0.060, 0.95)
+          + (crit ? bell(90, t - 0.066, 0.48, 0.056) + bell(93, t - 0.082, 0.54, 0.050)
+            + crystal(98, t - 0.10, 0.56, 0.030) : 0);
+      }), crit ? 0.26 : 0.16);
     }
   }
+  return null;
 }
 
 export function createMusic(getContext) {
-  let ctx = null, out = null, bus = null, kit = null, kitFor = null, dry = null, wet = null, timer = null;
+  let ctx = null, out = null, bus = null, kit = null, kitFor = null, band = null, dry = null, wet = null, timer = null;
   const cues = new Map();
-  let step = 0, next = 0, level = 0, target = 0.25, quiet = 1, singing = false, feverOn = false;
-  let rainWanted = false, rainNodes = null;
+  let step = 0, next = 0, level = 0, target = 0.25, quiet = 1, singing = false, feverOn = false, effectsOn = true;
+  let rainWanted = false, rainNodes = null, cathedralNodes = null;
   let drone = null;
 
   function ensureAudio() {
@@ -195,9 +339,11 @@ export function createMusic(getContext) {
     if (bus === b) bus = null;
   }
   function cue(name) {
-    if (!ensureAudio()) return;
+    if (!effectsOn || !ensureAudio()) return;
     if (!cues.has(name)) {
-      const data = cueSamples(name), buffer = ctx.createBuffer(1, data.length, RATE);
+      const data = cueSamples(name);
+      if (!data) return;
+      const buffer = ctx.createBuffer(1, data.length, RATE);
       buffer.getChannelData(0).set(data);
       cues.set(name, buffer);
     }
@@ -216,6 +362,60 @@ export function createMusic(getContext) {
       try { src.disconnect(); gain.disconnect(); } catch (_) {}
       releaseBus(b);
     }
+  }
+
+  // Gentle cathedral-air harmonic warmth behind the lute & dulcimer; cleanly torn down on stop().
+  function startCathedralAir() {
+    if (!ctx || !dry || !wet || !kit || cathedralNodes) return;
+    const t = ctx.currentTime, sources = [], nodes = [];
+    const lfo = ctx.createOscillator(), lfoCut = ctx.createGain(), lfoAir = ctx.createGain();
+    lfo.type = 'sine'; lfo.frequency.value = 0.075;
+    lfoCut.gain.value = 115;
+    lfoAir.gain.value = 0.005;
+
+    const padLp = ctx.createBiquadFilter(), padGain = ctx.createGain(), padWet = ctx.createGain();
+    padLp.type = 'lowpass'; padLp.frequency.value = 410; padLp.Q.value = 0.45;
+    padGain.gain.value = 0.013;
+    padWet.gain.value = 0.55;
+    lfo.connect(lfoCut); lfoCut.connect(padLp.frequency);
+    padLp.connect(padGain); padGain.connect(dry); padGain.connect(padWet); padWet.connect(wet);
+    nodes.push(lfo, lfoCut, lfoAir, padLp, padGain, padWet);
+
+    for (const [freq, type, weight] of [
+      [hz(50) - 0.18, 'triangle', 0.46],
+      [hz(57) + 0.24, 'sine', 0.34],
+      [hz(62) - 0.20, 'sine', 0.20],
+    ]) {
+      const o = ctx.createOscillator(), og = ctx.createGain();
+      o.type = type; o.frequency.value = freq;
+      og.gain.value = weight;
+      o.connect(og); og.connect(padLp);
+      o.start(t);
+      sources.push(o);
+      nodes.push(o, og);
+    }
+
+    const airSrc = ctx.createBufferSource(), airBp = ctx.createBiquadFilter(), airLp = ctx.createBiquadFilter();
+    const airGain = ctx.createGain(), airWet = ctx.createGain();
+    airSrc.buffer = kit.rain; airSrc.loop = true;
+    airBp.type = 'bandpass'; airBp.frequency.value = 340; airBp.Q.value = 0.72;
+    airLp.type = 'lowpass'; airLp.frequency.value = 680; airLp.Q.value = 0.5;
+    airGain.gain.value = 0.015;
+    airWet.gain.value = 0.45;
+    lfo.connect(lfoAir); lfoAir.connect(airGain.gain);
+    airSrc.connect(airBp); airBp.connect(airLp); airLp.connect(airGain);
+    airGain.connect(dry); airGain.connect(airWet); airWet.connect(wet);
+    airSrc.start(t, 0.4);
+    lfo.start(t);
+    sources.push(airSrc, lfo);
+    nodes.push(airSrc, airBp, airLp, airGain, airWet);
+
+    cathedralNodes = { sources, nodes };
+  }
+  function cleanupCathedralAir(c) {
+    if (!c) return;
+    for (const s of c.sources) { try { s.stop(); } catch (_) {} }
+    for (const n of c.nodes) { try { n.disconnect(); } catch (_) {} }
   }
 
   // 29.12.2026: keep the guardian under the spoken sentence. Both oscillators
@@ -375,11 +575,15 @@ export function createMusic(getContext) {
     while (next < ctx.currentTime + 0.18) { level += (target - level) * (target > level ? 0.2 : 0.12); beat(next); next += 60 / BPM / 4; }
   }
   return {
+    get effects() { return effectsOn; },
+    set effects(v) { effectsOn = !!v; },
     menuMove() { cue('move'); },
     menuSelect() { cue('select'); },
+    moveBack() { cue('moveBack'); },
     slash(crit = false) { cue(crit ? 'crit' : 'slash'); },
     shield() { cue('shield'); },
     bossRoar() { cue('roar'); },
+    phaseShift() { cue('phaseShift'); },
     relic() { cue('relic'); },
     start() {
       if (timer || !ensureAudio()) return;
@@ -387,9 +591,10 @@ export function createMusic(getContext) {
       bus.users++;
       out = ctx.createGain(); out.gain.value = 0; out.connect(bus.node);
       out.gain.linearRampToValueAtTime(0.75 * quiet, ctx.currentTime + 1.2);
-      const band = ctx.createGain(); band.gain.value = 0.72; band.connect(out); // the effects below go straight to out
+      band = ctx.createGain(); band.gain.value = 0.72; band.connect(out); // the effects below go straight to out
       dry = ctx.createGain(); dry.connect(band);
       wet = ctx.createConvolver(); wet.buffer = kit.room; wet.connect(band);
+      startCathedralAir();
       next = ctx.currentTime + 0.1; step = 0; singing = false;
       timer = setInterval(tick, 60);
       if (rainWanted) startRainNodes();
@@ -399,15 +604,20 @@ export function createMusic(getContext) {
       feverOn = false; rainWanted = false;
       sentinel(false);
       stopRainNodes();
+      const c = cathedralNodes;
+      cathedralNodes = null;
       if (out) {
-        const o = out, b = bus;
-        out = null;
+        const o = out, b = bus, bn = band, d = dry, w = wet;
+        out = null; band = null; dry = null; wet = null;
         o.gain.cancelScheduledValues(ctx.currentTime);
         o.gain.setTargetAtTime(0, ctx.currentTime, 0.12);
         setTimeout(() => {
-          try { o.disconnect(); } catch (_) {}
+          cleanupCathedralAir(c);
+          try { d?.disconnect(); w?.disconnect(); bn?.disconnect(); o.disconnect(); } catch (_) {}
           releaseBus(b);
         }, 900);
+      } else {
+        cleanupCathedralAir(c);
       }
     },
     energy(v) { target = v; },

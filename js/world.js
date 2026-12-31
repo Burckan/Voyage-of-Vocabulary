@@ -1,6 +1,10 @@
 // The 3D world: sea, boat, gates and islands. Everything is drawn from code, there are no model or picture files.
 // The boat sails towards -z. `s` is the distance sailed, `x` the distance to the right of the middle channel.
 import * as T from './three.js';
+import {
+  applyFilmicRenderer, bakeVertexAO, createSurfaceTextures, createContactShadow, createWaterShader,
+  createWindFoliageShader, createVolumetricShaft, createBloomHalo, createFireflyField, createDampedCameraRig,
+} from './visuals3d.js';
 import { buildCustomShip, buildIslandLandmark3D, buildLighthouseBeam, buildStormLeviathan } from './models3d.js';
 
 export const CHANNELS = [-5.4, 0, 5.4];
@@ -14,8 +18,21 @@ const mix = (a, b, k) => a + (b - a) * k;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = t => 1 - (1 - clamp(t, 0, 1)) ** 3;
 
-// The same waves as in the water shader, so the boat rides on what the player sees.
-export const wave = (x, z, t) => 0.34 * Math.sin(x * 0.22 + z * 0.13 + t * 0.9) + 0.2 * Math.sin(-x * 0.16 + z * 0.31 + t * 1.25) + 0.11 * Math.sin(x * 0.53 - z * 0.41 + t * 1.9);
+// 31.12.2026 — Sample the four swells in createWaterShader at the hull, gates and collectibles.
+const WAVE_AMP = 0.32, WAVE_FREQ = 0.24;
+const swells = [[0.8, 0.6, 1, 1], [-0.47, 0.883, 1.83, 0.52], [0.97, -0.243, 3.1, 0.27], [-0.72, -0.694, 5.3, 0.13]]
+  .map(([dx, dz, freq, amp]) => {
+    const k = WAVE_FREQ * freq;
+    return { x: dx * k, z: dz * k, speed: 1.25 * Math.sqrt(k), height: WAVE_AMP * amp };
+  });
+export const wave = (x, z, t) => {
+  let y = 0;
+  for (let i = 0; i < swells.length; i++) {
+    const w = swells[i];
+    y += w.height * Math.sin(w.x * x + w.z * z - t * w.speed);
+  }
+  return y;
+};
 
 // ---------- the light of the day: a voyage starts in the morning and arrives at dusk ----------
 const MOODS = [
@@ -59,11 +76,10 @@ class Kit {
 }
 
 // ---------- shaders ----------
-const NIGHT = { value: 0 };
-function paint(extra = {}) {
-  const m = new T.MeshLambertMaterial({ vertexColors: true, ...extra });
+function paint(night) {
+  const m = new T.MeshLambertMaterial({ vertexColors: true });
   m.onBeforeCompile = sh => {
-    sh.uniforms.uNight = NIGHT;
+    sh.uniforms.uNight = night;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 glow; varying vec3 vGlow;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGlow; uniform float uNight;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vGlow * uNight;');
   };
@@ -71,13 +87,13 @@ function paint(extra = {}) {
 }
 const skyMaterial = () => new T.ShaderMaterial({
   side: T.BackSide, depthWrite: false, depthTest: false,
-  uniforms: { uTop: { value: new T.Color() }, uMid: { value: new T.Color() }, uLow: { value: new T.Color() }, uSun: { value: new T.Color() }, uDir: { value: new T.Vector3() }, uStars: { value: 0 }, uTime: { value: 0 }, uRain: { value: 0 }, uLightning: { value: 0 } },
+  uniforms: { uFog: { value: new T.Color() }, uTop: { value: new T.Color() }, uMid: { value: new T.Color() }, uLow: { value: new T.Color() }, uSun: { value: new T.Color() }, uDir: { value: new T.Vector3() }, uStars: { value: 0 }, uTime: { value: 0 }, uRain: { value: 0 }, uLightning: { value: 0 } },
   vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `varying vec3 vDir; uniform vec3 uTop, uMid, uLow, uSun, uDir; uniform float uStars, uTime, uRain, uLightning;
+  fragmentShader: `varying vec3 vDir; uniform vec3 uFog, uTop, uMid, uLow, uSun, uDir; uniform float uStars, uTime, uRain, uLightning;
     float hash(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
     void main(){
       vec3 d = normalize(vDir); float h = d.y;
-      vec3 c = mix(uLow, uMid, smoothstep(-0.02, 0.24, h)); c = mix(c, uTop, smoothstep(0.16, 0.75, h));
+      vec3 c = mix(uLow, uMid, smoothstep(0.0, 0.18, h)); c = mix(c, uTop, smoothstep(0.09, 0.49, h));
       float m = max(dot(d, uDir), 0.0);
       c += uSun * (smoothstep(0.9975, 0.9983, m) * 0.9 * (1.0 - uRain * 0.85) + pow(m, 180.0) * 0.35 * (1.0 - uRain * 0.65) + pow(m, 10.0) * 0.16 * (1.0 - uRain * 0.45));
       if (uLightning > 0.001) {
@@ -85,80 +101,85 @@ const skyMaterial = () => new T.ShaderMaterial({
         c += vec3(0.76, 0.87, 1.0) * sheet * uLightning * 0.48;
       }
       vec3 g = floor(d * 120.0); float s = hash(g);
-      c += vec3(1.0, 0.95, 0.88) * step(0.9965, s) * uStars * smoothstep(0.1, 0.4, h) * (0.6 + 0.4 * sin(uTime * 2.0 + s * 900.0)) * smoothstep(0.55, 0.1, length(fract(d * 120.0) - 0.5));
+      c += vec3(1.0, 0.95, 0.88) * step(0.9965, s) * uStars * smoothstep(0.1, 0.4, h) * (0.6 + 0.4 * sin(uTime * 2.0 + s * 900.0)) * (1.0 - smoothstep(0.1, 0.55, length(fract(d * 120.0) - 0.5)));
       gl_FragColor = vec4(c, 1.0);
+      #include <tonemapping_fragment>
+      gl_FragColor.rgb = mix(uFog, gl_FragColor.rgb, smoothstep(-0.015, 0.075, h));
       #include <colorspace_fragment>
     }`,
 });
 const SHORES = 7, HULLS = 4;
-const waterMaterial = () => new T.ShaderMaterial({
-  transparent: true,
-  uniforms: { uManta: { value: new T.Vector3() }, uTime: { value: 0 }, uDeep: { value: new T.Color() }, uShallow: { value: new T.Color() }, uFog: { value: new T.Color() }, uSkyLow: { value: new T.Color() }, uSkyTop: { value: new T.Color() }, uSun: { value: new T.Color() }, uDir: { value: new T.Vector3() },
-    uFar: { value: new T.Vector3(70, 260, 0) }, uShore: { value: Array.from({ length: SHORES }, () => new T.Vector3(0, 0, -1)) }, uHull: { value: Array.from({ length: HULLS }, () => new T.Vector3(0, 0, -1)) }, uWake: { value: new Float32Array(HULLS) }, uSurge: { value: 0 }, uFever: { value: 0 }, uRain: { value: 0 }, uNight: { value: 0 }, uLightning: { value: 0 } },
-  vertexShader: `uniform float uTime; varying vec3 vW;
-    float wave(vec2 p){ return 0.34*sin(p.x*0.22+p.y*0.13+uTime*0.9) + 0.2*sin(-p.x*0.16+p.y*0.31+uTime*1.25) + 0.11*sin(p.x*0.53-p.y*0.41+uTime*1.9); }
-    void main(){ vec4 w = modelMatrix * vec4(position, 1.0); w.y += wave(w.xz); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-  fragmentShader: `precision highp float; varying vec3 vW; uniform float uTime, uSurge, uFever, uRain, uNight, uLightning; uniform vec3 uManta, uDeep, uShallow, uFog, uSkyLow, uSkyTop, uSun, uDir, uFar; uniform vec3 uShore[${SHORES}]; uniform vec3 uHull[${HULLS}]; uniform float uWake[${HULLS}];
-    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-    float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
-    void main(){
-      vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); if (n.y < 0.0) n = -n;
-      vec3 v = normalize(cameraPosition - vW); float dist = length(cameraPosition - vW);
-      vec3 soft = normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.6));
-      float fres = pow(1.0 - max(dot(soft, v), 0.0), 3.0);
-      float lit = 0.5 + 0.5 * dot(n, normalize(vec3(uDir.x, uDir.y + 0.6, uDir.z)));
-      float shore = 0.0, foam = 0.0, wakeFoam = 0.0, shade = 0.0;
-      for (int i = 0; i < ${SHORES}; i++) { if (uShore[i].z <= 0.0) continue;
-        vec2 q = vW.xz - uShore[i].xy; float d = length(q) - uShore[i].z, a = atan(q.y, q.x);
-        shore = max(shore, smoothstep(13.0, 0.0, d));
-        float w = d + sin(a * 9.0 + uTime * 0.4) * 0.45;
-        foam = max(foam, smoothstep(0.32, 0.0, abs(w - 1.3 - sin(uTime * 0.7) * 0.7)) * 0.75);
-        foam = max(foam, smoothstep(0.7, 0.0, w) * 0.9); }
-      for (int i = 0; i < ${HULLS}; i++) { if (uHull[i].z <= 0.0) continue;
-        vec2 q = vW.xz - uHull[i].xy; float back = q.y - 0.2, side = abs(q.x);
-        shade = max(shade, smoothstep(1.7, 0.4, length(q * vec2(1.0, 0.5))));
-        if (back > -2.6 && back < 26.0) { float k = uWake[i] * (1.0 - max(back, 0.0) / 26.0) * (1.0 + (i == 0 ? (uSurge * 0.42 + uFever * 0.28) : 0.0));
-          vec2 p = vW.xz * 2.1; float lace = noise(p + vec2(0.0, uTime * 0.6)) * 0.65 + noise(p * 2.7) * 0.35;
-          float arm = 0.8 + max(back, 0.0) * 0.27, wide = 0.22 + max(back, 0.0) * 0.045;
-          float wf = smoothstep(wide, 0.0, abs(side - arm)) * smoothstep(0.3, 0.62, lace + k * 0.35) * k;
-          if (back > 1.0) wf = max(wf, smoothstep(0.95 + back * 0.03, 0.0, side) * smoothstep(0.42, 0.7, lace + k * 0.22) * k * 0.8);
-          foam = max(foam, wf);
-          if (i == 0) wakeFoam = max(wakeFoam, wf); } }
-      vec3 c = mix(uDeep, uShallow, clamp(shore * 0.85 + (vW.y + 0.3) * 0.16, 0.0, 1.0));
-      c *= 0.72 + lit * 0.5;
-      c = mix(c, mix(uSkyLow, uSkyTop, 0.45), fres * 0.62);
-      vec3 r = reflect(-v, soft); float g = max(dot(r, uDir), 0.0);
-      c += uSun * (pow(g, 90.0) * 0.6 + pow(g, 14.0) * 0.1) * (1.0 - uRain * 0.65);
-      float rainRip = 0.0;
+// 31.12.2026 — Add shoreline and gameplay effects to the lit sea before tone mapping.
+// One pass keeps reflections, weather, all four wakes and the manta on the same moving surface.
+function waterMaterial() {
+  const sea = createWaterShader(T, {
+    waveAmp: WAVE_AMP, waveFreq: WAVE_FREQ, reflectionStrength: 0.44, foamStrength: 0.26, opacity: 1,
+  });
+  sea.transparent = true; // only the water over the manta becomes translucent
+  Object.assign(sea.uniforms, {
+    uManta: { value: new T.Vector3() },
+    uShore: { value: Array.from({ length: SHORES }, () => new T.Vector3(0, 0, -1)) },
+    uHull: { value: Array.from({ length: HULLS }, () => new T.Vector3(0, 0, -1)) },
+    uWake: { value: new Float32Array(HULLS) },
+    uSurge: { value: 0 }, uFever: { value: 0 }, uRain: { value: 0 }, uLightning: { value: 0 },
+  });
+  sea.fragmentShader = `
+    uniform float uSurge, uFever, uRain, uLightning;
+    uniform vec3 uManta, uShore[${SHORES}], uHull[${HULLS}];
+    uniform float uWake[${HULLS}];
+  ` + sea.fragmentShader.replace('#include <tonemapping_fragment>', `
+    {
+      vec2 p = vWorld.xz;
+      float shore = 0.0, surf = 0.0, wake = 0.0, playerWake = 0.0;
+      for (int i = 0; i < ${SHORES}; i++) {
+        if (uShore[i].z <= 0.0) continue;
+        vec2 delta = p - uShore[i].xy;
+        float d = length(delta) - uShore[i].z;
+        if (d > 13.0) continue;
+        shore = max(shore, 1.0 - smoothstep(0.0, 13.0, d));
+        float edge = d + 0.45 * sin(atan(delta.y, delta.x) * 9.0 + uTime * 0.4);
+        float breaker = abs(edge - 1.3 - sin(uTime * 0.7) * 0.7);
+        surf = max(surf, max(0.9 * (1.0 - smoothstep(0.0, 0.7, edge)), 0.75 * (1.0 - smoothstep(0.0, 0.35, breaker))));
+      }
+      for (int i = 0; i < ${HULLS}; i++) {
+        if (uHull[i].z <= 0.0 || uWake[i] < 0.001) continue;
+        vec2 delta = p - uHull[i].xy;
+        float back = delta.y - 0.2, side = abs(delta.x);
+        if (back < -2.6 || back > 26.0 || side > 10.0) continue;
+        float k = uWake[i] * (1.0 - max(back, 0.0) / 26.0);
+        if (i == 0) k *= 1.0 + uSurge * 0.42 + uFever * 0.28;
+        float arm = 0.8 + max(back, 0.0) * 0.27 + (lace - 0.5) * 0.64, width = 0.22 + max(back, 0.0) * 0.045;
+        float trail = (1.0 - smoothstep(0.0, width, abs(side - arm))) * smoothstep(0.3, 0.62, lace + k * 0.35);
+        if (back > 1.0) trail = max(trail, (1.0 - smoothstep(0.0, 0.95 + back * 0.03, side)) * smoothstep(0.42, 0.7, lace + k * 0.22) * 0.8);
+        trail *= 0.48 + 0.52 * smoothstep(0.28, 0.78, lace);
+        wake = max(wake, k * trail);
+        if (i == 0) playerWake = k * trail;
+      }
+      vec3 seaColor = mix(gl_FragColor.rgb, shallow, shore * 0.56 * (1.0 - fresnel));
+      float ripple = 0.0;
       if (uRain > 0.01) {
-        rainRip = noise(vW.xz * 3.6 + vec2(uTime * 1.3, -uTime * 2.0)) * noise(vW.xz * 7.4 - vec2(uTime * 2.2, uTime * 1.6));
+        ripple = cloud(p * 3.6 + vec2(uTime * 1.3, -uTime * 2.0)) * cloud(p * 7.4 - vec2(uTime * 2.2, uTime * 1.6));
+        seaColor += mix(uSky, vec3(0.76, 0.88, 1.0), 0.45) * smoothstep(0.28, 0.68, ripple) * (0.06 + fresnel * 0.16 + uLightning * 0.28) * uRain * near;
       }
-      float lanternWet = clamp(uNight * 0.82 + uRain * 0.32 + uNight * uRain * 0.55 + uFever * 0.35, 0.0, 1.45);
-      if (lanternWet > 0.01 && uHull[0].z > 0.0) {
-        vec2 lq = vW.xz - vec2(uHull[0].x + 0.35, uHull[0].y + 1.5);
-        float ld = length(lq * vec2(1.0, 0.44));
-        float lFall = exp(-ld * 0.22);
-        float lShimmer = 0.58 + 0.42 * sin(vW.x * 4.2 + vW.z * 3.1 + uTime * 5.0);
-        float lRainSpark = 1.0 + uRain * (0.35 + rainRip * 1.25);
-        c += vec3(1.0, 0.74, 0.34) * lFall * lShimmer * lRainSpark * (0.16 + fres * 0.26) * lanternWet;
+      float wet = clamp(uNight * 0.82 + uRain * 0.32 + uNight * uRain * 0.55 + uFever * 0.35, 0.0, 1.45);
+      if (wet > 0.01) {
+        vec2 delta = p - uHull[0].xy - vec2(0.7, 2.1);
+        float fall = exp(-length(delta * vec2(1.0, 0.32)) * 0.87);
+        float shimmer = 0.18 + 0.82 * smoothstep(0.2, 0.82, lace + n.z * 0.76);
+        seaColor += vec3(1.0, 0.63, 0.2) * fall * shimmer * (1.0 + uRain * ripple) * (0.22 + fresnel * 0.25) * wet;
       }
-      if (uRain > 0.01) {
-        float dapple = smoothstep(0.28, 0.68, rainRip);
-        c += mix(uSkyLow, vec3(0.76, 0.88, 1.0), 0.45) * dapple * (0.06 + fres * 0.16 + uLightning * 0.28) * uRain;
-      }
-      c *= 1.0 - shade * 0.35;
-      foam = max(foam, smoothstep(0.52, 0.64, vW.y) * 0.35);
-      vec3 foamCol = mix(vec3(1.0), uSkyLow, 0.35);
-      float feverWave = 0.85 + 0.18 * sin(uTime * 4.5 - vW.z * 0.4);
-      foamCol = mix(foamCol, vec3(1.0, 0.87, 0.44), clamp(wakeFoam * (uSurge * 1.45 + uFever * 0.95 * feverWave), 0.0, 0.95));
-      c = mix(c, foamCol, clamp(foam, 0.0, 1.0) * 0.85);
-      c += vec3(1.0, 0.84, 0.38) * wakeFoam * uFever * (0.22 + 0.14 * sin(vW.x * 2.1 + vW.z * 1.6 - uTime * 5.2));
-      c = mix(c, uFog, smoothstep(uFar.x, uFar.y, dist));
-      float shadow = 1.0 - smoothstep(3.0, 7.0, length(vW.xz - uManta.xz));
-      gl_FragColor = vec4(c, 1.0 - 0.42 * shadow);
-      #include <colorspace_fragment>
-    }`,
-});
+      vec3 whitecap = mix(vec3(1.0), uSky, 0.35) * (1.0 - uNight * 0.38);
+      float feverWave = 0.85 + 0.18 * sin(uTime * 4.5 - p.y * 0.4);
+      whitecap = mix(whitecap, vec3(1.0, 0.87, 0.44), clamp(playerWake * (uSurge * 1.45 + uFever * 0.95 * feverWave), 0.0, 0.95));
+      seaColor = mix(seaColor, whitecap, min(1.0, max(surf, wake)) * 0.85);
+      seaColor += vec3(1.0, 0.84, 0.38) * playerWake * uFever * (0.22 + 0.14 * sin(p.x * 2.1 + p.y * 1.6 - uTime * 5.2));
+      float manta = 1.0 - smoothstep(3.0, 7.0, length(p - uManta.xz));
+      gl_FragColor = vec4(seaColor, 1.0 - 0.42 * manta);
+    }
+    #include <tonemapping_fragment>
+  `);
+  return sea;
+}
 
 // Soft round lights: sparks, spray and the glow of lanterns.
 class Glows {
@@ -262,9 +283,14 @@ function breachGeometry(side) {
 }
 // 29.12.2026 — Preserve race physics and damage overlays while the shipyard
 // model owns the rig, steering, captain and sail art.
-function buildBoat(mat, team, spec, reducedMotion) {
-  const model = buildCustomShip(T, spec, { teamColor: team?.color, teamLabel: team?.label });
+function buildBoat(mat, team, spec, { textures, reducedMotion }) {
+  const model = buildCustomShip(T, spec, { teamColor: team?.color, teamLabel: team?.label, textures, reducedMotion });
   const root = new T.Group(), body = model.group; root.add(body);
+  // The deck and mast are part of the batched hull. Keep small fittings out of the shadow pass.
+  body.traverse(o => { if (o.isMesh) o.castShadow = false; });
+  for (const part of [model.hull, model.sail, model.foreSail, model.pennant]) {
+    if (part) part.castShadow = part.receiveShadow = true;
+  }
   const scar1 = new T.Mesh(breachGeometry(1), mat), scar2 = new T.Mesh(breachGeometry(-1), mat);
   scar1.visible = scar2.visible = false;
   body.add(scar1, scar2);
@@ -321,10 +347,10 @@ const LANDMARKS = ['education', 'environment', 'technology', 'work', 'health', '
 // Twenty lanterns: ten along the quay, ten up on the terrace behind it.
 const LANTERNS = Array.from({ length: 20 }, (_, i) => { const front = i < 10, k = (front ? i : i - 10) / 9, a = mix(front ? 2.62 : 2.75, front ? 0.52 : 0.39, k), r = R * (front ? 0.83 : 0.6); return [Math.cos(a) * r, Math.sin(a) * r]; });
 
-function buildIsland(id, mat) {
+function buildIsland(id, mat, bloom, options) {
   const root = new T.Group(), k = new Kit(), seed = LANDMARKS.indexOf(id) * 3.1 + 1, h = (x, z) => hill(x, z, seed);
   landGeometry(k, h, R, seed, 13, 40);
-  const top = h(0, -7), landmark = buildIslandLandmark3D(T, id);
+  const top = h(0, -7), landmark = buildIslandLandmark3D(T, id, options);
   k.put('cyl', '#cfc6b2', [0, top - 1.1, -7], [10.5, 2.6, 8.2]);
   landmark.group.position.set(0, top + 0.18, -7); root.add(landmark.group);
   for (let i = 0; i < 26; i++) { const a = rand(i * 2 + seed) * 6.283, r = R * (0.45 + rand(i + seed * 3) * 0.42), x = Math.cos(a) * r, z = Math.sin(a) * r; if (z > 1 || Math.abs(x) < 10.5 && z > -15) continue; (id === 'travel' ? palm : pine)(k, x, h(x, z) - 0.1, z, 0.9 + rand(i) * 0.7, i); }
@@ -332,12 +358,14 @@ function buildIsland(id, mat) {
   // the pier and its lighthouse
   k.put('box', '#a77d50', [0, 1.05, R + 3], [2.6, 0.24, 15]); for (let i = 0; i < 6; i++) for (const s of [-1.1, 1.1]) k.put('cyl', '#6d4c31', [s, 0.2, R - 3 + i * 2.6], [0.14, 2.6, 0.14]);
   const [lx, lz] = [15.5, R - 3]; k.put('rock', '#8a8a92', [lx, 0, lz], [3.4, 1.7, 3]); for (let i = 0; i < 5; i++) k.put('cyl6', i % 2 ? '#fbfaf4' : PEN, [lx, 2 + i * 1.35, lz], [1.15 - i * 0.12, 1.36, 1.15 - i * 0.12]); k.put('cyl', '#26384f', [lx, 8.2, lz], [0.95, 0.2, 0.95]).put('cyl', '#ffe2a0', [lx, 8.8, lz], [0.5, 1, 0.5], [0, 0, 0], [3, 2.1, 0.9]).put('cone', '#26384f', [lx, 9.7, lz], [0.85, 0.85, 0.85]);
-  const beam = buildLighthouseBeam(T); beam.group.position.set(lx, 8.8, lz); root.add(beam.group);
+  const beam = buildLighthouseBeam(T, options); beam.group.position.set(lx, 8.8, lz); root.add(beam.group);
+  const beacon = beam.group.getObjectByName('bloom-halo') || bloom(beam.group, 8, 0xffc365);
   // lantern posts
   const spots = LANTERNS.map(([x, z]) => [x, h(x, z), z]);
   spots.forEach(([x, y, z]) => k.put('cyl', '#33415a', [x, y + 0.75, z], [0.07, 1.7, 0.07]).put('box', '#26384f', [x, y + 1.62, z], [0.42, 0.07, 0.42]).put('pyr', '#26384f', [x, y + 2.27, z], [0.36, 0.24, 0.36], [0, Math.PI / 4, 0]));
-  root.add(new T.Mesh(k.build(), mat));
-  const glass = new T.InstancedMesh(GEO.box.clone(), new T.MeshBasicMaterial(), 20), m4 = new T.Matrix4(), dark = new T.Color('#56657a'), warm = new T.Color('#ffd98a'), glows = new Glows(22), HALO = new T.Color('#ffae4d');
+  const quay = new T.Mesh(bakeVertexAO(k.build(), { min: 0.76, floorY: -1, height: 5 }), mat);
+  quay.castShadow = quay.receiveShadow = true; root.add(quay);
+  const glass = new T.InstancedMesh(GEO.box.clone(), new T.MeshBasicMaterial(), 20), m4 = new T.Matrix4(), dark = new T.Color('#56657a'), warm = new T.Color('#ffd98a'), glows = new Glows(20), HALO = new T.Color('#ffae4d');
   spots.forEach(([x, y, z], i) => { m4.makeScale(0.32, 0.52, 0.32); m4.setPosition(x, y + 1.92, z); glass.setMatrixAt(i, m4); glass.setColorAt(i, dark); }); root.add(glass, glows.points);
   const lit = new Array(20).fill(0); // 0 dark, else the strength of the light
   const isle = { root, spots, lit,
@@ -351,7 +379,7 @@ function buildIsland(id, mat) {
         const b = k * (0.35 + night * 0.65) * (0.92 + Math.sin(t * 3 + i * 2) * 0.08);
         glows.setPoint(i, sp[0], sp[1] + 1.95, sp[2], HALO.r * b, HALO.g * b, HALO.b * b, k ? 3.4 * pop : 0);
       }
-      glows.setPoint(20, lx, 8.8, lz, night * 0.9, night * 0.62, night * 0.3, 9); glows.touch();
+      beacon.scale.setScalar(1 + night * 0.42); glows.touch();
     },
     glows };
   return isle;
@@ -367,19 +395,21 @@ function isletGeometry(kind) {
 }
 
 // ---------- a gate: four striped poles with three sails between them ----------
-function buildGate(mat) {
+function buildGate(mat, bloom) {
   const root = new T.Group(), k = new Kit();
   for (let i = 0; i < 4; i++) {
     const x = POLE_X[i]; k.put('cyl', '#26384f', [x, 0.1, 0], [0.8, 0.9, 0.8]).put('cyl', '#f0b429', [x, 0.62, 0], [0.62, 0.22, 0.62]);
     for (let j = 0; j < 7; j++) k.put('cyl', j % 2 ? '#fbfaf4' : '#26384f', [x, 1.2 + j * 0.86, 0], [0.13, 0.88, 0.13]); k.put('ball', '#f0b429', [x, 7.2, 0], 0.27);
   }
-  root.add(new T.Mesh(k.build(), mat));
+  const buoys = new T.Mesh(bakeVertexAO(k.build(), { min: 0.78, height: 3.2 }), mat);
+  buoys.castShadow = buoys.receiveShadow = true; root.add(buoys);
   const orbGeo = GEO.ball.clone(), ringGeo = GEO.ring.clone();
   const poles = POLE_X.map(x => {
     const orb = new T.Mesh(orbGeo, new T.MeshBasicMaterial({ color: '#c99630' })); orb.position.set(x, 7.2, 0); orb.scale.set(0.32, 0.32, 0.32);
-    const ring = new T.Mesh(ringGeo, new T.MeshBasicMaterial({ color: '#b58424' })); ring.position.set(x, 0.76, 0); ring.rotation.x = Math.PI / 2; ring.scale.set(0.68, 0.68, 0.45);
-    root.add(orb, ring);
-    return { x, orb, ring, glow: 0, want: 0, kind: 0 };
+    const ring = new T.Mesh(ringGeo, new T.MeshLambertMaterial({ color: '#b58424', emissive: '#955422', emissiveIntensity: 0.36 })); ring.position.set(x, 0.76, 0); ring.rotation.x = Math.PI / 2; ring.scale.set(0.68, 0.68, 0.45);
+    ring.receiveShadow = true; root.add(orb, ring);
+    const beacon = bloom(root, 4.6, 0xffc05c); beacon.position.copy(orb.position);
+    return { x, orb, ring, beacon, glow: 0, want: 0, kind: 0 };
   });
   const arches = CHANNELS.map(cx => {
     const ak = new Kit(), segs = 6;
@@ -391,13 +421,19 @@ function buildGate(mat) {
       ak.put('box', '#ffffff', [(x0 + x1) * 0.5, (y0 + y1) * 0.5, 0], [len + 0.08, 0.15, 0.15], [0, 0, Math.atan2(dy, dx)]);
       if (s === 2) ak.put('box', '#ffffff', [cx, 7.72, 0], [0.28, 0.28, 0.22], [0, 0, Math.PI / 4]);
     }
-    const am = new T.MeshBasicMaterial({ color: '#b88c3a', transparent: true, opacity: 0.32 });
-    const mesh = new T.Mesh(ak.build(), am); root.add(mesh);
+    const am = new T.MeshLambertMaterial({ color: '#b88c3a', emissive: '#b88c3a', emissiveIntensity: 0.28, transparent: true, opacity: 0.32 });
+    const mesh = new T.Mesh(ak.build(), am); mesh.castShadow = mesh.receiveShadow = true; root.add(mesh);
     return { mesh, mat: am };
   });
-  const glows = new Glows(7); root.add(glows.points);
+  const glows = new Glows(3); root.add(glows.points);
   const sails = CHANNELS.map(x => {
-    const g = new T.PlaneGeometry(HALF * 2 - 0.36, 2.55, 10, 4), tex = canvasTexture(512, 256), m = new T.Mesh(g, new T.MeshBasicMaterial({ map: tex.t, side: T.DoubleSide, fog: true })); m.position.set(x, 5.25, 0); root.add(m);
+    // 31.12.2026 — Composite the words after the mast and impact glows. Keep the
+    // depth test so the hull and rig still pass in front of the banners.
+    const g = new T.PlaneGeometry(HALF * 2 - 0.36, 2.55, 10, 4), tex = canvasTexture(512, 256);
+    const m = new T.Mesh(g, new T.MeshBasicMaterial({
+      map: tex.t, side: T.DoubleSide, fog: true, toneMapped: false, transparent: true, forceSinglePass: true,
+    }));
+    m.renderOrder = 4; m.position.set(x, 5.25, 0); root.add(m);
     const base = Float32Array.from(g.attributes.position.array), l = { m, tex, text: '', lift: 0, want: 0, tint: 1, wantTint: 1, glow: 0, wantGlow: 0, glowKind: 0 };
     l.wave = (t, i) => { const p = g.attributes.position; for (let n = 0; n < p.count; n++) { const u = base[n * 3] / HALF, v = (base[n * 3 + 1] + 1.27) / 2.55; p.setXYZ(n, base[n * 3], base[n * 3 + 1] - (1 - u * u) * 0.2, (1 - u * u) * (0.35 + 0.12 * Math.sin(t * 2 + i + u * 3)) * (1.25 - v * 0.6)); } p.needsUpdate = true; };
     return l;
@@ -407,10 +443,12 @@ function buildGate(mat) {
 
 // Created on demand on entering a boss voyage. All shots, fragments and the
 // shock ring live in the scene from then on, even between volleys.
-function buildBattle(scene, boat, reducedMotion) {
-  const boss = buildStormLeviathan(T), root = new T.Group(); scene.add(root); root.add(boss.group);
+function buildBattle(scene, boat, options, bloom, cameraRig) {
+  const { reducedMotion } = options;
+  const boss = buildStormLeviathan(T, options), root = new T.Group(); scene.add(root); root.add(boss.group);
   const gold = new T.Color('#ffd35b'), amethyst = new T.Color('#be89ff');
   const shots = [], core = boss.core.position;
+  const flash = bloom(root, 16, 0xffba4a); flash.visible = false;
   const shell = new T.IcosahedronGeometry(0.38, 1), metal = new T.MeshBasicMaterial({ color: '#ffdc68' });
   const halo = new T.MeshBasicMaterial({ color: '#ffb139', transparent: true, opacity: 0.3, blending: T.AdditiveBlending, depthWrite: false });
   for (let i = 0; i < 3; i++) {
@@ -436,7 +474,7 @@ function buildBattle(scene, boat, reducedMotion) {
     if (active && !root.visible) {
       rise = distance = pulse = flank = 0; shownHp = hp = 1; flight = slam = burst = -1;
       for (let i = 0; i < shots.length; i++) shots[i].ball.visible = false;
-      boss.group.visible = true; shock.visible = debris.visible = false;
+      boss.group.visible = true; flash.visible = shock.visible = debris.visible = false;
     }
     root.visible = active;
     if (!active) { boat.recoil = 0; return; }
@@ -448,6 +486,7 @@ function buildBattle(scene, boat, reducedMotion) {
     if (!root.visible || flight >= 0 || !boss.group.visible) return;
     crit = critical; count = crit ? 3 : fromSide === 0 ? 2 : 1;
     boat.recoil = reducedMotion ? 0 : 1;
+    cameraRig.impulse(-Math.sign(fromSide) * 0.14, 0.09, crit ? 0.66 : 0.39);
     flight = 0;
     for (let i = 0; i < count; i++) {
       const shot = shots[i], side = i === 2 ? 0 : (fromSide ? Math.sign(fromSide) : -1)*(i ? -1 : 1);
@@ -461,6 +500,7 @@ function buildBattle(scene, boat, reducedMotion) {
     for (let i = 0; i < shots.length; i++) shots[i].ball.visible = false;
     if (reducedMotion) { boss.group.visible = hp > 0; return; }
     pulse = 1; burst = 0; hit.copy(target);
+    flash.visible = true; flash.material.uniforms.uColor.value.copy(crit ? amethyst : gold);
     debris.count = hp === 0 ? 72 : crit ? 42 : 22;
     shock.visible = debris.visible = true;
     world.sparkle(hit.x,hit.y,hit.z,gold,hp === 0 ? 145 : 38,hp === 0 ? 18 : 9,1.44,7);
@@ -497,6 +537,8 @@ function buildBattle(scene, boat, reducedMotion) {
       burst += dt;
       const u = Math.min(1,burst/(shownHp === 0 ? 1.32 : 0.75));
       hit.z -= boat.speed*dt*0.9;
+      flash.position.copy(hit); flash.scale.setScalar((shownHp === 0 ? 2.2 : crit ? 1.4 : 1) * (0.72 + ease(u)));
+      flash.material.uniforms.uOpacity.value = 1.25 * (1 - u) ** 3;
       shock.position.copy(hit); shock.scale.setScalar(1+ease(u)*(shownHp === 0 ? 17 : 8));
       shock.material.opacity = 1-u; shock.rotation.x = u*0.56;
       for (let i = 0; i < debris.count; i++) {
@@ -510,7 +552,7 @@ function buildBattle(scene, boat, reducedMotion) {
         boss.group.scale.setScalar(Math.max(0.001,1-u*u*2)); pos.y -= u*u*14;
         if (u > 0.72) boss.group.visible = false;
       }
-      if (u === 1) { burst = -1; shock.visible = debris.visible = false; }
+      if (u === 1) { burst = -1; flash.visible = shock.visible = debris.visible = false; }
     }
     if (shownHp > 0) boss.group.scale.setScalar(1);
     let strike = 0;
@@ -566,28 +608,101 @@ function buildTreasure() {
   return k.build();
 }
 
+// 31.12.2026 — Recycle whole beds behind the camera. Each blade stays rooted in
+// world space as the ship sails past, and the two banks share one draw call.
+function buildKelp(teams) {
+  const blade = new T.PlaneGeometry(1, 1, 1, 5), p = blade.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const h = blade.attributes.uv.getY(i);
+    p.setXYZ(i, p.getX(i) * (1 - h ** 3) + 0.22 * Math.sin(h * 5), h, 0.06 * Math.sin(h * 8));
+  }
+  blade.computeVertexNormals();
+  const beds = 18, stems = 9, step = 14;
+  const mat = createWindFoliageShader(T, { baseColor: 0x07505a, tipColor: 0x7fcca0, sway: 0.13, speed: 1.45 });
+  const mesh = new T.InstancedMesh(blade, mat, beds * stems);
+  mesh.frustumCulled = false;
+  const stem = new T.Object3D(), tint = new T.Color(), cyan = new T.Color(0x1ce5e9);
+  let previous, destination;
+  return { mesh, update(s, harbour, t, night) {
+    mat.uniforms.uTime.value = t;
+    mat.uniforms.uNight.value = night;
+    mat.uniforms.uGlow.value.copy(cyan).multiplyScalar(night * 0.22);
+    const start = Math.floor((s - 42) / step);
+    if (start === previous && destination === harbour) return;
+    previous = start; destination = harbour;
+    let count = 0;
+    for (let n = start; n < start + beds; n++) {
+      const z = -n * step - rand(n) * 8;
+      if (-z > harbour - 25) break;
+      const x = (n % 2 ? 1 : -1) * ((teams ? 17 : 11.6) + rand(n + 0.2) * 6);
+      for (let j = 0; j < stems; j++) {
+        const seed = n * stems + j, spread = rand(seed + 0.3) - 0.5;
+        stem.position.set(x + spread * 3.2, -0.78, z + rand(seed + 0.6) * 3.6);
+        stem.rotation.set(0, rand(seed) * 2.6 - 1.3, -spread * 0.86);
+        stem.scale.set(0.18 + rand(seed + 0.1) * 0.26, 1.45 + rand(seed + 0.4) * 1.42, 1);
+        stem.updateMatrix(); mesh.setMatrixAt(count, stem.matrix);
+        mesh.setColorAt(count++, tint.set(j % 3 ? 0x98eddf : 0xffdf8a));
+      }
+    }
+    mesh.count = count; mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  } };
+}
+
 // ==================== THE WORLD ====================
 // island: id of the destination · lit: which of its lanterns shine · teams: [{ color, label }] for a race
 export function createWorld(canvas, { island = 'education', lit = [], teams = null, ship, reducedMotion = false } = {}) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  applyFilmicRenderer(T, renderer, { exposure: 1.08, shadows: true });
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(56, 1, 0.3, 900);
+  const cameraRig = createDampedCameraRig(camera, { stiffness: reducedMotion ? 16 : 10, swayX: 0.085, swayY: 0.055, reducedMotion });
+  const textures = createSurfaceTextures(T), haloMap = textures.bloomHalo, owned = [];
+  const modelOptions = { textures, reducedMotion };
+  function attach(parent, mesh) { parent.add(mesh); owned.push(mesh); return mesh; }
+  function bloom(parent, size, color) {
+    return attach(parent, createBloomHalo(T, haloMap, { size, color }));
+  }
   scene.fog = new T.Fog('#fff', 70, 260);
-  const hemi = new T.HemisphereLight('#fff', '#555', 1.7), sun = new T.DirectionalLight('#fff', 2); scene.add(hemi, sun, sun.target);
+  const hemi = new T.HemisphereLight('#d8efff', '#70918f', 1.7);
+  const sun = new T.DirectionalLight('#ffe7be', 2), rim = new T.DirectionalLight('#b4dcff', 0.7);
+  sun.castShadow = true;
+  const span = teams ? 27 : 20;
+  Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, near: 1, far: 106 });
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow, { bias: -0.00035, normalBias: 0.038, radius: 2.1, intensity: 0.72 });
+  rim.position.set(9, 5, 12);
+  scene.add(hemi, sun, sun.target, rim);
+  const shafts = [0, 1, 2].map(i => {
+    const ray = attach(scene, createVolumetricShaft(T, textures.godRay, {
+      height: 74, radiusTop: i === 1 ? 2.5 : 5.2, radiusBottom: i === 1 ? 7 : 14, opacity: 0.08,
+    }));
+    ray.rotation.set(-0.24, 0, 0.46 + i * 0.048);
+    return ray;
+  });
+  const kelp = buildKelp(teams);
+  const motes = createFireflyField(T, { count: teams ? 72 : 52, bounds: [teams ? 34 : 21, 3.4, 36], center: [0, 2.1, -11], size: 5.6 });
+  scene.add(kelp.mesh, motes.points);
   const sky = new T.Mesh(new T.SphereGeometry(600, 32, 18), skyMaterial()); sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
-  const CELL = 3.1, water = new T.Mesh(new T.PlaneGeometry(CELL * 130, CELL * 104, 130, 104).rotateX(-Math.PI / 2), waterMaterial()); water.frustumCulled = false; water.renderOrder = -5; scene.add(water);
-  const farSea = new T.Mesh(new T.PlaneGeometry(1800, 1800).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ fog: false })); farSea.position.y = -2.3; farSea.renderOrder = -9; scene.add(farSea);
-  const mat = paint();
+  const CELL = 3.1, water = new T.Mesh(new T.PlaneGeometry(CELL * 130, CELL * 104, 130, 104).rotateX(-Math.PI / 2), waterMaterial()); water.frustumCulled = false; water.renderOrder = -1; scene.add(water);
+  const farSea = new T.Mesh(new T.PlaneGeometry(1800, 1800).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ fog: false, toneMapped: false })); farSea.position.y = -2.3; farSea.renderOrder = -9; scene.add(farSea);
+  const nightGlow = { value: 0 }, mat = paint(nightGlow);
 
   const puff = (() => { const k = new Kit(); for (const [x, y, z, r] of [[0, 0, 0, 1], [0.95, -0.2, 0.1, 0.66], [-1, -0.16, 0, 0.72], [0.3, 0.34, -0.2, 0.62]]) k.put('ball', '#ffffff', [x, y, z], [r, r * 0.8, r]); return k.build(); })();
   const CLOUDS = 16, clouds = new T.InstancedMesh(puff, new T.MeshLambertMaterial({ fog: false }), CLOUDS); clouds.frustumCulled = false; scene.add(clouds);
 
-  const boats = (teams || [null]).map(t => { const b = buildBoat(mat, t, ship, reducedMotion); scene.add(b.root); return b; });
-  const gate = teams ? null : buildGate(mat); if (gate) { gate.root.visible = false; scene.add(gate.root); }
-  const isle = buildIsland(island, mat); scene.add(isle.root); lit.forEach((on, i) => { if (on) isle.light(i, true); });
+  const boats = (teams || [null]).map(t => {
+    const b = buildBoat(mat, t, ship, modelOptions); scene.add(b.root);
+    const shadow = attach(scene, createContactShadow(T, textures.contactShadow, { radius: 1.85, opacity: 0.4 }));
+    shadow.scale.y = 2.05; b.shadow = shadow;
+    return b;
+  });
+  const gate = teams ? null : buildGate(mat, bloom); if (gate) { gate.root.visible = false; scene.add(gate.root); }
+  const isle = buildIsland(island, mat, bloom, modelOptions); scene.add(isle.root); lit.forEach((on, i) => { if (on) isle.light(i, true); });
   const isletKinds = [0, 1, 2, 3].map(isletGeometry), ISLETS = 12;
   const islets = Array.from({ length: ISLETS }, (_, i) => {
     const kind = isletKinds[i%4], m = new T.Mesh(kind.geo, mat); scene.add(m);
-    const mark = i%4 === 3 ? buildIslandLandmark3D(T, LANDMARKS[(LANDMARKS.indexOf(island)+1+(i>>2)*3)%8]) : null;
+    const mark = i%4 === 3 ? buildIslandLandmark3D(T, LANDMARKS[(LANDMARKS.indexOf(island)+1+(i>>2)*3)%8], modelOptions) : null;
     if (mark) { mark.group.position.y = 5.69; mark.group.scale.setScalar(0.46); m.add(mark.group); }
     return { m, r: kind.r, mark };
   });
@@ -595,13 +710,14 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
   const reef = (() => { const k = new Kit(); [[0, 0, 0, 1.9, 1.7], [-1.7, -0.3, 0.8, 1.2, 1.1], [1.6, -0.3, 0.5, 1.3, 1.25], [0.4, -0.3, 1.7, 1, 0.9], [-0.7, -0.4, -1.4, 1.2, 1]].forEach(([x, y, z, r, h], i) => k.put('rock', i % 2 ? '#6f7078' : '#85868d', [x, y, z], [r, h, r], [i, i * 2, 0])); const m = new T.Mesh(k.build(), mat); m.visible = false; scene.add(m); return { m, up: 0, want: 0, x: 0, s: 0 }; })();
 
   const coinMesh = new T.InstancedMesh(new T.CylinderGeometry(0.5, 0.5, 0.13, 14).rotateX(Math.PI / 2), new T.MeshLambertMaterial({ color: '#ffc531', emissive: '#a86400' }), 24); coinMesh.frustumCulled = false; coinMesh.count = 0; scene.add(coinMesh);
-  const treasure = new T.InstancedMesh(buildTreasure(),mat,24);
+  const treasure = new T.InstancedMesh(bakeVertexAO(buildTreasure(), { min: 0.72 }), mat, 24), chestHalos = [];
   treasure.count = 0; treasure.frustumCulled = false; scene.add(treasure);
   const manta = buildManta(); scene.add(manta.group);
   let coins = [], battle = null, storm = 0;
   const violetSky = new T.Color('#473773'), stormWater = new T.Color('#09213f'), dusk = new T.Color('#172044');
   const line = teams ? (() => { const k = new Kit(); for (const x of [-12.5, 12.5]) { k.put('cyl', '#26384f', [x, 0.1, 0], [0.9, 0.9, 0.9]); for (let j = 0; j < 7; j++) k.put('cyl', j % 2 ? '#fbfaf4' : PEN, [x, 1.1 + j, 0], [0.17, 1, 0.17]); } for (let i = 0; i < 25; i++) k.put('box', (i % 2) ? '#fbfaf4' : '#19212b', [-12 + i, 7.2 - Math.sin((i / 24) * Math.PI) * 0.8, 0], [1, 0.9, 0.06]); const m = new T.Mesh(k.build(), mat); scene.add(m); return m; })() : null;
 
+  if (line) line.castShadow = line.receiveShadow = true;
   const dolphinG = (() => { const k = new Kit(); k.put('ball', '#5f7f9c', [0, 0, 0], [0.42, 0.45, 1.45]).put('ball', '#dbe5ea', [0, -0.12, -0.1], [0.34, 0.36, 1.2]).put('cone', '#5f7f9c', [0, 0.02, -1.6], [0.17, 0.7, 0.14], [-Math.PI / 2, 0, 0]).put('pyr', '#4d6c88', [0, 0.52, 0.15], [0.1, 0.55, 0.32], [-0.4, 0, 0]).put('box', '#4d6c88', [0, 0.05, 1.55], [1.05, 0.08, 0.42]); return k.build(); })();
   const dolphins = [0, 1, 2].map(i => { const m = new T.Mesh(dolphinG, mat); m.visible = false; scene.add(m); return { m, t: 9, side: i % 2 ? 1 : -1, wait: i * 0.35 }; });
   const gulls = (() => { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute([0, 0, -0.3, -1.3, 0.25, 0.2, 0, 0, 0.35, 0, 0, -0.3, 0, 0, 0.35, 1.3, 0.25, 0.2], 3)); g.computeVertexNormals(); const m = new T.InstancedMesh(g, new T.MeshBasicMaterial({ color: '#ffffff', side: T.DoubleSide }), 5); m.frustumCulled = false; scene.add(m); return m; })();
@@ -635,13 +751,16 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
   const STORM_N_TOP = new T.Color('#060b1c'), STORM_N_MID = new T.Color('#131e38'), STORM_N_LOW = new T.Color('#253452'), STORM_N_FOG = new T.Color('#1d2a45');
   const RAIN_DAY_COL = new T.Color('#d8eeff'), RAIN_NIGHT_COL = new T.Color('#b4d6f8'), LIGHTNING_COL = new T.Color('#dfeeff');
 
+  const COOL_SKY = new T.Color(0xaad9ff), RIM_BLUE = new T.Color(0x73cfff), HAZE = new T.Color(0xffcb84);
+  const CYAN = new T.Color(0x35ecff), PARTICLE_GOLD = new T.Color(), PARTICLE_SKY = new T.Color();
+
   // ---------- state ----------
   const cur = {}, want = {}, eff = {}, COLORS = ['top', 'mid', 'low', 'fog', 'deep', 'shallow', 'sky', 'ground', 'sun'], NUMS = ['power', 'up', 'stars', 'night'];
   for (const k of COLORS) { cur[k] = new T.Color(); want[k] = new T.Color(); eff[k] = new T.Color(); }
-  const glance = { x: 0, z: 0, t: 0 }; let time = 0, W = 1, H = 1, ratio = 1, inset = { top: 0, bottom: 0 }, shake = 0, surge = 0, surgePeak = 0, goldWake = 0, feverOn = false, feverMix = 0, repairGlow = 0, fov = 56, harbour = 900, gateS = -99, first = true, orbit = 0;
+  const glance = { x: 0, z: 0, t: 0 }; let time = 0, W = 1, H = 1, ratio = 1, inset = { top: 0, bottom: 0 }, bank = 0, surge = 0, surgePeak = 0, goldWake = 0, feverOn = false, feverMix = 0, repairGlow = 0, fov = 56, harbour = 900, gateS = -99, first = true, orbit = 0;
   let weather = 'clear', rainOn = false, rainMix = 0, lightning = 0, lightningWait = 5.5, timeMode = 'auto', autoMood = 0, moodBoost = 0, cameraView = 'chase', camSnap = true;
   const camCur = { ...CAM_RIGS.chase };
-  const eye = new T.Vector3(), look = new T.Vector3(), eyeTo = new T.Vector3(), lookTo = new T.Vector3(), m4 = new T.Matrix4(), q4 = new T.Quaternion(), v3 = new T.Vector3(), scaleV = new T.Vector3(), one = new T.Vector3(1, 1, 1), up = new T.Vector3(0, 1, 0), tmp = new T.Color(), dir = new T.Vector3();
+  const eyeTo = new T.Vector3(), lookTo = new T.Vector3(), m4 = new T.Matrix4(), q4 = new T.Quaternion(), v3 = new T.Vector3(), scaleV = new T.Vector3(), one = new T.Vector3(1, 1, 1), up = new T.Vector3(0, 1, 0), tmp = new T.Color(), dir = new T.Vector3();
 
   function applyPreset(m, now) {
     for (let i = 0; i < COLORS.length; i++) want[COLORS[i]].set(m[COLORS[i]]);
@@ -655,6 +774,7 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
     if (now) { for (let i = 0; i < COLORS.length; i++) cur[COLORS[i]].copy(want[COLORS[i]]); for (let i = 0; i < NUMS.length; i++) cur[NUMS[i]] = want[NUMS[i]]; }
   }
 
+  let disposed = false;
   const world = {
     renderer, camera, boats, boat: boats[0], CHANNELS,
     get time() { return time; },
@@ -668,16 +788,18 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
       if (timeMode === 'auto') applyAutoMood(autoMood, now);
     },
     setWeather(mode, now = false) {
-      weather = mode === 'rain' ? 'rain' : 'clear';
+      if (mode === 'day' || mode === 'sunset' || mode === 'night') this.setTimeMode(mode, now);
+      weather = mode === 'rain' || mode === 'storm' ? 'rain' : 'clear';
       rainOn = weather === 'rain';
       if (now) { rainMix = rainOn ? 1 : 0; lightning = 0; }
       if (!rainOn) lightning = 0;
       else if (lightningWait > 8) lightningWait = 4 + Math.random() * 4;
     },
     setTimeMode(mode, now = false) {
-      timeMode = mode === 'day' || mode === 'night' ? mode : 'auto';
+      timeMode = mode === 'day' || mode === 'night' || mode === 'sunset' ? mode : 'auto';
       moodBoost = now ? 0 : 1.5;
       if (timeMode === 'day') applyPreset(DAY_MOOD, now);
+      else if (timeMode === 'sunset') applyPreset(MOODS[3], now);
       else if (timeMode === 'night') applyPreset(NIGHT_MOOD, now);
       else applyAutoMood(autoMood, now);
     },
@@ -687,9 +809,9 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
     },
     get boss() { return battle?.active ? battle.boss : null; },
     setBoss(active, { hpRatio, name } = {}) {
-      if (active && !battle) battle = buildBattle(scene, boats[0], reducedMotion);
+      if (active && !battle) battle = buildBattle(scene, boats[0], modelOptions, bloom, cameraRig);
       battle?.set(active,hpRatio,name);
-      if (active) storm = 1;
+      if (active && (first || reducedMotion)) storm = 1;
     },
     fireBroadside(fromSide = 0, { crit = false } = {}) { battle?.fire(fromSide,crit); },
     bossStrike() { battle?.strike(); },
@@ -738,7 +860,14 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
     },
     raiseReef(channel, s) { Object.assign(reef, { x: CHANNELS[channel], s, want: 1 }); this.splash(CHANNELS[channel], s, 40, 6); },
     sinkReef() { reef.want = 0; },
-    setCoins(list) { coins = list; }, get coins() { return coins; },
+    setCoins(list) {
+      coins = list;
+      const total = Math.min(24, Math.floor(list.length / 5));
+      while (chestHalos.length < total) {
+        const glow = bloom(scene, 4.2, 0xffb827); glow.visible = false; chestHalos.push(glow);
+      }
+    },
+    get coins() { return coins; },
     leap() { if (reducedMotion) return; dolphins.forEach(d => { d.t = -d.wait; }); },
     light(i) { isle.light(i); const [x, y, z] = isle.spots[i]; Object.assign(glance, { x, z, t: 2.6 }); this.sparkle(x, y + 2, z - harbour, '#ffcf6b', 34, 4.5, 0.8, 3); },
     lanternAt(i) { const [x, y, z] = isle.spots[i]; return v3.set(x, y + 2, z - harbour).project(camera).clone(); },
@@ -792,7 +921,7 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
       this.sparkle(x, y, -s, '#ffd76a', fullWave ? 18 : 13, fullWave ? 5.0 : 4.1, 0.72, 4.5);
       this.sparkle(x, y + 0.25, -s, '#fff8d6', fullWave ? 12 : 8, fullWave ? 3.2 : 2.3, fullWave ? 1.08 : 0.92, 1.8);
     },
-    shake(k) { if (!reducedMotion) shake = Math.max(shake, k); },
+    shake(k) { cameraRig.impulse(0.16 * k, -0.22 * k, 0.24 * k); },
     setInset(top, bottom) { inset.top = top; inset.bottom = bottom; },
     resize(w, h, dpr) { W = w; H = h; ratio = dpr; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); camera.aspect = w / h; },
     lowerQuality() { if (ratio <= 1) return false; ratio = Math.max(1, ratio - 0.35); renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); return true; },
@@ -835,22 +964,39 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
           eff.fog.lerp(LIGHTNING_COL, fl * 0.45);
         }
       }
-      if (!battle?.active) storm = Math.max(0, storm - dt*0.6);
+      storm += ((battle?.active ? 1 : 0) - storm) * (1 - Math.exp(-dt * (battle?.active ? 3.6 : 2.3)));
+      if (storm < 0.001 && !battle?.active) storm = 0;
       if (storm > 0) {
         eff.top.lerp(dusk,0.94*storm); eff.mid.lerp(violetSky,0.91*storm);
         eff.low.lerp(STORM_LOW,0.91*storm); eff.fog.lerp(STORM_FOG,0.92*storm);
         eff.deep.lerp(stormWater,0.91*storm); eff.shallow.lerp(STORM_SHALLOW,0.72*storm);
         eff.sky.lerp(STORM_SKY,0.42*storm); eff.sun.lerp(LIGHTNING_COL,0.65*storm);
       }
-      NIGHT.value = Math.max(cur.night,storm*0.66) * 0.95;
-      dir.set(-0.55, cur.up, -1).normalize();
-      const su = sky.material.uniforms; su.uTop.value.copy(eff.top); su.uMid.value.copy(eff.mid); su.uLow.value.copy(eff.low); su.uSun.value.copy(eff.sun); su.uDir.value.copy(dir); su.uStars.value = cur.stars * (1 - rainMix * 0.85); su.uTime.value = motionTime; su.uRain.value = Math.max(storm,rainMix); su.uLightning.value = lightning;
-      const fogNear = mix(70, 48, Math.max(rainMix,storm)), fogFar = mix(260, 195, Math.max(rainMix,storm));
-      scene.fog.color.copy(eff.fog); scene.fog.near = fogNear; scene.fog.far = fogFar;
-      hemi.color.copy(eff.sky); hemi.groundColor.copy(eff.ground); hemi.intensity = (1.75 - cur.night * 0.35) * (1 - rainMix * 0.22) + lightning * 0.45;
-      sun.color.copy(eff.sun); sun.intensity = cur.power * (1 - rainMix * 0.46) + lightning * 0.3;
-      const wu = water.material.uniforms; wu.uTime.value = motionTime; wu.uDeep.value.copy(eff.deep); wu.uShallow.value.copy(eff.shallow); wu.uFog.value.copy(eff.fog); wu.uSkyLow.value.copy(eff.low); wu.uSkyTop.value.copy(eff.mid); wu.uSun.value.copy(eff.sun); wu.uDir.value.copy(dir); wu.uFar.value.set(fogNear, fogFar, 0); wu.uRain.value = rainMix; wu.uNight.value = Math.max(cur.night,storm*0.68); wu.uLightning.value = lightning; farSea.material.color.copy(eff.fog);
-      clouds.material.color.copy(eff.sky).lerp(eff.low, 0.35); clouds.material.emissive.copy(eff.mid).lerp(eff.low, 0.5).multiplyScalar(0.5 - cur.night * 0.3 + lightning * 0.35);
+      const weatherMix = Math.max(rainMix, storm), night = Math.max(cur.night, storm * 0.74, rainMix * 0.16);
+      nightGlow.value = night * 0.95;
+      dir.set(-0.48, 0.055 + cur.up * 0.56, -1).normalize();
+      const su = sky.material.uniforms;
+      su.uTop.value.copy(eff.top); su.uMid.value.copy(eff.mid); su.uLow.value.copy(eff.low); su.uFog.value.copy(eff.fog);
+      su.uSun.value.copy(eff.sun); su.uDir.value.copy(dir); su.uStars.value = cur.stars * (1 - weatherMix * 0.85);
+      su.uTime.value = motionTime; su.uRain.value = weatherMix; su.uLightning.value = lightning;
+      scene.fog.color.copy(eff.fog);
+      scene.fog.near = mix(72 - night * 10, 44, weatherMix);
+      scene.fog.far = mix(258 - night * 36, 182, weatherMix);
+      farSea.material.color.copy(eff.fog);
+      hemi.color.copy(eff.sky).lerp(COOL_SKY, 0.16); hemi.groundColor.copy(eff.ground).lerp(eff.shallow, 0.24);
+      hemi.intensity = (1.64 - night * 0.22) * (1 - weatherMix * 0.18) + lightning * 0.45;
+      sun.color.copy(eff.sun).lerp(HAZE, 0.18 * (1 - night) * (1 - weatherMix));
+      sun.intensity = cur.power * (1 - weatherMix * 0.44) + lightning * 0.52;
+      rim.color.copy(eff.sky).lerp(RIM_BLUE, 0.42 + storm * 0.42);
+      rim.intensity = 0.78 + night * 0.32 + storm * 0.28;
+      const wu = water.material.uniforms;
+      wu.uTime.value = motionTime; wu.uNight.value = night; wu.uRain.value = weatherMix; wu.uLightning.value = lightning;
+      wu.uDeep.value.copy(eff.deep); wu.uShallow.value.copy(eff.shallow);
+      wu.uSky.value.copy(eff.low).lerp(eff.mid, 0.68);
+      wu.uSun.value.copy(eff.sun).multiplyScalar(1.2 - weatherMix * 0.72 + lightning); wu.uSunDir.value.copy(dir);
+      wu.uReflection.value = 0.44 - weatherMix * 0.12; wu.uFoam.value = 0.26 + weatherMix * 0.16;
+      clouds.material.color.copy(eff.sky).lerp(eff.low, 0.35);
+      clouds.material.emissive.copy(eff.mid).lerp(eff.low, 0.5).multiplyScalar(0.46 - night * 0.3 + lightning * 0.35);
 
       // boats
       let lead = -Infinity, last = Infinity;
@@ -863,6 +1009,10 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
         b.h += (y + b.lift - b.h) * Math.min(1, dt * 9); b.pitch += (Math.atan2(fore - aft, 4) * 0.9 + b.speed * 0.002 - b.pitch) * e; b.roll += (Math.atan2(r - l, 2.4) * 0.7 - b.lean * 0.19 + list - b.roll) * eRoll;
         b.root.position.set(b.x, b.h - 0.12 - b.damage * 0.06, z); b.root.rotation.y = -b.lean * 0.24 + b.yaw; b.body.rotation.set(b.pitch, 0, b.roll); b.root.updateMatrixWorld();
         b.pose(dt, motionTime, isPlayer ? feverMix : 0);
+        // Float the decal on the water normal, independent of the ship's list or jump.
+        b.shadow.position.set(b.x, y + 0.095, z);
+        b.shadow.rotation.set(-Math.PI / 2 + Math.atan2(fore - aft, 4), Math.atan2(l - r, 2.4), b.root.rotation.y);
+        b.shadow.material.opacity = 0.4 / (1 + Math.max(0, b.lift));
         b.wake += (clamp(b.speed / 17, 0, 1) - b.wake) * Math.min(1, dt * 2.5);
         wu.uHull.value[i].set(b.x, z, 1); wu.uWake.value[i] = b.wake;
         if (b.s > lead) lead = b.s; if (b.s < last) last = b.s;
@@ -874,7 +1024,7 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
           spray.add(b.x + side, b.h + 0.85, z + (side > 0 ? -0.35 : 0.45), (Math.random() - 0.5) * 0.7, 1.8 + Math.random() * 1.2, 0.8 + Math.random() * 0.8, SMOKE, 0.34 + b.damage * 0.12, 0.95 + Math.random() * 0.45, -0.7);
         }
         const g = v3.set(b.glow.x, b.glow.y, b.glow.z).applyMatrix4(b.body.matrixWorld);
-        const fBoost = isPlayer ? feverMix * 1.15 * fPulse : 0, rBoost = isPlayer ? repairGlow : 0;
+        const fBoost = isPlayer ? feverMix * 0.78 * fPulse : 0, rBoost = isPlayer ? repairGlow : 0;
         const lStr = Math.max(storm*0.56, cur.night * (1 + rainMix * 0.18), rainMix * 0.42, fBoost, rBoost);
         lampGlow.setPoint(i, g.x, g.y, g.z, lStr * (0.94 + (isPlayer ? feverMix * 0.12 - rBoost * 0.3 : 0)), lStr * (0.58 + (isPlayer ? feverMix * 0.22 + rBoost * 0.4 : 0)), lStr * (0.22 + (isPlayer ? feverMix * 0.12 + rBoost * 0.5 : 0)), (2.8 + cur.night * 1.1 + (isPlayer ? feverMix * 2.5 * fPulse + rBoost * 2.8 : 0)) * wetHalo);
         if (isPlayer) {
@@ -896,6 +1046,15 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
       if (battle?.active) battle.update(dt,motionTime,gateS,this);
       manta.update(motionTime,me.s);
       wu.uManta.value.copy(manta.group.position);
+      kelp.update(me.s, harbour, motionTime, night);
+      const bio = Math.max(night, storm);
+      PARTICLE_GOLD.copy(eff.sun).lerp(GOLD, bio);
+      PARTICLE_SKY.copy(eff.sky).lerp(CYAN, bio);
+      motes.setColors(PARTICLE_GOLD, PARTICLE_SKY);
+      motes.points.position.set(teams ? 0 : me.x * 0.45, 0, -(teams ? last : me.s));
+      motes.points.material.uniforms.uOpacity.value = 0.38 + bio * 0.46;
+      motes.points.material.uniforms.uPixelRatio.value = ratio;
+      motes.update(dt, motionTime, reducedMotion);
 
       // gate
       if (gate && gate.root.visible) {
@@ -909,22 +1068,26 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
           l.m.material.color.setRGB(1, 1, 1).lerp(eff.low, 0.1 + cur.night * 0.08).lerp(GATE_GOLD, cur.night * 0.26 + clamp(l.glow, 0, 1) * 0.22).multiplyScalar(l.tint * (1 - cur.night * 0.06));
           const arch = gate.arches[i], gAmt = clamp(l.glow, 0, 1.2), gNorm = clamp(gAmt, 0, 1);
           arch.mat.color.copy(ARCH_IDLE).lerp(l.glowKind === 1 ? EMERALD_LIGHT : ARCH_HOT, Math.max(gNorm, cur.night * 0.45));
-          arch.mat.opacity = 0.28 + cur.night * 0.18 + gNorm * 0.65;
-          const cr = gAmt * gPulse;
-          if (l.glowKind === 1) gate.glows.setPoint(4 + i, CHANNELS[i], 7.72, 0.15, cr * 0.65, cr * 0.98, cr * 0.68, gAmt > 0.02 ? (2.5 + gAmt * 2.4) * gPulse : 0);
-          else gate.glows.setPoint(4 + i, CHANNELS[i], 7.72, 0.15, cr * 1.0, cr * 0.82, cr * 0.34, gAmt > 0.02 ? (2.5 + gAmt * 2.4) * gPulse : 0);
+          arch.mat.emissive.copy(arch.mat.color); arch.mat.emissiveIntensity = 0.16 + night * 0.36 + gNorm * 0.44;
+          arch.mat.opacity = Math.min(1, 0.28 + night * 0.18 + gNorm * 0.65);
+          const cr = gAmt * gPulse * 0.48;
+          if (l.glowKind === 1) gate.glows.setPoint(i, CHANNELS[i], 7.72, 0.15, cr * 0.65, cr * 0.98, cr * 0.68, gAmt > 0.02 ? (1.65 + gAmt * 1.4) * gPulse : 0);
+          else gate.glows.setPoint(i, CHANNELS[i], 7.72, 0.15, cr * 1.0, cr * 0.82, cr * 0.34, gAmt > 0.02 ? (1.65 + gAmt * 1.4) * gPulse : 0);
         }
         for (let p = 0; p < gate.poles.length; p++) {
           const pl = gate.poles[p];
           pl.glow += (pl.want - pl.glow) * Math.min(1, dt * 10);
-          const gAmt = clamp(pl.glow, 0, 1.2), gNorm = clamp(gAmt, 0, 1), baseNight = Math.max(cur.night * (0.76 + rainMix * 0.2), rainMix * 0.32);
+          const gAmt = clamp(pl.glow, 0, 1.2), gNorm = clamp(gAmt, 0, 1), baseNight = Math.max(night * (0.76 + rainMix * 0.2), weatherMix * 0.32);
           const colTarget = pl.kind === 1 ? EMERALD_LIGHT : POLE_HOT;
           pl.orb.material.color.copy(POLE_IDLE).lerp(colTarget, clamp(Math.max(gNorm, baseNight * 0.85), 0, 1));
           pl.ring.material.color.copy(POLE_IDLE).lerp(colTarget, clamp(Math.max(gNorm, baseNight * 0.6), 0, 1));
           const os = 0.32 + Math.max(gAmt, cur.night * 0.35) * 0.09; pl.orb.scale.set(os, os, os);
           const strength = Math.max(gAmt, baseNight) * gPulse;
-          if (pl.kind === 1 && gAmt > 0.05) gate.glows.setPoint(p, pl.x, 7.22, 0.15, strength * 0.62, strength * 0.98, strength * 0.66, (2.2 + gAmt * 2.6) * gPulse * wetHalo);
-          else gate.glows.setPoint(p, pl.x, 7.22, 0.15, strength * 1.0, strength * 0.78, strength * 0.32, strength > 0.02 ? (2.0 + Math.max(gAmt, baseNight * 0.7) * 2.9) * gPulse * wetHalo : 0);
+          pl.ring.material.emissive.copy(pl.ring.material.color);
+          pl.ring.material.emissiveIntensity = 0.12 + strength * 0.58;
+          pl.beacon.material.uniforms.uColor.value.copy(pl.kind === 1 ? EMERALD : GOLD);
+          pl.beacon.material.uniforms.uOpacity.value = 0.15 + strength * 0.52;
+          pl.beacon.scale.setScalar((0.62 + strength * 0.48) * wetHalo);
         }
         gate.glows.touch();
         const past = Math.max(0, me.s - gateS - 1.2) * (me.speed > 8 ? 1 : 0); gate.sunk = past ? Math.min(9.5, Math.max(gate.sunk, past * 1.25)) : gate.sunk; gate.root.position.y = wave(0, -gateS, motionTime) * 0.25 - gate.sunk; if (gate.sunk > 9.4) gate.root.visible = false;
@@ -932,7 +1095,7 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
       // reef
       reef.up += (reef.want - reef.up) * Math.min(1, dt * (reef.want ? 7 : 2)); reef.m.visible = reef.up > 0.02; reef.m.position.set(reef.x, -2.6 + reef.up * 2.7, -reef.s);
       // islands
-      isle.root.position.set(0, 0, -harbour); isle.root.visible = harbour - lead < 330; if (isle.root.visible) isle.update(dt, motionTime, cur.night);
+      isle.root.position.set(0, 0, -harbour); isle.root.visible = harbour - lead < 330; if (isle.root.visible) isle.update(dt, motionTime, night);
       if (line) line.position.set(0, wave(0, -(harbour - 46), motionTime) * 0.2, -(harbour - 46));
       let scount = 0;
       const s0 = shorePool[scount++]; s0.x = 0; s0.z = -harbour; s0.r = R * 0.93; s0.d = Math.hypot(s0.x, s0.z + me.s);
@@ -958,11 +1121,15 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
         const y = wave(c.x,-c.s,motionTime) + Math.sin(motionTime*3+c.s)*0.1;
         if (i%5 === 4) {
           m4.compose(v3.set(c.x,y,-c.s), q4.setFromAxisAngle(up,0.26*Math.sin(motionTime*1.9)), one);
+          const glow = chestHalos[chests];
+          glow.visible = true; glow.position.set(c.x, y + 0.97, -c.s);
+          glow.material.uniforms.uOpacity.value = (0.52 + night * 0.28) * fPulse;
           treasure.setMatrixAt(chests++,m4);
         }
         m4.compose(v3.set(c.x,y+(i%5 === 4 ? 1.96 : 1.15),-c.s),q4.setFromAxisAngle(up,motionTime*3+(reducedMotion ? 0 : c.s*0.3)),one);
         coinMesh.setMatrixAt(n++,m4);
       }
+      for (let i = chests; i < chestHalos.length; i++) chestHalos[i].visible = false;
       treasure.count = chests; treasure.instanceMatrix.needsUpdate = true;
       coinMesh.count = n; coinMesh.instanceMatrix.needsUpdate = true;
       if (n > 0) coinMesh.material.emissiveIntensity = 0.9 + Math.sin(motionTime*6)*0.22;
@@ -978,13 +1145,14 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
       wu.uSurge.value = clamp(goldWake, 0, 1.2);
       wu.uFever.value = feverMix;
       // camera
+      const sailing = view.mode === 'sail', snap = first || (sailing && camSnap);
       const tall = camera.aspect < 0.8, wide = camera.aspect > 1.6; let wantFov;
       if (view.mode === 'harbour') { const sway = reducedMotion ? 0 : Math.sin(orbit * 0.16) * 5; eyeTo.set(sway + (tall ? 0 : -3), tall ? 12 : 9.5, -harbour + R + (tall ? 36 : 24)); lookTo.set(0, tall ? 4.6 : 4.4, -harbour); if (glance.t > 0) { glance.t -= dt; const k = tall ? 1 : 0.45; lookTo.x += glance.x * 0.75 * k; lookTo.z += Math.max(0, glance.z) * 0.6 * k; } wantFov = tall ? 52 : 46; }
       else if (view.mode === 'finish') { const b = boats[view.focus || 0], sway = reducedMotion ? 0 : Math.sin(time * 0.25) * 2.5; eyeTo.set(b.x - 5 + sway, 4.6, -b.s + 15); lookTo.set(b.x + (W > 700 ? -3.5 : 0), 3.4, -b.s - 6); wantFov = 50; }
       else if (view.mode === 'race') { const mid = (lead + last) / 2, spread = lead - last; const back = 21 + spread * 0.3; eyeTo.set(-12 - spread * 0.14, 12 + spread * 0.2, -last + back); lookTo.set(1.5, 1.6, -(mid + 2)); wantFov = 48; }
       else {
         const rig = CAM_RIGS[cameraView] || CAM_RIGS.chase;
-        const ck = (first || camSnap) ? 1 : Math.min(1, dt * (reducedMotion ? 16 : 5.2));
+        const ck = snap ? 1 : 1 - Math.exp(-dt * (reducedMotion ? 16 : 5.2));
         camSnap = false;
         const ty = tall ? rig.yTall : rig.y, tBack = tall ? rig.backTall : rig.back, tLy = tall ? rig.lyTall : rig.ly, tFov = tall ? rig.fovTall : wide ? rig.fovWide : rig.fov;
         camCur.fx += (rig.fx - camCur.fx) * ck;
@@ -1005,14 +1173,22 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
         lookTo.set(me.x * camCur.lx, camCur.ly, -me.s - camCur.ahead - sc * camCur.surgeAhead);
         wantFov = camCur.fov + (reducedMotion ? 0 : (view.fast || 0) * camCur.fastFov + sc * camCur.surgeFov);
       }
-      const glide = first ? 1 : Math.min(1, dt * (view.mode === 'sail' ? 7 : 1.6));
-      if (view.mode === 'sail' && !first) { eye.z = eyeTo.z + (eye.z - eyeTo.z) * (1 - Math.min(1, dt * 14)); look.z = lookTo.z + (look.z - lookTo.z) * (1 - Math.min(1, dt * 14)); eye.x += (eyeTo.x - eye.x) * glide; eye.y += (eyeTo.y - eye.y) * glide; look.x += (lookTo.x - look.x) * glide; look.y += (lookTo.y - look.y) * glide; }
-      else { eye.lerp(eyeTo, glide); look.lerp(lookTo, glide); }
-      fov += (wantFov - fov) * (first ? 1 : Math.min(1, dt * 4)); first = false;
-      shake = Math.max(0, shake - dt * 1.7); const j = shake * shake * 0.7;
-      camera.position.set(eye.x + (Math.random() - 0.5) * j, eye.y + (Math.random() - 0.5) * j, eye.z); camera.lookAt(look); camera.fov = fov;
+      // 31.12.2026 — Keep the hull steady in a turn. Recoil and strikes settle
+      // through the same spring, while the harbour and finish use a slower glide.
+      if (sailing && storm > 0) {
+        eyeTo.z += storm * 1.75; eyeTo.y += storm * 0.55;
+        lookTo.y += storm * 1.1; lookTo.x *= 1 - storm * 0.38;
+      }
+      cameraRig.setTarget(eyeTo, lookTo);
+      if (snap) cameraRig.snap();
+      cameraRig.update(dt * (sailing || reducedMotion ? 1 : 0.19), motionTime);
+      const lean = sailing && !reducedMotion ? clamp(me.lean, -1, 1) : 0;
+      bank = mix(bank, -lean * 0.028, 1 - Math.exp(-dt * 6));
+      camera.rotateZ(bank);
+      fov = mix(fov, wantFov, snap ? 1 : 1 - Math.exp(-dt * 4));
+      first = false; camera.fov = fov;
       let offset = (inset.top - inset.bottom)*0.5;
-      if (battle?.active && view.mode === 'sail') {
+      if (storm > 0 && sailing) {
         // Frame the crest and the transom inside the actual gap between the
         // question and the answers, including when the prompt wraps on a phone.
         camera.updateMatrixWorld();
@@ -1021,17 +1197,30 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
         v3.set(me.x,-0.4,-me.s+2.5).applyMatrix4(camera.matrixWorldInverse);
         const stern = -v3.y/v3.z;
         const px = Math.max(H*0.25,Math.min(H/(2*Math.tan(fov*Math.PI/360)),(H-inset.top-inset.bottom-10)/(crest-stern)));
-        camera.fov = Math.atan(H/(2*px))*360/Math.PI;
-        offset += px*(crest+stern)*0.5;
+        const frame = battle?.active ? 1 : storm;
+        camera.fov = mix(fov, Math.atan(H/(2*px))*360/Math.PI, frame);
+        offset += frame*px*(crest+stern)*0.5;
       }
       camera.setViewOffset(W, H, 0, -offset, W, H); camera.updateProjectionMatrix();
       sky.position.copy(camera.position); farSea.position.set(camera.position.x, -2.3, camera.position.z);
       water.position.set(Math.round(camera.position.x / CELL) * CELL, 0, Math.round((camera.position.z - CELL * 44) / CELL) * CELL);
-      sun.position.set(me.x - 14, 8 + cur.up * 16, -me.s + 7); sun.target.position.set(me.x, 0, -me.s - 4);
+      // Centre the shadow box between the hull and the approaching arch.
+      const ahead = gate?.root.visible ? clamp((gateS - me.s) * 0.5, 0, 16) : 6;
+      if (view.mode === 'race') sun.target.position.set(0, 2, -(lead + last) * 0.5);
+      else if (view.mode === 'finish') sun.target.position.copy(lookTo);
+      else sun.target.position.set(me.x * 0.5, 2, -me.s - ahead);
+      sun.position.copy(sun.target.position).add(v3.set(dir.x, dir.y + 0.72, dir.z).normalize().multiplyScalar(54));
+      for (let i = 0; i < shafts.length; i++) {
+        const shaft = shafts[i], u = shaft.material.uniforms;
+        shaft.position.set(-57 + i * 15, 31, camera.position.z - 159 - i * 9);
+        u.uTime.value = motionTime;
+        u.uColor.value.copy(eff.sun).lerp(HAZE, 0.32 * (1 - night)).lerp(RIM_BLUE, storm * 0.55);
+        u.uOpacity.value = (i === 1 ? 0.11 : 0.076) * (1 - night * 0.52 + storm * 0.32 + lightning);
+      }
       // 3D slanted rain streaks (only updated when raining, zero per-frame allocations)
       rainMesh.visible = !reducedMotion && rainMix > 0.01;
       if (rainMesh.visible) {
-        const ax = camera.position.x * 0.45 + look.x * 0.55, az = camera.position.z * 0.45 + look.z * 0.55;
+        const ax = camera.position.x * 0.45 + lookTo.x * 0.55, az = camera.position.z * 0.45 + lookTo.z * 0.55;
         const x0 = ax - RAIN_SX * 0.5, z0 = az - RAIN_SZ * 0.5, yMin = Math.max(0.2, camera.position.y - RAIN_SY * 0.72);
         const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
         rainMat.color.copy(RAIN_DAY_COL).lerp(RAIN_NIGHT_COL, cur.night).lerp(LIGHTNING_COL, lightning * 0.65);
@@ -1060,7 +1249,16 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
       renderer.render(scene, camera);
     },
     dispose() {
-      const geos = new Set(), mats = new Set(), texs = new Set(), insts = [];
+      if (disposed) return;
+      disposed = true;
+      // Detach kit meshes before traversing so only the texture set frees their shared maps.
+      for (const mesh of owned) mesh.dispose();
+      owned.length = 0;
+      motes.dispose(); textures.dispose(); sun.shadow.dispose();
+      // Only the custom sails and word banners have private canvas maps.
+      for (const b of boats) b.model.sailMat.map?.dispose();
+      if (gate) for (const sail of gate.sails) sail.tex.t.dispose();
+      const geos = new Set(), mats = new Set(), insts = [];
       scene.traverse(o => {
         if (o.isInstancedMesh && typeof o.dispose === 'function') insts.push(o);
         if (o.geometry) geos.add(o.geometry);
@@ -1070,12 +1268,7 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
           else mats.add(m);
         }
       });
-      for (const m of mats) {
-        if (m.map) texs.add(m.map);
-        if (m.emissiveMap) texs.add(m.emissiveMap);
-      }
       for (let i = 0; i < insts.length; i++) insts[i].dispose();
-      for (const t of texs) t.dispose();
       for (const m of mats) m.dispose();
       for (const g of geos) g.dispose();
       scene.clear();
@@ -1083,7 +1276,6 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
       renderer.forceContextLoss();
     },
   };
-  world.mood(0, true); wake();
-  function wake() { const wu = water.material.uniforms; wu.uFar.value.set(70, 260, 0); }
+  world.mood(0, true);
   return world;
 }

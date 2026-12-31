@@ -146,6 +146,172 @@ const TREES = [
   { x: 322, y: 534, s: 0.9 }, { x: 644, y: 534, s: 0.85 },
 ];
 
+// ---------- Stefan 2.5D visual craft data (pre-allocated, zero per-frame allocations) ----------
+// Painted island shoreline contour (protects pier deck & lighthouse dome while keeping surrounding harbour open for planar water).
+const COVE_COAST_POLY = [
+  [168, 108], [206, 72], [286, 134], [314, 96], [368, 76], [430, 68], [508, 86], [596, 84], [666, 94],
+  [702, 66], [774, 66], [828, 118], [860, 174], [866, 232], [854, 294], [864, 344], [896, 412], [886, 474],
+  [856, 524], [804, 560], [754, 578], [686, 572], [632, 566], [572, 584], [516, 594], [444, 574], [384, 562],
+  [322, 578], [252, 588], [182, 568], [128, 540], [92, 492], [74, 438], [94, 386], [108, 342], [86, 286],
+  [88, 242], [136, 186], [194, 166], [248, 158],
+];
+
+// Layered animated planar harbour ripple bands (3 depth tiers across all 4 coastal water zones).
+const WATER_RIPPLE_BANDS = [
+  // North harbour bay & pier pocket
+  { x: 56,  y: 26,  w: 54, tier: 0, speed: 0.72, phase: 0.2 }, { x: 158, y: 18,  w: 62, tier: 0, speed: 0.64, phase: 1.1 },
+  { x: 266, y: 34,  w: 56, tier: 1, speed: 0.85, phase: 2.0 }, { x: 378, y: 24,  w: 68, tier: 0, speed: 0.68, phase: 2.9 },
+  { x: 492, y: 38,  w: 74, tier: 1, speed: 0.82, phase: 3.7 }, { x: 616, y: 26,  w: 64, tier: 0, speed: 0.70, phase: 4.5 },
+  { x: 742, y: 32,  w: 58, tier: 1, speed: 0.88, phase: 5.2 }, { x: 868, y: 36,  w: 62, tier: 0, speed: 0.66, phase: 0.8 },
+  { x: 96,  y: 78,  w: 48, tier: 1, speed: 0.90, phase: 1.7 }, { x: 146, y: 146, w: 46, tier: 2, speed: 1.05, phase: 2.6 },
+  { x: 204, y: 148, w: 38, tier: 2, speed: 1.10, phase: 3.4 }, { x: 846, y: 84,  w: 48, tier: 1, speed: 0.86, phase: 4.1 },
+  // West & east cove channels
+  { x: 36,  y: 162, w: 44, tier: 1, speed: 0.78, phase: 1.4 }, { x: 34,  y: 256, w: 40, tier: 2, speed: 0.95, phase: 2.3 },
+  { x: 42,  y: 348, w: 44, tier: 1, speed: 0.84, phase: 3.2 }, { x: 36,  y: 444, w: 42, tier: 2, speed: 0.92, phase: 4.6 },
+  { x: 46,  y: 536, w: 50, tier: 1, speed: 0.80, phase: 5.5 },
+  { x: 916, y: 144, w: 46, tier: 1, speed: 0.82, phase: 0.5 }, { x: 912, y: 238, w: 44, tier: 2, speed: 0.96, phase: 1.9 },
+  { x: 918, y: 332, w: 42, tier: 1, speed: 0.86, phase: 2.8 }, { x: 924, y: 432, w: 40, tier: 2, speed: 0.98, phase: 3.9 },
+  { x: 906, y: 528, w: 52, tier: 1, speed: 0.79, phase: 4.8 },
+  // South foreground harbour bay
+  { x: 118, y: 586, w: 66, tier: 1, speed: 0.84, phase: 0.6 }, { x: 226, y: 614, w: 74, tier: 2, speed: 0.96, phase: 1.5 },
+  { x: 334, y: 598, w: 68, tier: 1, speed: 0.88, phase: 2.4 }, { x: 448, y: 618, w: 82, tier: 2, speed: 1.02, phase: 3.3 },
+  { x: 562, y: 604, w: 72, tier: 1, speed: 0.86, phase: 4.2 }, { x: 676, y: 616, w: 76, tier: 2, speed: 0.98, phase: 5.1 },
+  { x: 790, y: 596, w: 64, tier: 1, speed: 0.83, phase: 5.9 }, { x: 882, y: 618, w: 58, tier: 2, speed: 0.94, phase: 1.0 },
+  { x: 174, y: 572, w: 48, tier: 0, speed: 0.74, phase: 3.6 }, { x: 486, y: 588, w: 56, tier: 0, speed: 0.72, phase: 0.3 },
+  { x: 726, y: 584, w: 52, tier: 0, speed: 0.76, phase: 2.1 }, { x: 394, y: 576, w: 44, tier: 0, speed: 0.78, phase: 4.9 },
+];
+
+// Shimmering vertical water light reflection pillars (lanterns, lighthouse, celestial sky path).
+const WATER_LIGHT_PILLARS = [
+  { x: 742, y: 8,   h: 58, w: 32, slices: 8,  phase: 0.4, kind: 'lighthouse' },
+  { x: 888, y: 126, h: 92, w: 28, slices: 10, phase: 1.7, kind: 'lighthouse' },
+  { x: 158, y: 124, h: 52, w: 22, slices: 7,  phase: 2.3, kind: 'lantern' },
+  { x: 146, y: 48,  h: 56, w: 24, slices: 7,  phase: 3.1, kind: 'lantern' },
+  { x: 242, y: 574, h: 58, w: 34, slices: 8,  phase: 4.0, kind: 'lantern' },
+  { x: 726, y: 572, h: 60, w: 36, slices: 8,  phase: 5.2, kind: 'lantern' },
+  { x: 472, y: 4,   h: 64, w: 72, slices: 9,  phase: 0.9, kind: 'sky' },
+  { x: 492, y: 580, h: 56, w: 66, slices: 8,  phase: 2.8, kind: 'sky' },
+];
+
+// Soft angled diagonal volumetric light shafts (sunbeams / moonbeams) sweeping across the cove.
+const VOLUMETRIC_RAYS = [
+  { x: 148, y: 215, rx: 56, ry: 270, angle: 0.46, speed: 0.14, phase: 0.3, weight: 0.85 },
+  { x: 302, y: 238, rx: 74, ry: 310, angle: 0.48, speed: 0.17, phase: 1.6, weight: 1.00 },
+  { x: 458, y: 220, rx: 64, ry: 295, angle: 0.47, speed: 0.15, phase: 2.9, weight: 0.92 },
+  { x: 618, y: 246, rx: 82, ry: 325, angle: 0.49, speed: 0.13, phase: 4.1, weight: 1.05 },
+  { x: 774, y: 210, rx: 62, ry: 280, angle: 0.46, speed: 0.18, phase: 5.3, weight: 0.88 },
+  { x: 882, y: 268, rx: 48, ry: 240, angle: 0.50, speed: 0.16, phase: 0.9, weight: 0.72 },
+];
+
+// Deterministic coastal grass tufts & shore reeds framing cove margins (strictly clear of garden, roads, doors).
+const COASTAL_GRASS = [
+  // North meadow & shore edge
+  { x: 344, y: 146, blades: 4, h: 11, spread: 8, reed: false, speed: 1.90, tint: 0 },
+  { x: 392, y: 116, blades: 4, h: 12, spread: 9, reed: true,  speed: 1.70, tint: 1 },
+  { x: 438, y: 108, blades: 3, h: 10, spread: 7, reed: false, speed: 2.10, tint: 0 },
+  { x: 516, y: 112, blades: 4, h: 12, spread: 8, reed: true,  speed: 1.80, tint: 2 },
+  { x: 568, y: 118, blades: 3, h: 10, spread: 7, reed: false, speed: 2.00, tint: 1 },
+  { x: 612, y: 114, blades: 4, h: 13, spread: 9, reed: true,  speed: 1.65, tint: 0 },
+  { x: 468, y: 186, blades: 3, h: 9,  spread: 7, reed: false, speed: 2.20, tint: 1 },
+  { x: 534, y: 192, blades: 3, h: 9,  spread: 7, reed: false, speed: 1.95, tint: 0 },
+  // West coast & meadow margin
+  { x: 138, y: 214, blades: 4, h: 12, spread: 9, reed: true,  speed: 1.75, tint: 1 },
+  { x: 126, y: 266, blades: 4, h: 13, spread: 9, reed: true,  speed: 1.65, tint: 2 },
+  { x: 148, y: 318, blades: 3, h: 10, spread: 8, reed: false, speed: 2.05, tint: 0 },
+  { x: 136, y: 368, blades: 4, h: 12, spread: 8, reed: true,  speed: 1.80, tint: 1 },
+  { x: 112, y: 422, blades: 4, h: 13, spread: 9, reed: true,  speed: 1.60, tint: 2 },
+  { x: 142, y: 478, blades: 4, h: 11, spread: 8, reed: false, speed: 1.90, tint: 0 },
+  { x: 174, y: 526, blades: 4, h: 13, spread: 9, reed: true,  speed: 1.70, tint: 1 },
+  { x: 264, y: 268, blades: 3, h: 9,  spread: 7, reed: false, speed: 2.15, tint: 0 },
+  { x: 222, y: 326, blades: 3, h: 9,  spread: 7, reed: false, speed: 2.00, tint: 1 },
+  // East coast & cliff margin
+  { x: 668, y: 174, blades: 3, h: 10, spread: 7, reed: false, speed: 2.05, tint: 1 },
+  { x: 822, y: 238, blades: 4, h: 13, spread: 9, reed: true,  speed: 1.70, tint: 2 },
+  { x: 828, y: 294, blades: 4, h: 12, spread: 8, reed: true,  speed: 1.85, tint: 0 },
+  { x: 834, y: 356, blades: 3, h: 11, spread: 8, reed: false, speed: 2.00, tint: 1 },
+  { x: 858, y: 416, blades: 4, h: 13, spread: 9, reed: true,  speed: 1.65, tint: 2 },
+  { x: 834, y: 478, blades: 4, h: 12, spread: 8, reed: true,  speed: 1.80, tint: 0 },
+  { x: 786, y: 522, blades: 4, h: 12, spread: 8, reed: true,  speed: 1.75, tint: 1 },
+  { x: 706, y: 282, blades: 3, h: 9,  spread: 7, reed: false, speed: 2.10, tint: 0 },
+  { x: 734, y: 332, blades: 3, h: 9,  spread: 7, reed: false, speed: 1.95, tint: 1 },
+  // South coastal grass & beach reeds
+  { x: 266, y: 544, blades: 4, h: 13, spread: 9, reed: true,  speed: 1.70, tint: 2 },
+  { x: 322, y: 522, blades: 3, h: 10, spread: 8, reed: false, speed: 2.00, tint: 0 },
+  { x: 386, y: 534, blades: 4, h: 12, spread: 8, reed: true,  speed: 1.80, tint: 1 },
+  { x: 444, y: 542, blades: 3, h: 11, spread: 8, reed: false, speed: 2.10, tint: 0 },
+  { x: 514, y: 552, blades: 4, h: 13, spread: 9, reed: true,  speed: 1.68, tint: 2 },
+  { x: 562, y: 536, blades: 3, h: 10, spread: 7, reed: false, speed: 1.95, tint: 1 },
+  { x: 642, y: 536, blades: 4, h: 12, spread: 9, reed: true,  speed: 1.78, tint: 0 },
+  { x: 696, y: 544, blades: 4, h: 12, spread: 8, reed: true,  speed: 1.72, tint: 1 },
+  { x: 432, y: 472, blades: 3, h: 9,  spread: 7, reed: false, speed: 2.15, tint: 0 },
+  { x: 538, y: 474, blades: 3, h: 9,  spread: 7, reed: false, speed: 2.05, tint: 1 },
+];
+
+// Ground contact AO footprint offsets for interactive stations & painted lantern posts.
+const ZONE_AO = {
+  pier:       { dx: -6, dy: 24, rx: 56, ry: 20, alpha: 0.48 },
+  lighthouse: { dx: 6,  dy: 34, rx: 58, ry: 23, alpha: 0.58 },
+  kettle:     { dx: 0,  dy: 32, rx: 54, ry: 20, alpha: 0.54 },
+  workshop:   { dx: 4,  dy: 34, rx: 58, ry: 22, alpha: 0.56 },
+};
+const POST_AO = [
+  { x: 348, y: 240, rx: 12, ry: 4.8, a: 0.52 },
+  { x: 612, y: 240, rx: 12, ry: 4.8, a: 0.52 },
+  { x: 348, y: 414, rx: 12, ry: 4.8, a: 0.52 },
+  { x: 612, y: 414, rx: 12, ry: 4.8, a: 0.52 },
+  { x: 300, y: 424, rx: 13, ry: 5.0, a: 0.44 },
+  { x: 672, y: 426, rx: 13, ry: 5.0, a: 0.44 },
+  { x: 744, y: 460, rx: 14, ry: 5.2, a: 0.44 },
+];
+const ATMO_POOL_SIZE = 30;
+
+// Soft elliptical dark-indigo radial ambient occlusion contact shadow (zero allocations).
+function drawContactAO(ctx, x, y, rx, ry, intensity = 1) {
+  if (rx <= 0.5 || ry <= 0.5 || intensity <= 0.01) return;
+  const k = clamp(intensity, 0, 1.35);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1, ry / rx);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+  g.addColorStop(0, `rgba(10,18,38,${(0.44 * k).toFixed(3)})`);
+  g.addColorStop(0.42, `rgba(12,22,46,${(0.27 * k).toFixed(3)})`);
+  g.addColorStop(0.76, `rgba(16,28,54,${(0.10 * k).toFixed(3)})`);
+  g.addColorStop(1, 'rgba(16,28,54,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, rx, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+// Multi-stop additive emissive bloom halo (invoke within globalCompositeOperation = 'lighter').
+function drawEmissiveBloom(ctx, x, y, r, innerRgb, outerRgb, alpha) {
+  if (r <= 1 || alpha <= 0.005) return;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(255,252,232,${clamp(alpha * 0.85, 0, 0.95).toFixed(3)})`);
+  g.addColorStop(0.24, `rgba(${innerRgb},${clamp(alpha * 0.54, 0, 0.85).toFixed(3)})`);
+  g.addColorStop(0.58, `rgba(${outerRgb},${clamp(alpha * 0.21, 0, 0.65).toFixed(3)})`);
+  g.addColorStop(1, `rgba(${outerRgb},0)`);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// Trace outer-sea-minus-island path for evenodd planar harbour water clipping.
+function traceWaterMask(ctx, usePainted) {
+  ctx.beginPath();
+  ctx.rect(0, 0, W, H);
+  if (usePainted) {
+    const pts = COVE_COAST_POLY, n = pts.length;
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < n; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+  } else {
+    ctx.roundRect(56, 60, W - 112, H - 120, 74);
+  }
+}
+
 const MOOD_FACE = mood => {
   const eyes = mood === 'excited'
     ? `<path d="M16 24l2-3 2 3-3-2h4zM28 24l2-3 2 3-3-2h4z" fill="#ffd86b" stroke="#142238" stroke-width=".7"/>`
@@ -302,10 +468,32 @@ export function openCove(host, island) {
       zoneIdx: i % RAIN_PUDDLES.length,
     };
   });
-  const extraMotes = Array.from({ length: 18 }, (_, i) => ({
-    x: 68 + (i * 151) % (W - 136), y: 74 + (i * 107) % (H - 148),
-    vx: 10 + (i % 5) * 3.4, phase: i * 1.37, r: 2.1 + (i % 3) * 0.95,
-  }));
+  // Pre-allocated particle pool: drifting golden fireflies (Night/Golden) & sunlit sea-spray motes (Dawn/Day/Rain).
+  const atmoPool = Array.from({ length: ATMO_POOL_SIZE }, (_, i) => {
+    const coast = i % 2 === 0;
+    let hx, hy;
+    if (coast) {
+      const band = i % 4;
+      if (band === 0) { hx = 44 + ((i * 109) % (W - 88)); hy = 28 + ((i * 19) % 56); }
+      else if (band === 2) { hx = 52 + ((i * 127) % (W - 104)); hy = H - 72 + ((i * 23) % 50); }
+      else if (i % 8 < 4) { hx = 28 + ((i * 17) % 72); hy = 128 + ((i * 67) % (H - 256)); }
+      else { hx = W - 98 + ((i * 19) % 70); hy = 128 + ((i * 73) % (H - 256)); }
+    } else {
+      hx = 84 + ((i * 151) % (W - 168));
+      hy = 92 + ((i * 107) % (H - 184));
+    }
+    return {
+      x: hx,
+      y: hy,
+      homeY: hy,
+      vx: 8 + (i % 5) * 3.1,
+      r: coast ? 1.7 + (i % 3) * 0.7 : 2.1 + (i % 3) * 0.85,
+      phase: i * 1.29,
+      twinkleSpd: 2.3 + (i % 5) * 0.55,
+      bobAmp: coast ? 7 + (i % 3) * 3.2 : 12 + (i % 4) * 3.5,
+      coast,
+    };
+  });
   const motes = Array.from({ length: 18 }, (_, i) => ({
     x: 90 + (i * 173) % (W - 180), y: 90 + (i * 97) % (H - 180),
     vx: 7 + (i % 4) * 3.5, phase: i * 1.1, r: 2 + (i % 3) * 0.9,
@@ -1595,7 +1783,7 @@ export function openCove(host, island) {
       for (const tr of TREES) {
         const sway = calm ? 0 : Math.sin(time * 1.8 + tr.x) * 1.4;
         ctx.save(); ctx.translate(tr.x, tr.y); ctx.scale(tr.s, tr.s);
-        ctx.fillStyle = 'rgba(20,34,56,.18)'; ctx.beginPath(); ctx.ellipse(2, 16, 15, 6, 0, 0, Math.PI * 2); ctx.fill();
+        drawContactAO(ctx, 2, 16, 18, 7.2, 0.82);
         ctx.fillStyle = '#6c4f33'; ctx.fillRect(-3, 5, 6, 11);
         ctx.fillStyle = lerpHex('#3d7a54', '#1d473d', nf); ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.moveTo(-16, 8); ctx.lineTo(sway, -18); ctx.lineTo(16, 8); ctx.closePath(); ctx.fill(); ctx.stroke();
@@ -1605,6 +1793,7 @@ export function openCove(host, island) {
       }
       const lampGlow = isNight ? 1.2 : isRain ? 1.12 : 0.25 + nf * 0.75;
       for (const lp of LAMP_POSTS) {
+        drawContactAO(ctx, lp.x, lp.y + 4, 12, 4.8, 0.88);
         const g = ctx.createRadialGradient(lp.x, lp.y - 6, 4, lp.x, lp.y - 6, 46 + nf * 26);
         g.addColorStop(0, `rgba(255,209,102,${Math.min(0.68, 0.42 * lampGlow).toFixed(2)})`);
         g.addColorStop(1, 'rgba(255,209,102,0)');
@@ -1613,6 +1802,144 @@ export function openCove(host, island) {
         ctx.fillStyle = '#ffd86b'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.4;
         ctx.beginPath(); ctx.arc(lp.x, lp.y - 14, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       }
+    }
+
+    // Pillar 2: Planar-style reflective harbour water, Fresnel sky reflections & shimmering light pillars
+    const tAnim = calm ? 0 : time;
+    const dioramaLevel = Math.max(state.readiness, islandLit * 5);
+    const aoStrength = isNight ? 0.84 : isRain ? 0.80 : isSunset ? 1.04 : 1.0 - nf * 0.16;
+    {
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
+      traceWaterMask(ctx, coveBgReady);
+      ctx.clip('evenodd');
+
+      // Fresnel-tinted sky reflection gradient matched to active atmosphere (Dawn/Day, Golden, Rain, Night)
+      const fresnel = ctx.createLinearGradient(0, 0, 0, H);
+      if (isSunset) {
+        fresnel.addColorStop(0, 'rgba(255,196,124,.26)');
+        fresnel.addColorStop(0.24, 'rgba(232,146,112,.11)');
+        fresnel.addColorStop(0.55, 'rgba(72,98,136,.08)');
+        fresnel.addColorStop(0.82, 'rgba(218,144,108,.12)');
+        fresnel.addColorStop(1, 'rgba(255,182,110,.22)');
+      } else if (isNight) {
+        fresnel.addColorStop(0, 'rgba(128,182,244,.22)');
+        fresnel.addColorStop(0.26, 'rgba(30,62,112,.16)');
+        fresnel.addColorStop(0.62, 'rgba(12,28,62,.18)');
+        fresnel.addColorStop(1, 'rgba(142,192,248,.16)');
+      } else if (isRain) {
+        fresnel.addColorStop(0, 'rgba(154,196,224,.20)');
+        fresnel.addColorStop(0.35, 'rgba(36,72,102,.15)');
+        fresnel.addColorStop(0.75, 'rgba(24,52,78,.16)');
+        fresnel.addColorStop(1, 'rgba(148,190,218,.18)');
+      } else {
+        // Auto mode transitions smoothly from sunlit Dawn/Day -> Golden twilight -> Starry night
+        const topR = mix(186, 132, nf), topG = mix(236, 184, nf), topB = mix(255, 242, nf);
+        const botR = mix(255, 140, nf), botG = mix(232, 188, nf), botB = mix(184, 244, nf);
+        fresnel.addColorStop(0, `rgba(${topR},${topG},${topB},${(0.20 + (1 - nf) * 0.05).toFixed(3)})`);
+        fresnel.addColorStop(0.32, `rgba(${mix(118, 28, nf)},${mix(196, 58, nf)},${mix(220, 108, nf)},.08)`);
+        fresnel.addColorStop(0.72, `rgba(${mix(98, 22, nf)},${mix(176, 46, nf)},${mix(204, 92, nf)},.10)`);
+        fresnel.addColorStop(1, `rgba(${botR},${botG},${botB},${(0.16 + nf * 0.03).toFixed(3)})`);
+      }
+      ctx.fillStyle = fresnel;
+      ctx.fillRect(0, 0, W, H);
+
+      // Layered animated planar ripple bands (3 depth tiers)
+      const ripRgb = isSunset ? '255,224,168'
+        : isNight ? '186,224,255'
+          : isRain ? '194,226,246'
+            : nf > 0.55 ? '204,230,255' : '242,252,255';
+      ctx.lineCap = 'round';
+      for (let i = 0; i < WATER_RIPPLE_BANDS.length; i++) {
+        const rb = WATER_RIPPLE_BANDS[i];
+        const drift = calm ? 0 : Math.sin(tAnim * rb.speed + rb.phase) * (5 + rb.tier * 2.5);
+        const breath = calm ? 0.68 : 0.45 + 0.55 * Math.sin(tAnim * (rb.speed * 1.45) + rb.phase * 1.3);
+        const alpha = (rb.tier === 0 ? 0.10 : rb.tier === 1 ? 0.15 : 0.21) * breath * (isRain ? 0.82 : 1);
+        const halfW = rb.w * (0.44 + breath * 0.14);
+        const rx = rb.x + drift, ry = rb.y;
+        ctx.strokeStyle = `rgba(${ripRgb},${alpha.toFixed(3)})`;
+        ctx.lineWidth = rb.tier === 0 ? 1.15 : rb.tier === 1 ? 1.65 : 2.15;
+        ctx.beginPath();
+        ctx.moveTo(rx - halfW, ry);
+        ctx.quadraticCurveTo(rx, ry - (1.8 + rb.tier * 0.7), rx + halfW, ry);
+        ctx.stroke();
+        // Subtle Fresnel trough echo beneath near/mid crests
+        if (rb.tier > 0) {
+          ctx.strokeStyle = `rgba(12,34,62,${(alpha * 0.42).toFixed(3)})`;
+          ctx.lineWidth = 1.0;
+          ctx.beginPath();
+          ctx.moveTo(rx - halfW * 0.72, ry + 2.8);
+          ctx.quadraticCurveTo(rx, ry + 1.4, rx + halfW * 0.72, ry + 2.8);
+          ctx.stroke();
+        }
+      }
+
+      // Warm vertical shimmering lantern, lighthouse & celestial reflection pillars on water
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const lanternRefl = isNight ? 1.18 : isRain ? 1.02 : isSunset ? 0.86 : 0.34 + nf * 0.78;
+      const lighthouseRefl = (state.canFlyBeacon || dioramaLevel >= 50 ? 1.15 : 0.72) * (isNight ? 1.2 : isSunset ? 0.96 : isRain ? 1.0 : 0.45 + nf * 0.7);
+      const skyPillarRgb = isSunset ? '255,204,118'
+        : isNight ? '168,220,255'
+          : isRain ? '176,214,238'
+            : nf >= 0.62 ? '174,222,255' : nf >= 0.3 ? '255,214,132' : '255,244,202';
+      const skyPillarStr = isSunset ? 0.96 : isNight ? 0.74 : isRain ? 0.44 : 0.62;
+
+      for (let i = 0; i < WATER_LIGHT_PILLARS.length; i++) {
+        const p = WATER_LIGHT_PILLARS[i];
+        const strength = p.kind === 'lighthouse' ? lighthouseRefl : p.kind === 'sky' ? skyPillarStr : lanternRefl;
+        if (strength <= 0.05) continue;
+        const colRgb = p.kind === 'sky' ? skyPillarRgb : '255,212,110';
+        const baseA = (p.kind === 'sky' ? 0.14 : 0.18) * strength;
+        // Soft specular reflection bloom envelope
+        ctx.save();
+        ctx.translate(p.x, p.y + p.h * 0.46);
+        ctx.scale(1, (p.h * 0.56) / Math.max(1, p.w));
+        const pg = ctx.createRadialGradient(0, 0, 1, 0, 0, p.w);
+        pg.addColorStop(0, `rgba(${colRgb},${clamp(baseA, 0, 0.34).toFixed(3)})`);
+        pg.addColorStop(0.55, `rgba(${colRgb},${clamp(baseA * 0.42, 0, 0.2).toFixed(3)})`);
+        pg.addColorStop(1, `rgba(${colRgb},0)`);
+        ctx.fillStyle = pg;
+        ctx.beginPath(); ctx.arc(0, 0, p.w, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+
+        // Horizontal wave-sliced shimmering reflection bars
+        const n = p.slices;
+        for (let k = 0; k < n; k++) {
+          const u = k / Math.max(1, n - 1);
+          const sy = p.y + u * p.h;
+          const shimmer = calm ? 0.72 : 0.42 + 0.58 * Math.sin(tAnim * 3.1 + k * 1.15 + p.phase);
+          const wobble = calm ? Math.sin(k * 1.4 + p.phase) * 2.2 : Math.sin(tAnim * 2.5 + k * 0.92 + p.phase) * (2.6 + u * 4.2);
+          const sw = p.w * (0.34 + Math.sin(u * Math.PI) * 0.52) * (0.76 + shimmer * 0.34);
+          const sa = clamp((0.10 + shimmer * 0.16) * strength * (1 - u * 0.35), 0, 0.42);
+          ctx.strokeStyle = `rgba(${colRgb},${sa.toFixed(3)})`;
+          ctx.lineWidth = 1.4 + (1 - u) * 1.25;
+          ctx.beginPath();
+          ctx.moveTo(p.x + wobble - sw * 0.5, sy);
+          ctx.lineTo(p.x + wobble + sw * 0.5, sy);
+          ctx.stroke();
+        }
+      }
+
+      // Shimmering water reflection streaks for each lit Shoreline Mastery Lantern
+      for (let i = 0; i < 20; i++) {
+        if (!isLit(save, island.items[i].id)) continue;
+        const lx = 290 + i * 19.5;
+        for (let k = 0; k < 4; k++) {
+          const sy = 44 + k * 7.2;
+          const sh = calm ? 0.7 : 0.45 + 0.55 * Math.sin(tAnim * 3.6 + i * 0.8 + k * 1.4);
+          const dx = calm ? 0 : Math.sin(tAnim * 2.4 + i + k * 1.1) * (1.8 + k * 0.6);
+          const hw = 5.4 - k * 0.85;
+          ctx.strokeStyle = `rgba(255,216,107,${clamp((0.14 + sh * 0.2) * lanternRefl, 0, 0.42).toFixed(3)})`;
+          ctx.lineWidth = 1.5 - k * 0.2;
+          ctx.beginPath();
+          ctx.moveTo(lx + dx - hw, sy);
+          ctx.lineTo(lx + dx + hw, sy);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+      ctx.restore();
     }
 
     // Rainy Harbour puddles & expanding translucent water ripples on sea & harbour stone
@@ -1700,12 +2027,11 @@ export function openCove(host, island) {
     ctx.stroke();
     ctx.fillStyle = '#5c3a1e'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.arc(MOORED_BOAT.bollardX, MOORED_BOAT.bollardY, 2.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    // Wooden rowboat craft & subtle water reflection shadow
+    // Wooden rowboat craft & soft radial contact shadow on water
     ctx.save();
     ctx.translate(boatX, boatY);
     ctx.rotate(boatTilt);
-    ctx.fillStyle = 'rgba(14,34,56,.24)';
-    ctx.beginPath(); ctx.ellipse(-1, 6, 17, 7.5, 0, 0, Math.PI * 2); ctx.fill();
+    drawContactAO(ctx, -1, 6, 19, 8.2, 0.78 * aoStrength);
     // Outer cedar hull
     ctx.fillStyle = lerpHex('#9c5e34', '#6d442a', nf);
     ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.8;
@@ -1740,12 +2066,22 @@ export function openCove(host, island) {
     ctx.restore();
     ctx.restore();
 
-    // 20 Shoreline Lanterns mirroring real island mastery!
+    // 20 Shoreline Lanterns mirroring real island mastery (with additive emissive bloom on lit lanterns)
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const shoreBloomA = isNight ? 0.62 : isRain ? 0.56 : isSunset ? 0.48 : 0.34 + nf * 0.28;
+    for (let i = 0; i < 20; i++) {
+      if (!isLit(save, island.items[i].id)) continue;
+      const lx = 290 + i * 19.5, ly = 58;
+      const pulse = calm ? 0 : Math.sin(tAnim * 3 + i) * 2.2;
+      drawEmissiveBloom(ctx, lx, ly, 16 + nf * 5 + pulse, '255,216,107', '245,168,48', shoreBloomA);
+    }
+    ctx.restore();
     for (let i = 0; i < 20; i++) {
       const lx = 290 + i * 19.5, ly = 58, lit = isLit(save, island.items[i].id);
       if (lit) {
         ctx.fillStyle = 'rgba(245,181,48,.48)';
-        ctx.beginPath(); ctx.arc(lx, ly, 10 + Math.sin(time * 3 + i) * 1.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(lx, ly, 9.5 + (calm ? 0 : Math.sin(tAnim * 3 + i) * 1.4), 0, Math.PI * 2); ctx.fill();
       }
       ctx.fillStyle = lit ? '#f5b530' : '#fff'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.4;
       ctx.beginPath(); ctx.arc(lx, ly, 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -1786,28 +2122,38 @@ export function openCove(host, island) {
       }
       const crop = CROPS.find(c => c.id === t.crop);
       if (t.stage === 'planted' && crop) {
+        drawContactAO(ctx, cx, cy + 7, 7, 3.0, 0.55 * aoStrength);
         ctx.fillStyle = crop.color; ctx.beginPath(); ctx.arc(cx, cy + 4, 5, 0, Math.PI * 2); ctx.fill();
       } else if (t.stage === 'growing' && crop) {
         const p = clamp(t.age / t.grow, 0.2, 1);
+        drawContactAO(ctx, cx, cy + 13, 8, 3.4, 0.6 * aoStrength);
         ctx.strokeStyle = '#3b8c6e'; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.moveTo(cx, cy + 12); ctx.lineTo(cx, cy + 12 - 18 * p); ctx.stroke();
         ctx.fillStyle = crop.color; ctx.beginPath(); ctx.arc(cx, cy + 10 - 18 * p, 5 + 3 * p, 0, Math.PI * 2); ctx.fill();
       } else if (t.stage === 'ready' && crop) {
-        const glow = 13 + Math.sin(time * 5 + t.index) * 2.5;
-        ctx.fillStyle = 'rgba(255,216,107,.45)'; ctx.beginPath(); ctx.arc(cx, cy - 2, glow, 0, Math.PI * 2); ctx.fill();
+        const bloomPulse = calm ? 0 : Math.sin(tAnim * 4.8 + t.index) * 3.2;
+        drawContactAO(ctx, cx, cy + 14, 9.5, 3.8, 0.65 * aoStrength);
+        // Multi-stop additive emissive bloom halo around ready-to-harvest golden blooms
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const innerRgb = crop.id === 'bulb' ? '148,244,202' : crop.id === 'orchid' ? '255,176,184' : '255,222,122';
+        drawEmissiveBloom(ctx, cx, cy - 5, 24 + bloomPulse + nf * 6, innerRgb, '255,196,82', isNight ? 0.62 : isSunset ? 0.52 : 0.44 + nf * 0.16);
+        ctx.restore();
+        const glow = 13 + (calm ? 0 : Math.sin(tAnim * 5 + t.index) * 2.5);
+        ctx.fillStyle = 'rgba(255,216,107,.42)'; ctx.beginPath(); ctx.arc(cx, cy - 2, glow, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = '#28734a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy + 14); ctx.lineTo(cx, cy - 4); ctx.stroke();
         ctx.fillStyle = crop.bloom; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.arc(cx, cy - 6, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         // Fluttering garden butterfly hovering above ready blooms
-        const bx = cx + Math.cos(time * 3.1 + t.index * 1.7) * 14, by = cy - 12 + Math.sin(time * 5.2 + t.index) * 4;
-        const wing = 3 + Math.abs(Math.sin(time * 16 + t.index)) * 3;
+        const bx = cx + Math.cos(tAnim * 3.1 + t.index * 1.7) * 14, by = cy - 12 + Math.sin(tAnim * 5.2 + t.index) * 4;
+        const wing = 3 + Math.abs(Math.sin(tAnim * 16 + t.index)) * 3;
         ctx.fillStyle = '#fff5cc';
         ctx.beginPath(); ctx.ellipse(bx - 2.5, by, wing, 2.5, -0.3, 0, Math.PI * 2); ctx.ellipse(bx + 2.5, by, wing, 2.5, 0.3, 0, Math.PI * 2); ctx.fill();
       }
     }
 
     // Progressive "Cloud Gardens" diorama growth tied to real cove readiness & mastery
-    const diorama = Math.max(state.readiness, islandLit * 5);
+    const diorama = dioramaLevel;
     if (diorama >= 25) {
       // Glowing warm lantern garlands strung along top & bottom edges of the garden
       for (const gy of [GARDEN.y - 4, GARDEN.y + GARDEN.h + 4]) {
@@ -1819,19 +2165,62 @@ export function openCove(host, island) {
         for (let i = 1; i <= 7; i++) {
           const u = i / 8, lx = GARDEN.x - 4 + (GARDEN.w + 8) * u, ly = gy + Math.sin(u * Math.PI) * 5.5;
           ctx.fillStyle = i % 2 ? '#ffd86b' : '#f79aa1';
-          ctx.beginPath(); ctx.arc(lx, ly, 3.2 + Math.sin(time * 4 + i) * 0.5, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(lx, ly, 3.2 + (calm ? 0 : Math.sin(tAnim * 4 + i) * 0.5), 0, Math.PI * 2); ctx.fill();
         }
       }
     }
     if (diorama >= 50) {
       // Dynamic coastal blossom clusters blooming around the garden perimeter
       for (let i = 0; i < BLOSSOM_CLUSTERS.length; i++) {
-        const b = BLOSSOM_CLUSTERS[i], sway = Math.sin(time * 2.4 + i) * 1.4;
+        const b = BLOSSOM_CLUSTERS[i], sway = calm ? 0 : Math.sin(tAnim * 2.4 + i) * 1.4;
         ctx.fillStyle = '#2d7a4f';
         ctx.beginPath(); ctx.arc(b.x, b.y + 3, 7, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = b.c;
         ctx.beginPath(); ctx.arc(b.x - 3 + sway, b.y - 1, 3.3, 0, Math.PI * 2); ctx.arc(b.x + 3 + sway, b.y + 1, 3.1, 0, Math.PI * 2); ctx.arc(b.x + sway, b.y - 4, 2.8, 0, Math.PI * 2); ctx.fill();
       }
+    }
+
+    // Pillar 5A: Wind-swaying deterministic coastal grass tufts & shore reeds along cove margins
+    {
+      const windAmp = isRain ? 4.2 : isSunset ? 3.0 : isNight ? 2.1 : 2.6;
+      const grassBase0 = isNight ? '#214742' : isRain ? '#335950' : isSunset ? '#738544' : lerpHex('#47844d', '#224943', nf);
+      const grassBase1 = isNight ? '#2b5850' : isRain ? '#3f6b5e' : isSunset ? '#8b994e' : lerpHex('#5d9d58', '#2c5a50', nf);
+      const grassBase2 = isNight ? '#35665c' : isRain ? '#4c7b6c' : isSunset ? '#a8aa5c' : lerpHex('#79ae62', '#35695b', nf);
+      const reedPlume = isNight ? '#7c8b86' : isRain ? '#958f74' : isSunset ? '#e6c072' : lerpHex('#d5b774', '#867f6a', nf);
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let i = 0; i < COASTAL_GRASS.length; i++) {
+        const g = COASTAL_GRASS[i];
+        const wind = calm ? 0
+          : Math.sin(tAnim * g.speed + g.x * 0.04) * windAmp
+            + Math.sin(tAnim * (g.speed * 1.85) + g.y * 0.03) * (windAmp * 0.28);
+        // Ground contact root occlusion
+        ctx.fillStyle = `rgba(12,24,42,${(0.18 * aoStrength).toFixed(3)})`;
+        ctx.beginPath(); ctx.ellipse(g.x, g.y + 1.2, g.spread * 0.72, 2.6, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = g.tint === 0 ? grassBase0 : g.tint === 1 ? grassBase1 : grassBase2;
+        ctx.lineWidth = g.reed ? 1.7 : 1.55;
+        const mid = (g.blades - 1) * 0.5;
+        for (let b = 0; b < g.blades; b++) {
+          const offset = b - mid;
+          const bx = g.x + offset * (g.spread / Math.max(1, g.blades - 1));
+          const bh = g.h * (1 - Math.abs(offset) * 0.14);
+          const fan = offset * (g.reed ? 2.4 : 2.9);
+          const tipX = bx + fan + wind * (0.85 + (bh / 13) * 0.35);
+          const tipY = g.y - bh;
+          ctx.beginPath();
+          ctx.moveTo(bx, g.y);
+          ctx.quadraticCurveTo(bx + fan * 0.38 + wind * 0.35, g.y - bh * 0.54, tipX, tipY);
+          ctx.stroke();
+          // Seed plume on tallest shore reed blade
+          if (g.reed && b === Math.floor(mid)) {
+            ctx.fillStyle = reedPlume;
+            ctx.beginPath();
+            ctx.ellipse(tipX, tipY + 0.8, 1.5, 2.7, (fan + wind) * 0.06, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+      ctx.restore();
     }
 
     // Subtle glowing constellation lines connecting adjacent collected golden stars (>= 4 collected; warm shimmer at 12/12)
@@ -1904,26 +2293,45 @@ export function openCove(host, island) {
       ctx.restore();
     }
 
-    // 12 Optional Collectible Golden Stars (pulsing rays & gentle bob)
+    // 12 Optional Collectible Golden Stars (hovering contact AO, additive bloom & gentle bob)
     for (const s of COVE_STARS) {
       if (state.stars.has(s.id)) continue;
-      const bob = Math.sin(time * 3.2 + s.id) * 3;
-      const aura = 15 + Math.sin(time * 4.5 + s.id) * 3;
+      const bob = calm ? 0 : Math.sin(tAnim * 3.2 + s.id) * 3;
+      const aura = 15 + (calm ? 0 : Math.sin(tAnim * 4.5 + s.id) * 3);
+      drawContactAO(ctx, s.x, s.y + 14, 10 - bob * 0.35, 3.8 - bob * 0.12, 0.48 * aoStrength);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      drawEmissiveBloom(ctx, s.x, s.y + bob, 20 + (calm ? 0 : Math.sin(tAnim * 4.5 + s.id) * 3), '255,222,120', '245,176,56', isNight ? 0.56 : 0.38);
+      ctx.restore();
       ctx.fillStyle = 'rgba(255,216,107,.35)';
       ctx.beginPath(); ctx.arc(s.x, s.y + bob, aura, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#ffd86b'; ctx.strokeStyle = '#142238'; ctx.lineWidth = 1.6;
-      drawStarShape(ctx, s.x, s.y + bob, 11, 5, Math.sin(time * 1.4 + s.id) * 0.25);
+      drawStarShape(ctx, s.x, s.y + bob, 11, 5, calm ? 0 : Math.sin(tAnim * 1.4 + s.id) * 0.25);
       ctx.fill(); ctx.stroke();
+    }
+
+    // Pillar 1: Contact AO Shadows beneath painted lantern posts & garden corners
+    if (coveBgReady) {
+      for (let i = 0; i < POST_AO.length; i++) {
+        const pa = POST_AO[i];
+        drawContactAO(ctx, pa.x, pa.y, pa.rx, pa.ry, pa.a * aoStrength);
+      }
     }
 
     // Determine recommended active landmark for a subtle vertical light-pillar cue
     const activeGoal = state.canFlyBeacon ? 'lighthouse' : state.energy < 22 ? 'kettle' : state.oil >= FORGE_OIL_COST ? 'workshop' : 'pier';
 
-    // 4 Corner Landmark Buildings (with warm glowing windows as night falls)
+    // 4 Corner Landmark Buildings (grounded with Contact AO + glowing windows & beacons)
     for (const z of ZONES) {
       const active = nearZone && nearZone.id === z.id;
-      const pulse = 0.5 + 0.5 * Math.sin(time * 3.6 + z.x * 0.01);
+      const pulse = calm ? 0.55 : 0.5 + 0.5 * Math.sin(tAnim * 3.6 + z.x * 0.01);
       ctx.save(); ctx.translate(z.x, z.y);
+      // Grounding Contact AO beneath each interactive station footprint
+      const zao = ZONE_AO[z.id];
+      if (zao) {
+        const stIntensity = (coveBgReady ? zao.alpha : 0.88) * aoStrength;
+        drawContactAO(ctx, zao.dx, zao.dy, zao.rx, zao.ry, stIntensity);
+      }
       if (z.id === activeGoal) {
         const beam = ctx.createLinearGradient(0, -110, 0, 12);
         beam.addColorStop(0, 'rgba(255,216,107,0)');
@@ -1997,6 +2405,48 @@ export function openCove(host, island) {
       ctx.strokeStyle = active ? '#ffd86b' : 'rgba(255,255,255,.22)'; ctx.lineWidth = 1.4; ctx.stroke();
       ctx.fillStyle = '#fff'; ctx.font = '700 11.5px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(z.name, 0, 59);
+      ctx.restore();
+    }
+
+    // Pillar 4A: Multi-stop additive emissive bloom halos on Lighthouse Crown & Harbour Lanterns
+    {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const bloomScale = isNight ? 1.05 : isRain ? 0.92 : isSunset ? 0.78 : 0.36 + nf * 0.68;
+      // Grand Lighthouse crown emissive bloom + incandescent star flare when beacon is ready/lit
+      const lhPulse = calm ? 0 : Math.sin(tAnim * 3.8) * 5.5;
+      const lhReady = state.canFlyBeacon || state.beaconLit;
+      const lhR = (lhReady ? 84 : 62) + nf * 18 + lhPulse;
+      const lhA = clamp((lhReady ? 0.72 : 0.44) * bloomScale + (lhReady ? 0.16 : 0), 0.18, 0.88);
+      drawEmissiveBloom(ctx, 728, 112, lhR, '255,226,126', '255,168,68', lhA);
+      if (lhReady || isNight) {
+        // Subtle crisp optical cross-glint on the lighthouse lens
+        const glintW = (lhReady ? 34 : 22) + (calm ? 0 : Math.sin(tAnim * 4.4) * 4);
+        const glintA = clamp((lhReady ? 0.34 : 0.20) * bloomScale, 0.08, 0.42);
+        const hg = ctx.createLinearGradient(728 - glintW, 112, 728 + glintW, 112);
+        hg.addColorStop(0, 'rgba(255,248,214,0)');
+        hg.addColorStop(0.5, `rgba(255,248,214,${glintA.toFixed(3)})`);
+        hg.addColorStop(1, 'rgba(255,248,214,0)');
+        ctx.fillStyle = hg;
+        ctx.fillRect(728 - glintW, 110.5, glintW * 2, 3);
+      }
+      // Harbour hanging lanterns & garden corner lantern posts
+      if (coveBgReady) {
+        for (let i = 1; i < PAINTED_LAMPS.length; i++) {
+          const lp = PAINTED_LAMPS[i];
+          const p = calm ? 0 : Math.sin(tAnim * 3.4 + lp.x * 0.05) * 3;
+          drawEmissiveBloom(ctx, lp.x, lp.y, lp.r * 0.78 + nf * 14 + p, lp.color, '245,164,58', 0.44 * bloomScale);
+        }
+      } else {
+        for (let i = 0; i < LAMP_POSTS.length; i++) {
+          const lp = LAMP_POSTS[i];
+          const p = calm ? 0 : Math.sin(tAnim * 3.4 + lp.x * 0.05) * 3;
+          drawEmissiveBloom(ctx, lp.x, lp.y - 14, 34 + nf * 16 + p, '255,220,116', '245,166,54', 0.48 * bloomScale);
+        }
+      }
+      // Moored rowboat bow brass lantern pinpoint bloom
+      const boatBowX = boatX + Math.cos(boatTilt) * 13.5, boatBowY = boatY + Math.sin(boatTilt) * 13.5;
+      drawEmissiveBloom(ctx, boatBowX, boatBowY, 16 + nf * 8, '255,224,124', '245,170,56', 0.36 * bloomScale);
       ctx.restore();
     }
 
@@ -2079,7 +2529,9 @@ export function openCove(host, island) {
       const lg = ctx.createRadialGradient(13, 4, 2, 13, 4, 26 + nf * 24);
       lg.addColorStop(0, `rgba(255,216,107,${(0.32 + nf * 0.42).toFixed(2)})`); lg.addColorStop(1, 'rgba(255,216,107,0)');
       ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(13, 4, 26 + nf * 24, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(20,34,56,.26)'; ctx.beginPath(); ctx.ellipse(0, 20 + bob, 14, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+      // Grounded two-stage dark-indigo radial Contact AO shadow beneath Barnaby & Pip
+      drawContactAO(ctx, 0, 20 + bob, 17.5 - bob * 0.45, 6.8 - bob * 0.16, 0.94 * aoStrength);
+      drawContactAO(ctx, 0, 20 + bob, 9.5 - bob * 0.25, 3.6 - bob * 0.1, 0.62 * aoStrength);
       // Animated legs
       ctx.fillStyle = '#142238';
       ctx.fillRect(-6, 13, 4.5, 6 + walkSwing * 2); ctx.fillRect(1.5, 13, 4.5, 6 - walkSwing * 2);
@@ -2087,9 +2539,13 @@ export function openCove(host, island) {
       ctx.fillStyle = def.color; ctx.strokeStyle = '#142238'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.roundRect(-12, -5, 24, 21, 7); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(-4, 2, 1.8, 0, Math.PI * 2); ctx.arc(4, 2, 1.8, 0, Math.PI * 2); ctx.arc(-4, 9, 1.8, 0, Math.PI * 2); ctx.arc(4, 9, 1.8, 0, Math.PI * 2); ctx.fill();
-      // Handheld brass lantern
+      // Handheld brass lantern + additive emissive bloom halo
       ctx.strokeStyle = '#142238'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(11, -1); ctx.lineTo(14, 4); ctx.stroke();
       ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(14, 7, 3.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      drawEmissiveBloom(ctx, 14, 7, 16 + nf * 10, '255,224,124', '245,168,54', isNight ? 0.56 : isRain ? 0.48 : 0.24 + nf * 0.34);
+      ctx.restore();
       // Head & facial traits
       ctx.fillStyle = '#f4cfa8'; ctx.beginPath(); ctx.arc(0, -14, 10.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       if (n.id === 'barnaby') {
@@ -2150,7 +2606,9 @@ export function openCove(host, island) {
       drawStarShape(ctx, 0, -35, 6.5, 3, time * 1.4);
       ctx.fillStyle = '#ffd86b'; ctx.fill();
     }
-    ctx.fillStyle = 'rgba(20,34,56,.28)'; ctx.beginPath(); ctx.ellipse(0, 21 + pbob, 15, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+    // Grounded two-stage dark-indigo radial Contact AO shadow beneath the walking Sailor
+    drawContactAO(ctx, 0, 21 + pbob, 19.5 - pbob * 0.5, 7.4 - pbob * 0.18, 0.98 * aoStrength);
+    drawContactAO(ctx, 0, 21 + pbob, 10.5 - pbob * 0.28, 3.9 - pbob * 0.1, 0.68 * aoStrength);
     // Animated walking legs
     ctx.fillStyle = '#142238';
     ctx.fillRect(-6.5, 14, 5, 6.5 + stride * 3); ctx.fillRect(1.5, 14, 5, 6.5 - stride * 3);
@@ -2159,9 +2617,13 @@ export function openCove(host, island) {
     ctx.beginPath(); ctx.roundRect(-13, -5, 26, 22, 8); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#bc2130'; ctx.beginPath(); ctx.roundRect(-9, -6, 18, 5, 2.5); ctx.fill();
     ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(-4, 4, 1.7, 0, Math.PI * 2); ctx.arc(4, 4, 1.7, 0, Math.PI * 2); ctx.fill();
-    // Swinging handheld brass lantern
+    // Swinging handheld brass lantern + additive emissive bloom halo
     ctx.strokeStyle = '#142238'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(player.face * 12, -1); ctx.lineTo(plx, ply - 2); ctx.stroke();
     ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(plx, ply + 1, 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    drawEmissiveBloom(ctx, plx, ply + 1, 20 + nf * 14, '255,226,128', '248,172,56', isNight ? 0.62 : isRain ? 0.52 : 0.26 + nf * 0.36);
+    ctx.restore();
     // Head & sailor cap
     ctx.fillStyle = '#f6d5b4'; ctx.beginPath(); ctx.arc(0, -14, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(-11.5, -26, 23, 7.5, 3.5); ctx.fill(); ctx.stroke();
@@ -2188,29 +2650,50 @@ export function openCove(host, island) {
         ctx.beginPath(); ctx.arc(mx, my, m.r, 0, Math.PI * 2); ctx.fill();
       }
     }
-    // Extra golden sun motes in Sunset mode or glowing fireflies in Starry Night mode
-    if (isSunset || isNight) {
-      for (const em of extraMotes) {
-        const mx = ((em.x + (calm ? 0 : time * em.vx * (isSunset ? 1.15 : 0.7))) % (W - 72)) + 36;
-        const my = em.y + (calm ? 0 : Math.sin(time * (isNight ? 2.1 : 1.35) + em.phase) * 16);
-        const pulse = calm ? 0.72 : 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(time * (isNight ? 4.2 : 2.6) + em.phase));
-        const haloR = em.r * (isNight ? 5.2 : 4.2);
-        const fg = ctx.createRadialGradient(mx, my, 0.8, mx, my, haloR);
-        if (isNight) {
-          fg.addColorStop(0, `rgba(255,244,162,${(0.88 * pulse).toFixed(2)})`);
-          fg.addColorStop(0.5, `rgba(176,248,178,${(0.32 * pulse).toFixed(2)})`);
-          fg.addColorStop(1, 'rgba(176,248,178,0)');
+    // Pillar 5B: Pre-allocated pool of drifting golden fireflies (Night/Golden) & sunlit sea-spray motes (Dawn/Day/Rain)
+    {
+      const fireflyMix = isNight || isSunset ? 1 : isRain ? 0 : clamp((nf - 0.26) / 0.28, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < ATMO_POOL_SIZE; i++) {
+        const p = atmoPool[i];
+        const wave = calm ? 0.72 : 0.5 + 0.5 * Math.sin(tAnim * p.twinkleSpd + p.phase);
+        const tw = calm ? 0.66 : 0.16 + 0.84 * wave * wave;
+        if (fireflyMix >= 0.5 || (fireflyMix > 0.08 && !p.coast)) {
+          // Twinkling golden fireflies (Night / Golden Sunset / twilight)
+          const fAlpha = tw * (isNight ? 0.92 : isSunset ? 0.78 : clamp(fireflyMix * 0.95, 0.22, 0.88));
+          const haloR = p.r * (isNight ? 5.2 : 4.3);
+          const fg = ctx.createRadialGradient(p.x, p.y, 0.5, p.x, p.y, haloR);
+          if (isNight || nf > 0.68) {
+            fg.addColorStop(0, `rgba(255,248,180,${fAlpha.toFixed(3)})`);
+            fg.addColorStop(0.45, `rgba(196,248,162,${(fAlpha * 0.42).toFixed(3)})`);
+            fg.addColorStop(1, 'rgba(196,248,162,0)');
+          } else {
+            fg.addColorStop(0, `rgba(255,238,168,${fAlpha.toFixed(3)})`);
+            fg.addColorStop(0.5, `rgba(255,178,96,${(fAlpha * 0.36).toFixed(3)})`);
+            fg.addColorStop(1, 'rgba(255,178,96,0)');
+          }
+          ctx.fillStyle = fg;
+          ctx.beginPath(); ctx.arc(p.x, p.y, haloR, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = `rgba(255,252,216,${clamp(fAlpha * 1.05, 0, 1).toFixed(3)})`;
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 0.64, 0, Math.PI * 2); ctx.fill();
         } else {
-          fg.addColorStop(0, `rgba(255,232,164,${(0.75 * pulse).toFixed(2)})`);
-          fg.addColorStop(0.55, `rgba(255,168,104,${(0.28 * pulse).toFixed(2)})`);
-          fg.addColorStop(1, 'rgba(255,168,104,0)');
+          // Sunlit sea-spray motes (Dawn / Day / Rainy Harbour)
+          const sprayRgb = isRain ? '206,234,252' : nf < 0.16 ? '255,246,222' : '232,250,255';
+          const sAlpha = tw * (isRain ? 0.44 : p.coast ? 0.62 : 0.42) * (1 - fireflyMix * 0.5);
+          const haloR = p.r * 3.4;
+          const sg = ctx.createRadialGradient(p.x, p.y, 0.4, p.x, p.y, haloR);
+          sg.addColorStop(0, `rgba(${sprayRgb},${sAlpha.toFixed(3)})`);
+          sg.addColorStop(0.55, `rgba(182,232,248,${(sAlpha * 0.32).toFixed(3)})`);
+          sg.addColorStop(1, 'rgba(182,232,248,0)');
+          ctx.fillStyle = sg;
+          ctx.beginPath(); ctx.arc(p.x, p.y, haloR, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = `rgba(255,255,255,${clamp(sAlpha * 0.9, 0, 0.85).toFixed(3)})`;
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 0.52, 0, Math.PI * 2); ctx.fill();
         }
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = fg;
-        ctx.beginPath(); ctx.arc(mx, my, haloR, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = isNight ? '#fff8c4' : '#ffe49e';
-        ctx.beginPath(); ctx.arc(mx, my, em.r * 0.72, 0, Math.PI * 2); ctx.fill();
       }
+      ctx.restore();
     }
     // Soaring coastal seagulls (quietly tucked away during heavy rain or night)
     ctx.globalAlpha = isRain ? 0.16 : isNight ? 0.24 : 0.78 - nf * 0.28;
@@ -2247,6 +2730,95 @@ export function openCove(host, island) {
       }
       ctx.restore();
     }
+    ctx.globalAlpha = 1;
+
+    // Pillar 3: Volumetric Sunbeam / Moonbeam God Rays (diagonal feathered shafts, frozen under reduced motion)
+    {
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
+      ctx.globalCompositeOperation = 'lighter';
+      let rayCoreRgb, rayEdgeRgb, rayBaseA;
+      if (isSunset) {
+        rayCoreRgb = '255,218,136'; rayEdgeRgb = '255,164,84'; rayBaseA = 0.092;
+      } else if (isNight) {
+        rayCoreRgb = '166,220,255'; rayEdgeRgb = '112,170,242'; rayBaseA = 0.072;
+      } else if (isRain) {
+        rayCoreRgb = '186,218,242'; rayEdgeRgb = '136,178,214'; rayBaseA = 0.036;
+      } else if (nf >= 0.68) {
+        rayCoreRgb = '168,220,255'; rayEdgeRgb = '118,174,244'; rayBaseA = 0.068;
+      } else if (nf >= 0.32) {
+        rayCoreRgb = '255,216,134'; rayEdgeRgb = '255,174,98'; rayBaseA = 0.080;
+      } else if (nf >= 0.15) {
+        // Gentle sunlit Day sky shafts
+        rayCoreRgb = '238,248,255'; rayEdgeRgb = '210,236,255'; rayBaseA = 0.062;
+      } else {
+        // Warm golden Dawn shafts
+        rayCoreRgb = '255,228,162'; rayEdgeRgb = '255,192,126'; rayBaseA = 0.074;
+      }
+      for (let i = 0; i < VOLUMETRIC_RAYS.length; i++) {
+        const ray = VOLUMETRIC_RAYS[i];
+        const drift = calm ? 0 : Math.sin(tAnim * ray.speed + ray.phase) * 18;
+        const breath = calm ? 0.78 : 0.64 + 0.36 * Math.sin(tAnim * (ray.speed * 1.35) + ray.phase * 1.6);
+        const a = rayBaseA * ray.weight * breath;
+        ctx.save();
+        ctx.translate(ray.x + drift, ray.y);
+        ctx.rotate(ray.angle);
+        ctx.scale(ray.rx, ray.ry);
+        const rg = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+        rg.addColorStop(0, `rgba(${rayCoreRgb},${a.toFixed(4)})`);
+        rg.addColorStop(0.36, `rgba(${rayCoreRgb},${(a * 0.62).toFixed(4)})`);
+        rg.addColorStop(0.72, `rgba(${rayEdgeRgb},${(a * 0.22).toFixed(4)})`);
+        rg.addColorStop(1, `rgba(${rayEdgeRgb},0)`);
+        ctx.fillStyle = rg;
+        ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // Pillar 4B: Filmic warm-key / cool-shadow edge vignette & cohesive atmosphere color-grading pass
+    {
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, 0, W, H, 18); ctx.clip();
+      // Subtle warm-key / lunar-key directional wash (keeps central gameplay & labels crisp)
+      const keyGrad = ctx.createLinearGradient(0, 0, W * 0.78, H * 0.82);
+      if (isSunset) {
+        keyGrad.addColorStop(0, 'rgba(255,188,104,.10)');
+        keyGrad.addColorStop(0.55, 'rgba(255,156,96,.02)');
+        keyGrad.addColorStop(1, 'rgba(42,28,74,.10)');
+      } else if (isNight) {
+        keyGrad.addColorStop(0, 'rgba(132,190,250,.07)');
+        keyGrad.addColorStop(0.5, 'rgba(22,42,84,.01)');
+        keyGrad.addColorStop(1, 'rgba(8,14,38,.12)');
+      } else if (isRain) {
+        keyGrad.addColorStop(0, 'rgba(156,196,226,.06)');
+        keyGrad.addColorStop(0.55, 'rgba(26,52,78,.01)');
+        keyGrad.addColorStop(1, 'rgba(10,22,42,.11)');
+      } else {
+        keyGrad.addColorStop(0, `rgba(${mix(255, 138, nf)},${mix(232, 188, nf)},${mix(176, 246, nf)},.07)`);
+        keyGrad.addColorStop(0.55, 'rgba(255,220,164,0)');
+        keyGrad.addColorStop(1, `rgba(${mix(18, 10, nf)},${mix(42, 20, nf)},${mix(68, 48, nf)},${(0.06 + nf * 0.05).toFixed(3)})`);
+      }
+      ctx.fillStyle = keyGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Cool-shadow filmic edge vignette (clear center r < 0.56 so text & actors retain high contrast)
+      ctx.save();
+      ctx.translate(W * 0.5, H * 0.5);
+      ctx.scale(1, H / W);
+      const vigR = W * 0.62;
+      const vig = ctx.createRadialGradient(0, 0, vigR * 0.56, 0, 0, vigR);
+      const vigRgb = isSunset ? '24,20,52' : isNight ? '6,13,34' : isRain ? '10,24,44' : `${mix(14, 8, nf)},${mix(32, 16, nf)},${mix(56, 40, nf)}`;
+      const vigMax = isNight ? 0.32 : isRain ? 0.27 : isSunset ? 0.25 : 0.17 + nf * 0.13;
+      vig.addColorStop(0, `rgba(${vigRgb},0)`);
+      vig.addColorStop(0.68, `rgba(${vigRgb},${(vigMax * 0.34).toFixed(3)})`);
+      vig.addColorStop(1, `rgba(${vigRgb},${vigMax.toFixed(3)})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(-W * 0.55, -W * 0.55, W * 1.1, W * 1.1);
+      ctx.restore();
+      ctx.restore();
+    }
+
     ctx.globalAlpha = 1;
     // Rising world-space floating text popups (crisp arcade feedback)
     for (const f of floaters) {
@@ -2317,7 +2889,8 @@ export function openCove(host, island) {
     if (modalTick) { modalTick(dt); return; }
 
     // Step pre-allocated Rainy Harbour streaks & ripples in-place (zero GC spikes, respects reduced motion)
-    if (atmosphere === 'rain' && !reduced()) {
+    const isCalm = reduced();
+    if (atmosphere === 'rain' && !isCalm) {
       for (let i = 0; i < MAX_RAIN; i++) {
         const d = rainDrops[i];
         d.x -= d.speed * 0.24 * dt;
@@ -2339,6 +2912,20 @@ export function openCove(host, island) {
           r.x = z.x + (Math.random() * 2 - 1) * z.rx;
           r.y = z.y + (Math.random() * 2 - 1) * z.ry;
         }
+      }
+    }
+
+    // Step pre-allocated firefly / sunlit sea-spray pool in-place (zero allocations, zero motion under reduced motion)
+    if (!isCalm) {
+      const fireflyMode = atmosphere === 'night' || atmosphere === 'sunset' || (atmosphere === 'auto' && visualNight >= 0.35);
+      const driftMul = atmosphere === 'rain' ? 1.45 : fireflyMode ? 0.62 : 1.05;
+      for (let i = 0; i < ATMO_POOL_SIZE; i++) {
+        const p = atmoPool[i];
+        p.x += p.vx * driftMul * dt;
+        if (p.x > W - 26) p.x = 26 + ((p.x - (W - 26)) % 40);
+        const freq = fireflyMode ? 1.45 : 2.05;
+        const amp = fireflyMode ? p.bobAmp : p.bobAmp * 0.62;
+        p.y = clamp(p.homeY + Math.sin(time * freq + p.phase) * amp, 18, H - 18);
       }
     }
 

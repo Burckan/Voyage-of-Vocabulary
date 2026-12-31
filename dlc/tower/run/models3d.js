@@ -1,5 +1,7 @@
 // 29.12.2026: the Observatory and the climb share one wardrobe and the same articulated models.
 // The caller supplies the small local Three bundle. Reading the wardrobe needs neither a DOM nor WebGL.
+import { bakeVertexAO, createBloomHalo, createGothicTextures, createWindBannerShader } from './visuals3d.js';
+
 export const SCHOLAR_OUTFITS = [
   { id: 'apprentice', name: 'Apprentice Cloak', band: 'Band 6.0', desc: 'Classic cobalt academy cloak and brass-clasped folio satchel.', unlock: { chapters: 0, stars: 0 }, cloakColor: '#2957a8', trimColor: '#ffd166', hatColor: '#182454', scarfColor: '#ffd166' },
   { id: 'archivist', name: 'Royal Archivist', band: 'Band 7.0', desc: 'Emerald-velvet scholarly mantle with gold-trimmed lapels.', unlock: { chapters: 2, stars: 3 }, cloakColor: '#1b6d55', trimColor: '#f7d06b', hatColor: '#103b30', scarfColor: '#5ee6a8' },
@@ -40,12 +42,48 @@ export function saveScholarSpec(spec) {
 const PI = Math.PI, TAU = 2 * PI, GOLD = '#efb451', PALE = '#ffe498', INK = '#151631';
 const clamp = x => Math.max(0, Math.min(1, x));
 
-// Bake all the little pieces fixed to each joint into one indexed, vertex-coloured surface.
-// Only the joints and independently lit materials need separate draws. No cross-scene GPU cache.
-function workshop(T, shadows = false) {
-  const batches = new Map(), resources = new Set();
-  const enamel = new T.MeshLambertMaterial({ vertexColors: true });
+// 31.12.2026: wardrobe swaps share the painted canvases. Only geometry, instance
+// buffers and materials belong to a model. A missing canvas still allows a later retry.
+const textureCache = new WeakMap();
+function modelTextures(T) {
+  let maps = textureCache.get(T);
+  if (!maps) {
+    maps = createGothicTextures(T);
+    if (maps.bloomHalo) textureCache.set(T, maps);
+  }
+  return maps;
+}
+
+// Compensate for the albedo of the dyed maps in linear light, keeping the outfit
+// colours legible. Obsidian already supplies the dark body of the stone.
+const albedoGain = {
+  parchment: [1.48, 1.83, 2.86], goldTrim: [1.94, 2.95, 6.2],
+  ashlar: [1.66, 1.76, 1.86], obsidian: [1.34, 1.32, 1.21],
+};
+
+// Bake fixed pieces into one indexed draw per joint and surface, retaining their local UVs.
+function workshop(T, detailed = false) {
+  const batches = new Map(), resources = new Set(), palette = new Map();
+  const maps = detailed ? modelTextures(T) : null;
+  let enamel;
   const tint = new T.Color();
+  function surface(name, ...colors) {
+    if (!maps[name]) return;
+    const mat = new T.MeshLambertMaterial({ map: maps[name], vertexColors: true });
+    mat.color.setRGB(...albedoGain[name]);
+    for (const color of colors) palette.set(color, mat);
+  }
+  function mount(parent, mesh) {
+    parent.add(mesh);
+    resources.add(mesh.geometry); resources.add(mesh.material);
+    if (mesh.isInstancedMesh) resources.add(mesh);
+    return mesh;
+  }
+  function glow(parent, color, size, opacity, x = 0, y = 0, z = 0) {
+    const halo = createBloomHalo(T, maps.bloomHalo, { color, size, opacity });
+    halo.position.set(x, y, z);
+    return mount(parent, halo);
+  }
   function joint(parent, x = 0, y = 0, z = 0) {
     const pivot = new T.Group();
     pivot.position.set(x, y, z);
@@ -53,20 +91,33 @@ function workshop(T, shadows = false) {
     return pivot;
   }
   function part(parent, geo, paint, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
-    const mat = paint.isMaterial ? paint : enamel;
+    const mat = paint.isMaterial ? paint : palette.get(paint) || (enamel ??= new T.MeshLambertMaterial({ vertexColors: true }));
     if (!batches.has(parent)) batches.set(parent, new Map());
     const byMaterial = batches.get(parent);
-    if (!byMaterial.has(mat)) byMaterial.set(mat, { pos: [], norm: [], col: [], idx: [] });
-    const { pos, norm, col, idx } = byMaterial.get(mat);
+    if (!byMaterial.has(mat)) byMaterial.set(mat, { pos: [], norm: [], col: [], uv: [], idx: [] });
+    const { pos, norm, col, uv, idx } = byMaterial.get(mat);
     if (rz) geo.rotateZ(rz);
     if (rx) geo.rotateX(rx);
     if (ry) geo.rotateY(ry);
     const p = geo.attributes.position, n = geo.attributes.normal, base = pos.length / 3;
-    if (mat === enamel) tint.set(paint);
+    if (!paint.isMaterial) tint.set(paint);
+    let uScale = 1, vScale = 1, u0 = 0, v0 = 0;
+    if (mat.map) {
+      const { radiusTop, radius, tube, width, height } = geo.parameters;
+      if (mat.map === maps.ashlar && width) {
+        // Cut small voussoirs from a course instead of shrinking four courses onto each block.
+        uScale = width / 1.3; vScale = height;
+        u0 = 0.17 + x + z; v0 = 0.31 + y - height / 2;
+      } else if (radiusTop || tube) {
+        const span = mat.map === maps.goldTrim ? 0.48 : 1.3;
+        uScale = Math.max(1, Math.round(TAU * (radiusTop || radius) / span));
+      }
+    }
     for (let i = 0; i < p.count; i++) {
       pos.push(p.getX(i) + x, p.getY(i) + y, p.getZ(i) + z);
       norm.push(n.getX(i), n.getY(i), n.getZ(i));
-      if (mat === enamel) col.push(tint.r, tint.g, tint.b);
+      if (!paint.isMaterial) col.push(tint.r, tint.g, tint.b);
+      if (mat.map) uv.push(u0 + geo.attributes.uv.getX(i) * uScale, v0 + geo.attributes.uv.getY(i) * vScale);
     }
     if (geo.index) for (let i = 0; i < geo.index.count; i++) idx.push(base + geo.index.getX(i));
     else for (let i = 0; i < p.count; i++) idx.push(base + i);
@@ -77,22 +128,27 @@ function workshop(T, shadows = false) {
   const oval = (p, c, w, h, d, ...pose) => part(p, new T.SphereGeometry(1, 12, 8).scale(w, h, d), c, ...pose);
   const gem = (p, c, w, h, d, ...pose) => part(p, new T.IcosahedronGeometry(1).scale(w, h, d), c, ...pose);
   const ring = (p, c, r, tube, ...pose) => part(p, new T.TorusGeometry(r, tube, 6, 32), c, ...pose);
-  function finish() {
-    for (const [parent, byMaterial] of batches) for (const [mat, { pos, norm, col, idx }] of byMaterial) {
+  function finish(root) {
+    for (const [parent, byMaterial] of batches) for (const [mat, { pos, norm, col, uv, idx }] of byMaterial) {
       const geo = new T.BufferGeometry();
       geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
       geo.setAttribute('normal', new T.Float32BufferAttribute(norm, 3));
       if (col.length) geo.setAttribute('color', new T.Float32BufferAttribute(col, 3));
+      if (uv.length) geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
       geo.setIndex(idx);
-      const mesh = new T.Mesh(geo, mat);
-      mesh.castShadow = shadows && mat === enamel;
-      parent.add(mesh);
-      resources.add(geo); resources.add(mat);
+      if (detailed && mat.vertexColors) bakeVertexAO(geo, { min: mat === enamel ? 0.72 : 0.57, radialWeight: 0.33 });
+      const mesh = mount(parent, new T.Mesh(geo, mat));
+      mesh.castShadow = mesh.receiveShadow = detailed && mat.isMeshLambertMaterial === true;
     }
     batches.clear();
-    return () => { for (const r of resources) r.dispose(); resources.clear(); };
+    return () => {
+      // The dungeon sweeps remaining scene maps after disposing a model.
+      root?.removeFromParent();
+      for (const r of resources) r.dispose();
+      resources.clear();
+    };
   }
-  return { joint, part, box, drum, oval, gem, ring, finish };
+  return { joint, part, box, drum, oval, gem, ring, finish, maps, surface, mount, glow };
 }
 
 // A staff's origin is its light source so the cast always starts at the moving crest.
@@ -104,6 +160,7 @@ function equipStaff(T, kit, grip, relic) {
   for (const y of [-1.89, -1.12, -0.93, -0.32, -0.23]) drum(staffGroup, GOLD, 0.058, 0.052, 0.057, 9, 0, y);
   drum(staffGroup, PALE, 0.12, 0.055, 0.12, 8, 0, -0.21);
   const spinner = joint(staffGroup);
+  let light;
   if (relic.id === 'quill') {
     spinner.rotation.z = -0.32;
     drum(spinner, PALE, 0.009, 0.024, 0.63, 6, 0, 0.087);
@@ -112,12 +169,14 @@ function equipStaff(T, kit, grip, relic) {
       gem(spinner, i % 2 ? staffGemMat : GOLD, 0.043, length, 0.032, side * length * 0.65, i * 0.071 - 0.04, 0, 0, 0, -side * 0.68);
     }
     gem(staffGroup, staffGemMat, 0.082, 0.097, 0.082, 0, -0.125);
+    light = kit.glow(staffGroup, relic.gemColor, 0.72, 0.6, 0, -0.125);
   } else if (relic.id === 'lantern') {
     box(staffGroup, GOLD, 0.044, 0.54, 0.05, 0.19, 0.04);
     box(staffGroup, PALE, 0.27, 0.04, 0.05, 0.095, 0.31);
     ring(spinner, GOLD, 0.055, 0.015, 0, 0.25);
     part(spinner, new T.ConeGeometry(0.215, 0.12, 6), GOLD, 0, 0.15);
     drum(spinner, staffGemMat, 0.128, 0.1, 0.25, 6, 0, -0.02);
+    light = kit.glow(spinner, relic.gemColor, 0.99, 0.6, 0, -0.02);
     drum(spinner, GOLD, 0.17, 0.105, 0.067, 6, 0, -0.16);
     for (let i = 0; i < 6; i++) box(spinner, GOLD, 0.019, 0.28, 0.019, Math.sin(i * PI / 3) * 0.139, -0.02, Math.cos(i * PI / 3) * 0.139);
   } else if (relic.id === 'astrolabe') {
@@ -125,15 +184,17 @@ function equipStaff(T, kit, grip, relic) {
     ring(spinner, PALE, 0.196, 0.019, 0, 0, 0, -0.9, 0.85);
     gem(spinner, PALE, 0.04, 0.04, 0.04, 0.24);
     gem(staffGroup, staffGemMat, 0.103, 0.145, 0.103);
+    light = kit.glow(staffGroup, relic.gemColor, 0.91, 0.6);
   } else {
     gem(spinner, staffGemMat, 0.155, 0.32, 0.155, 0, 0.105);
+    light = kit.glow(spinner, relic.gemColor, 1.18, 0.6, 0, 0.105);
     for (let i = 0; i < 5; i++) {
       const a = i * TAU / 5;
       part(staffGroup, new T.ConeGeometry(0.073, 0.35, 4), GOLD, Math.sin(a) * 0.147, -0.005, Math.cos(a) * 0.147, 0.43, a);
     }
     ring(staffGroup, PALE, 0.17, 0.024, 0, -0.047, 0, PI / 2);
   }
-  return { staffGroup, staffGemMat, spinner };
+  return { staffGroup, staffGemMat, spinner, light };
 }
 
 export function buildScholarHero(T, spec = DEFAULT_SCHOLAR) {
@@ -143,6 +204,11 @@ export function buildScholarHero(T, spec = DEFAULT_SCHOLAR) {
   const kit = workshop(T, true), { joint, part, oval, box, drum, ring, gem } = kit;
   const root = joint(), body = joint(root, 0, 1, 0), chest = joint(body, 0, 0.07);
   const leather = '#824025', hide = '#b56633', sole = '#371e29', skin = '#d99362', hair = '#3b2132';
+  // Keep the Astronomer's ice-blue piping out of the warm metal tint.
+  const woven = [cloth, velvet, silk, leather, hide, sole, '#ffe5af', '#bf8650', '#633725'], metal = [GOLD, PALE];
+  (outfit.id === 'astronomer' ? woven : metal).push(trim);
+  kit.surface('parchment', ...woven);
+  kit.surface('goldTrim', ...metal);
   // Local -Z is forward. The split mantle flares around the knees on a stride.
   oval(body, velvet, 0.32, 0.2, 0.265);
   part(chest, new T.CylinderGeometry(0.32, 0.355, 0.71, 12).scale(1, 1, 0.78), cloth, 0, 0.335);
@@ -219,7 +285,7 @@ export function buildScholarHero(T, spec = DEFAULT_SCHOLAR) {
   gem(satchel, trim, 0.05, 0.057, 0.04, 0, 0.045, 0.195);
 
   const scarf = joint(chest, -0.267, 0.856, 0.218), folds = [];
-  const scarfMat = new T.MeshLambertMaterial({ color: silk, emissive: silk });
+  const scarfMat = new T.MeshLambertMaterial({ color: silk, emissive: silk, map: kit.maps.parchment, vertexColors: true });
   for (let i = 0; i < 8; i++) {
     const fold = i ? joint(folds[i - 1], 0, 0, 0.195) : scarf;
     box(fold, scarfMat, 0.234 - i * 0.009, 0.033, 0.212, 0, 0, 0.097);
@@ -227,9 +293,10 @@ export function buildScholarHero(T, spec = DEFAULT_SCHOLAR) {
     folds.push(fold);
   }
   const grip = joint(right.elbow, 0.067, -0.322, 0);
-  const { staffGroup, staffGemMat, spinner } = equipStaff(T, kit, grip, relic);
+  const { staffGroup, staffGemMat, spinner, light } = equipStaff(T, kit, grip, relic);
   const halo = outfit.id === 'sovereign' ? joint(head, 0, 0.885) : null;
   if (halo) {
+    kit.glow(halo, '#ffd35b', 1.49, 0.39, 0, 0.035);
     ring(halo, GOLD, 0.403, 0.026, 0, 0, 0, PI / 2);
     for (let i = 0; i < 18; i++) {
       const a = i * TAU / 18;
@@ -301,35 +368,66 @@ export function buildScholarHero(T, spec = DEFAULT_SCHOLAR) {
     }
     scarfMat.emissiveIntensity = 0.24 + fever * 1.05;
     staffGemMat.emissiveIntensity = 0.76 + Math.sin(clock * 3.8) * 0.16 + fever * 0.52;
+    light.material.uniforms.uOpacity.value = 0.27 + staffGemMat.emissiveIntensity * 0.41;
   }
   pose(0);
   return { root, body, coatL, coatR, armL: left.arm, armR: right.arm, legL: left.thigh, legR: right.thigh,
-    scarf, staffGroup, staffGemMat, halo, satchel, pose, dispose: kit.finish() };
+    scarf, staffGroup, staffGemMat, halo, satchel, pose, dispose: kit.finish(root) };
+}
+
+// 31.12.2026: two interleaved paths of faceted crystals, one draw and one reusable
+// transform. Absolute time keeps the Observatory's still frame deterministic.
+function orbitShards(T, kit, parent, { count, color, radius, y, size, speed }) {
+  const geo = new T.SphereGeometry(1, 4, 2);
+  const mat = new T.MeshLambertMaterial({ color: PALE, emissive: color, emissiveIntensity: 0.66, flatShading: true });
+  const shards = kit.mount(parent, new T.InstancedMesh(geo, mat, count));
+  shards.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  shards.frustumCulled = false; // The Sentinel's shatter expands past the initial bounds.
+  const pose = new T.Object3D();
+  return (t, pulse = 0) => {
+    const r = radius * (1 + pulse * 0.84);
+    for (let i = 0; i < count; i++) {
+      const dir = i % 2 ? -1 : 1, a = TAU * i / count + dir * t * speed;
+      const s = size * (0.77 + 0.23 * Math.cos(i * 2.4 + t * 1.8));
+      pose.position.set(r * Math.sin(a), y + r * (dir * 0.19 + 0.26 * Math.sin(a + dir * 0.8)), r * Math.cos(a));
+      pose.rotation.set(0.28 * Math.sin(a), t * 2 + i, dir * 0.38 + 0.19 * Math.cos(a));
+      pose.scale.set(s, s * 2.36, s);
+      pose.updateMatrix();
+      shards.setMatrixAt(i, pose.matrix);
+    }
+    shards.instanceMatrix.needsUpdate = true;
+  };
 }
 
 export function buildCohesionSentinel(T) {
-  const { joint, part, box, drum, ring, gem, finish } = workshop(T);
+  const kit = workshop(T, true), { joint, part, box, drum, ring, gem, finish, maps } = kit;
   const group = joint(), float = joint(group), heart = joint(float), rings = [], wings = [];
-  const coreMat = new T.MeshLambertMaterial({ color: '#392452', emissive: '#ff9c2c', flatShading: true });
+  const armor = maps.obsidian ? '#d2bdef' : INK, inset = maps.obsidian ? '#fff5ff' : '#66608c';
+  kit.surface('obsidian', armor, inset);
+  kit.surface('goldTrim', GOLD, PALE);
+  const coreMat = new T.MeshLambertMaterial({ color: maps.obsidian ? '#ebc9ff' : '#392452', map: maps.obsidian,
+    vertexColors: true, emissive: '#ff9c2c', flatShading: true });
   const amber = new T.MeshBasicMaterial({ color: '#ffce61' });
   gem(heart, coreMat, 0.89, 1.15, 0.86);
   // Black crystal armour leaves a bright diamond pupil visible from the stairs.
   for (const side of [-1, 1]) {
-    gem(heart, INK, 0.42, 0.88, 0.49, side * 0.49, -0.06, 0.21, 0, 0, -side * 0.38);
+    gem(heart, armor, 0.42, 0.88, 0.49, side * 0.49, -0.06, 0.21, 0, 0, -side * 0.38);
     box(heart, GOLD, 0.74, 0.135, 0.16, side * 0.388, 0.24, 0.706, 0, 0, side * 0.42);
     const wing = joint(float, 2.09 * side);
     wings.push(wing);
-    box(wing, '#2b274b', 0.51, 1.64, 0.58);
-    box(wing, '#66608c', 0.32, 1.41, 0.052, 0, 0, 0.301);
+    box(wing, armor, 0.51, 1.64, 0.58);
+    box(wing, inset, 0.32, 1.41, 0.052, 0, 0, 0.301);
     box(wing, amber, 0.051, 0.92, 0.03, 0, -0.02, 0.337);
     gem(wing, PALE, 0.141, 0.209, 0.098, 0, 0.228, 0.354);
     for (const sign of [-1, 1]) {
       box(wing, GOLD, 0.608, 0.134, 0.667, 0, sign * 0.754);
-      part(wing, new T.ConeGeometry(0.419, 0.66, 4), '#4c436d', 0, sign * 1.142, 0, sign < 0 ? PI : 0, PI / 4);
+      part(wing, new T.ConeGeometry(0.419, 0.66, 4), inset, 0, sign * 1.142, 0, sign < 0 ? PI : 0, PI / 4);
       gem(wing, amber, 0.065, 0.114, 0.065, 0, 1.5 * sign);
     }
   }
   gem(heart, amber, 0.177, 0.352, 0.15, 0, -0.029, 0.808);
+  const pupil = kit.glow(heart, '#ffac38', 1.78, 0.7, 0, -0.029, 0.835);
+  const orbit = orbitShards(T, kit, float, { count: 12, color: '#ff8d32', radius: 1.73, y: 0, size: 0.079, speed: 0.72 });
   for (let i = 0; i < 2; i++) {
     const band = joint(float), r = 1.19 + 0.36 * i;
     rings.push(band);
@@ -351,6 +449,8 @@ export function buildCohesionSentinel(T) {
     heart.rotation.y = Math.sin(t * 1.64) * 0.27;
     heart.scale.setScalar(1 - pulse * 0.84);
     coreMat.emissiveIntensity = 0.39 + Math.sin(t * 3) * 0.14 + fury * 0.25 + pulse * 2.1;
+    pupil.material.uniforms.uOpacity.value = 0.49 + 0.36 * coreMat.emissiveIntensity;
+    orbit(t, pulse);
     for (let i = 0; i < 2; i++) {
       const sign = i ? 1 : -1;
       rings[i].rotation.set(sign * (0.29 + Math.sin(t * 1.4) * 0.12), sign * 0.53, sign * (t * (0.72 + 0.23 * i + fury) + pulse * 2));
@@ -360,7 +460,7 @@ export function buildCohesionSentinel(T) {
     }
   }
   update(0);
-  return { group, coreMat, rings, wings, update, dispose: finish() };
+  return { group, coreMat, rings, wings, update, dispose: finish(group) };
 }
 
 export function buildUpdraftPad(T) {
@@ -396,19 +496,41 @@ export function buildUpdraftPad(T) {
   return { group, rings, update, dispose };
 }
 
+// A fork cut into the fly keeps the two gold-edged tails on the same strip of cloth.
+function spirePennants(T, kit, group, count) {
+  const geo = new T.PlaneGeometry(0.43, 0.198, 10, 4).translate(0.215, 0, 0);
+  const { position, uv } = geo.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const notch = 1 - Math.abs(uv.getY(i) * 2 - 1);
+    position.setX(i, position.getX(i) - 0.13 * notch * uv.getX(i) ** 3);
+  }
+  const mat = createWindBannerShader(T, { anchor: 'left', baseColor: '#ac2450', tipColor: '#ffcf66', sway: 0.063, speed: 2.15 });
+  return kit.mount(group, new T.InstancedMesh(geo, mat, count));
+}
+
 // The tower stands on y=0. Each named storey turns with the caller's group, with its
 // chapter number available on the pivot for a gallery that wants to pick a storey.
 export function buildSpireDiorama(T, progress = {}) {
-  const { joint, part, box, drum, ring, gem, finish } = workshop(T);
+  const kit = workshop(T, true), { joint, part, box, drum, ring, gem, finish } = kit;
   const group = joint(), rings = [], clouds = [];
+  // The first courtyard is open before the player has earned a single pennant.
   const unlocked = Math.max(1, Math.min(5, Number(progress.unlockedChapters ?? progress.chapters) || 1));
+  const completed = progress.chapters ?? (progress.summited ? 5 : progress.unlockedChapters);
+  const conquered = Math.max(0, Math.min(5, Math.floor(Number(completed) || 0)));
+  const flags = conquered ? spirePennants(T, kit, group, conquered * 2) : null;
+  const pole = new T.Object3D();
   const stars = Math.max(0, Math.min(12, Number(progress.stars) || 0));
   const lit = new T.MeshBasicMaterial({ color: '#ffcf6d' }), blue = new T.MeshBasicMaterial({ color: '#8be3ff' });
   const beaconMat = new T.MeshLambertMaterial({ color: PALE, emissive: progress.summited ? '#ffcf52' : '#ff9346', flatShading: true });
   const stone = '#7d8ab2', edge = '#c2cce8', shade = '#424769', roof = '#263665';
+  const plinth = kit.maps.obsidian ? '#dbe0ff' : shade;
+  kit.surface('ashlar', stone, edge, shade, roof, '#535d85', '#293658');
+  kit.surface('goldTrim', GOLD, PALE);
+  kit.surface('obsidian', plinth);
   const names = ['Foundation Courtyard', "Scholar's Gallery", 'Rhetoric Spire', 'Grand Observatory', 'Band 9 Citadel Crown'];
   const radii = [1.39, 1.14, 0.931, 0.809, 0.609], level = 0.99, base = 0.38;
-  drum(group, shade, 1.98, 1.63, 0.21, 16, 0, 0.105);
+  const stairAngle = u => u * 2.53 - 0.7;
+  drum(group, plinth, 1.98, 1.63, 0.21, 16, 0, 0.105);
   drum(group, GOLD, 1.993, 1.969, 0.052, 16, 0, 0.234);
   drum(group, stone, 1.935, 2.065, 0.127, 16, 0, 0.314);
   ring(group, GOLD, 1.8, 0.026, 0, base, 0, PI / 2);
@@ -428,6 +550,23 @@ export function buildSpireDiorama(T, progress = {}) {
     drum(tier, shade, r + 0.052, r + 0.095, 0.123, count, 0, 0.061, 0, 0, half);
     drum(tier, edge, r + 0.126, r, 0.115, count, 0, 0.887, 0, 0, half);
     drum(tier, trim, r + 0.123, r + 0.123, 0.05, count, 0, 0.951, 0, 0, half);
+    if (open) kit.glow(tier, blue.color, 0.57, 0.62, 0, 0.593, face + 0.078);
+    if (floor < conquered) {
+      // Anchor two poles in the finials, skipping buttresses beside the stairs.
+      const stair = stairAngle(floor + 1.386 / level);
+      for (let i = 0; i < 2; i++) {
+        const sign = i ? 1 : -1;
+        let a = sign * (PI / 2 - half);
+        if (Math.cos(a - stair) > 0.77) a += sign * 4 * half;
+        const x = (r + 0.052) * Math.sin(a), z = (r + 0.052) * Math.cos(a);
+        drum(tier, GOLD, 0.014, 0.021, 0.398, 6, x, 1.33, z);
+        gem(tier, PALE, 0.037, 0.064, 0.037, x, 1.543, z);
+        pole.position.set(x, y + 1.386, z);
+        pole.rotation.y = a - PI / 2;
+        pole.updateMatrix();
+        flags.setMatrixAt(floor * 2 + i, pole.matrix);
+      }
+    }
     for (let i = 0; i < count; i++) {
       const a = i * 2 * half, sin = Math.sin(a), cos = Math.cos(a);
       // Local tangential offsets keep the masonry flush with each octagonal face.
@@ -470,9 +609,10 @@ export function buildSpireDiorama(T, progress = {}) {
       }
     }
   }
+  if (flags) flags.instanceMatrix.needsUpdate = true;
   // Overlapping outer treads and a thin continuous brass handrail spiral up the taper.
   for (let i = 0; i < 144; i++) {
-    const u = i / 144 * 5, a = u * 2.53 - 0.7, k = Math.floor(u);
+    const u = i / 144 * 5, a = stairAngle(u), k = Math.floor(u);
     const r = (1 - u + k) * radii[k] + (u - k) * radii[Math.min(k + 1, 4)] + 0.339;
     const x = Math.sin(a), z = Math.cos(a), y = base + u * level;
     box(group, i % 2 ? stone : edge, r * 0.117, 0.078, 0.363, x * r, y, z * r, 0, a);
@@ -487,6 +627,8 @@ export function buildSpireDiorama(T, progress = {}) {
   }
   drum(group, GOLD, 0.032, 0.11, 0.428, 8, 0, crown + 0.969);
   gem(group, beaconMat, 0.122, 0.213, 0.122, 0, crown + 1.263);
+  const beacon = kit.glow(group, beaconMat.emissive, 1.39, 0.65, 0, crown + 1.263);
+  const orbit = orbitShards(T, kit, group, { count: 8, color: '#ffbe4c', radius: 0.48, y: crown + 1.18, size: 0.042, speed: 0.47 });
   if (progress.summited) ring(group, lit, 0.274, 0.018, 0, crown + 1.26, 0, 1.182);
   for (let i = 0; i < 6; i++) {
     const cloud = joint(group);
@@ -498,6 +640,9 @@ export function buildSpireDiorama(T, progress = {}) {
   }
   function update(t) {
     beaconMat.emissiveIntensity = (progress.summited ? 1.25 : 0.48) + 0.016 * stars + Math.sin(t * 2.64) * 0.194;
+    beacon.material.uniforms.uOpacity.value = 0.31 + beaconMat.emissiveIntensity * 0.37;
+    if (flags) flags.material.uniforms.uTime.value = t;
+    orbit(t);
     for (let i = 0; i < rings.length; i++) {
       rings[i].rotation.set(0.311 + Math.sin(t * 0.53 + i) * 0.101, t * (i % 2 ? -0.46 : 0.368), i % 2 ? -0.316 : 0.315, 'YXZ');
     }
@@ -509,5 +654,5 @@ export function buildSpireDiorama(T, progress = {}) {
     }
   }
   update(0);
-  return { group, rings, clouds, beaconMat, update, dispose: finish() };
+  return { group, rings, clouds, beaconMat, update, dispose: finish(group) };
 }

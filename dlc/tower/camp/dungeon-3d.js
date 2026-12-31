@@ -1,17 +1,25 @@
 // 29.12.2026: the dungeon borrows the Observatory's wardrobe and the caller's
 // clock. No separate animation loop, network assets or persistent game state.
+// 31.12.2026: carved masonry, soft shadows, wet obsidian, coloured light shafts, candles, banners and a camera with
+// weight, all from the shared workshop in run/visuals3d.js.
 import * as T from '../run/three.js';
 import { buildScholarHero, readScholarSpec, buildCohesionSentinel } from '../run/models3d.js';
+import {
+  applyFilmicRenderer, createGothicTextures, bakeVertexAO, createContactShadow, createReflectiveFloorShader,
+  createWindBannerShader, createVolumetricShaft, createBloomHalo, createFireflyField, createDampedCameraRig,
+} from '../run/visuals3d.js';
 
 const PI = Math.PI, TAU = PI * 2, HALF = PI / 2;
 const GOLD = 0xeab452, BRASS = 0x936137, PALE = 0xffe6a0, ICE = 0x67edff;
 const INK = 0x17162e, STEEL = 0x575775, SLATE = 0x3d4864, ASH = 0x8591ad;
 const clamp = x => Math.min(1, Math.max(0, x));
+const VIOLET = 0xc452ff, FIRE = 0xffa24a;
 const moods = [
-  { fog: 0x111d34, sky: 0xaccaff, rim: 0x619bff, key: 0xffd394, glass: 0x468cdd, light: 0xffc46a },
-  { fog: 0x241541, sky: 0xb9a4ff, rim: 0xc452ff, key: 0x8beeff, glass: 0x9c53ff, light: 0x58eeff },
-  { fog: 0x100e21, sky: 0xffebc9, rim: 0xff902f, key: 0xffedac, glass: 0xd27236, light: 0xffdc68 },
+  { fog: 0x111d34, sky: 0xaccaff, rim: 0x619bff, key: 0xffd394, glass: 0x468cdd, light: 0xffc46a, floor: 0x0f1a38, cloth: 0x1d3f96 },
+  { fog: 0x241541, sky: 0xb9a4ff, rim: 0xc452ff, key: 0x8beeff, glass: 0x9c53ff, light: 0x58eeff, floor: 0x1a1040, cloth: 0x5a1f9c },
+  { fog: 0x100e21, sky: 0xffebc9, rim: 0xff902f, key: 0xffedac, glass: 0xd27236, light: 0xffdc68, floor: 0x1b1328, cloth: 0x8c1730 },
 ];
+const TONES = Object.keys(moods[0]);
 const bosses = ['crypt_warden', 'sentinel_boss', 'arch_examiner'];
 
 function place(parent, child, x = 0, y = 0, z = 0) {
@@ -22,62 +30,147 @@ function place(parent, child, x = 0, y = 0, z = 0) {
 const group = (p, ...xyz) => place(p, new T.Group(), ...xyz);
 const mesh = (p, geo, mat, ...xyz) => place(p, new T.Mesh(geo, mat), ...xyz);
 const bright = color => new T.MeshBasicMaterial({ color, fog: false });
-function release(root) {
+// Frees everything below root except what the whole stage shares. Painted maps are not freed here, because the next
+// room or the wardrobe still needs them: they are noted in `maps`, and dispose() closes them once at the end.
+function release(root, shared, maps) {
   const resources = new Set();
   root.traverse(o => {
     if (o.isInstancedMesh) resources.add(o);
     if (o.geometry) resources.add(o.geometry);
-    if (o.material) {
-      resources.add(o.material);
-      if (o.material.map) resources.add(o.material.map);
-    }
+    if (!o.material) return;
+    resources.add(o.material);
+    for (const map of [o.material.map, o.material.uniforms?.uMap?.value]) if (map) maps.add(map);
   });
-  for (const resource of resources) resource.dispose();
+  for (const resource of resources) if (!shared?.has(resource)) resource.dispose();
   root.clear();
+}
+
+// Lambert has no highlight. A few extra lines give every carved edge the colour of the back light and let warm,
+// saturated paint (gilding, brass, bone) mirror a bright band. One material still draws stone and gold together.
+function polish(mat, gleam, strength = 1) {
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.uEdge = gleam.edge;
+    shader.uniforms.uShine = gleam.shine;
+    shader.uniforms.uPolish = { value: strength };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uEdge, uShine;\nuniform float uPolish;')
+      .replace('#include <opaque_fragment>', `
+        vec3 toEye = normalize(vViewPosition);
+        float graze = pow(max(1.0 - max(dot(normal, toEye), 0.0), 0.0001), 2.6);
+        float gilt = smoothstep(0.2, 0.55, diffuseColor.r - diffuseColor.b);
+        vec3 mirror = reflect(-toEye, normal);
+        float band = smoothstep(0.15, 0.62, mirror.y) * (1.0 - smoothstep(0.62, 1.0, mirror.y) * 0.65);
+        outgoingLight += uPolish * (uEdge * graze * (0.45 + 0.55 * smoothstep(-0.4, 0.8, normal.y))
+          + uShine * diffuseColor.rgb * gilt * (band * 0.75 + graze * 0.5));
+        #include <opaque_fragment>`);
+  };
+  return mat;
+}
+
+// The Scholar and the Sentinel come from the shared model workshop, which owns their surfaces and their shadows.
+// Here they only learn the light of this chamber, once per material.
+function acclimatise(root, gleam, strength) {
+  const seen = new Set();
+  root.traverse(({ material: mat }) => {
+    if (mat?.isMeshLambertMaterial && mat.vertexColors && !seen.has(mat)) seen.add(polish(mat, gleam, strength));
+  });
+}
+
+// Texture coordinates in metres, so a stone course is as high on a thin moulding as on the wall behind it.
+// Drums keep a whole number of tiles around, and `slip` starts every block at another place in the quarry.
+// Gold leaf on flat inlays and thin rings uses the plain field between the cut lines: a whole vine on a finger's width
+// of metal looks like the grain of wood.
+function masonry(geo, slip, { tile, leaf }) {
+  const { type, parameters: q } = geo, p = geo.attributes.position, n = geo.attributes.normal, old = geo.attributes.uv, uv = [];
+  const around = type === 'CylinderGeometry' ? Math.max(1, Math.round(TAU * Math.max(q.radiusTop, q.radiusBottom) / tile)) : 0;
+  for (let i = 0; i < p.count; i++) {
+    const nx = Math.abs(n.getX(i)), ny = Math.abs(n.getY(i)), nz = Math.abs(n.getZ(i));
+    if (type === 'TorusGeometry') uv.push(old.getX(i) * Math.max(1, Math.round(TAU * q.radius / tile)), leaf ? 0.2 + 0.1 * old.getY(i) : old.getY(i));
+    else if (leaf && ny > 0.8) uv.push(p.getX(i) / tile / 6 + slip, 0.25 + p.getZ(i) / tile / 40);
+    else if (ny > 0.8) uv.push(p.getX(i) / tile + slip, p.getZ(i) / tile + 0.5);
+    else if (around) uv.push(old.getX(i) * around + slip, p.getY(i) / tile + slip);
+    else if (type === 'BoxGeometry') uv.push((nx > nz ? p.getZ(i) : p.getX(i)) / tile + slip, p.getY(i) / tile + slip);
+    else uv.push(old ? old.getX(i) + slip : 0, old ? old.getY(i) : 0);
+  }
+  return uv;
 }
 
 // Combine fixed details per moving joint and material. A column with dozens
 // of mouldings or a suit of armour costs one lit draw, even on a phone.
-function carvings() {
-  const batches = new Map(), color = new T.Color();
-  const stone = new T.MeshLambertMaterial({ vertexColors: true });
+// With a root in finish(), joints marked `still` are welded together too: the whole chapel is then a handful of draws.
+function carvings({ stone, gilt = null, textures = {} }) {
+  const batches = new Map(), halos = [], color = new T.Color();
   function part(parent, paint, geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
-    const mat = paint.isMaterial ? paint : stone;
+    const mat = paint.isMaterial ? paint : gilt && (paint === GOLD || paint === BRASS) ? gilt : stone;
     if (!batches.has(parent)) batches.set(parent, new Map());
     const materials = batches.get(parent);
-    if (!materials.has(mat)) materials.set(mat, { positions: [], normals: [], colors: [], indices: [] });
-    const { positions, normals, colors, indices } = materials.get(mat);
+    if (!materials.has(mat)) materials.set(mat, { positions: [], normals: [], colors: [], uvs: [], indices: [] });
+    const { positions, normals, colors, uvs, indices } = materials.get(mat);
+    if (mat.userData.tile) for (const c of masonry(geo, Math.abs(x * 0.37 + y * 0.61 + z * 0.23) % 1, mat.userData)) uvs.push(c);
     if (rz) geo.rotateZ(rz);
     if (rx) geo.rotateX(rx);
     if (ry) geo.rotateY(ry);
     const p = geo.attributes.position, n = geo.attributes.normal, offset = positions.length / 3;
-    if (mat === stone) color.set(paint);
+    if (mat.vertexColors) color.set(mat === gilt ? (paint === GOLD ? 0xffeccb : 0xc4a184) : paint); // the leaf brings its own yellow
     for (let i = 0; i < p.count; i++) {
       positions.push(x + p.getX(i), y + p.getY(i), z + p.getZ(i));
       normals.push(n.getX(i), n.getY(i), n.getZ(i));
-      if (mat === stone) colors.push(color.r, color.g, color.b);
+      if (mat.vertexColors) colors.push(color.r, color.g, color.b);
     }
     const count = geo.index ? geo.index.count : p.count;
     for (let i = 0; i < count; i++) indices.push(offset + (geo.index ? geo.index.getX(i) : i));
     geo.dispose();
   }
-  function finish() {
+  function build(b) {
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.Float32BufferAttribute(b.positions, 3));
+    geo.setAttribute('normal', new T.Float32BufferAttribute(b.normals, 3));
+    if (b.colors.length) geo.setAttribute('color', new T.Float32BufferAttribute(b.colors, 3));
+    if (b.uvs.length) geo.setAttribute('uv', new T.Float32BufferAttribute(b.uvs, 2));
+    geo.setIndex(b.indices);
+    return geo;
+  }
+  function hang(parent, geo, mat) {
+    const one = mesh(parent, geo, mat);
+    one.receiveShadow = !!mat.isMeshLambertMaterial;
+    one.castShadow = one.receiveShadow && !mat.transparent && parent.userData.cast !== false;
+    if (mat.userData.layer !== undefined) one.renderOrder = mat.userData.layer;
+  }
+  function finish(root = null) {
+    const welds = new Map();
     for (const [parent, materials] of batches) for (const [mat, b] of materials) {
-      const geo = new T.BufferGeometry();
-      geo.setAttribute('position', new T.Float32BufferAttribute(b.positions, 3));
-      geo.setAttribute('normal', new T.Float32BufferAttribute(b.normals, 3));
-      if (b.colors.length) geo.setAttribute('color', new T.Float32BufferAttribute(b.colors, 3));
-      geo.setIndex(b.indices);
-      mesh(parent, geo, mat);
+      const geo = build(b);
+      // Crevices are baked per joint, before the weld, while its own foot and axis are still known.
+      if (b.colors.length && parent.userData.ao !== false) bakeVertexAO(geo, parent.userData.ao);
+      if (!root || (parent !== root && !parent.userData.still)) { hang(parent, geo, mat); continue; }
+      if (parent !== root) {
+        parent.updateWorldMatrix(true, false);
+        geo.applyMatrix4(parent.matrixWorld);
+      }
+      if (!welds.has(mat)) welds.set(mat, { positions: [], normals: [], colors: [], uvs: [], indices: [] });
+      const w = welds.get(mat), offset = w.positions.length / 3;
+      for (const [list, name] of [[w.positions, 'position'], [w.normals, 'normal'], [w.colors, 'color'], [w.uvs, 'uv']]) {
+        const values = geo.attributes[name]?.array;
+        if (values) for (let i = 0; i < values.length; i++) list.push(values[i]);
+      }
+      for (const i of b.indices) w.indices.push(offset + i);
+      geo.dispose();
     }
+    for (const [mat, w] of welds) hang(root, build(w), mat);
     batches.clear();
   }
   return {
-    part, finish,
+    part, finish, halos,
     box: (p, c, w, h, d, ...at) => part(p, c, new T.BoxGeometry(w, h, d), ...at),
     drum: (p, c, top, base, h, sides, ...at) => part(p, c, new T.CylinderGeometry(top, base, h, sides), ...at),
     gem: (p, c, w, h, d, ...at) => part(p, c, new T.IcosahedronGeometry(1).scale(w, h, d), ...at),
     ring: (p, c, r, tube, ...at) => part(p, c, new T.TorusGeometry(r, tube, 5, r > 2 ? 96 : 36), ...at),
+    // A glow around a lamp or a rune. The stage breathes the ones a foe brings with it.
+    halo(p, c, size, opacity, ...at) {
+      const one = place(p, createBloomHalo(T, textures.bloomHalo, { color: c, size, opacity }), ...at);
+      halos.push({ uniforms: one.material.uniforms, base: opacity });
+      return one;
+    },
   };
 }
 
@@ -85,15 +178,18 @@ const planeVertex = `
   varying vec2 v;
   void main() {
     v = uv * 2.0 - 1.0;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+    vec4 p = vec4(position, 1.);
+    #ifdef USE_INSTANCING
+      p = instanceMatrix * p;
+    #endif
+    gl_Position = projectionMatrix * modelViewMatrix * p;
   }`;
 
-// Soft pools of firelight, cast shadows and the staff's corona share a
-// radial falloff. Nothing is drawn to a second canvas or read back from WebGL.
-function pool(parent, color, opacity, w, h, x, y, z, ground = false) {
-  const mat = new T.ShaderMaterial({
+// Soft pools of coloured light with a radial falloff. Nothing is drawn to a second canvas or read back from WebGL.
+function poolMaterial(color, opacity) {
+  return new T.ShaderMaterial({
     uniforms: { tint: { value: new T.Color(color) }, strength: { value: opacity } },
-    transparent: true, depthWrite: false,
+    transparent: true, depthWrite: false, blending: T.AdditiveBlending,
     vertexShader: planeVertex,
     fragmentShader: `
       varying vec2 v;
@@ -105,8 +201,10 @@ function pool(parent, color, opacity, w, h, x, y, z, ground = false) {
         #include <colorspace_fragment>
       }`,
   });
-  if (color) mat.blending = T.AdditiveBlending;
-  const light = mesh(parent, new T.PlaneGeometry(w, h), mat, x, y, z);
+}
+function pool(parent, color, opacity, w, h, x, y, z, ground = false) {
+  const light = mesh(parent, new T.PlaneGeometry(w, h), poolMaterial(color, opacity), x, y, z);
+  light.renderOrder = 2; // over the floor, its shadows and the coloured glass
   if (ground) light.rotation.x = -HALF;
   return light;
 }
@@ -147,16 +245,39 @@ function lancets() {
   });
 }
 
-function apse(scene, kit, glass, accent) {
+const BAY = TAU / 14, APSE = 6.65, HALF_BAY = APSE * Math.tan(BAY / 2);
+// Eight piers stand between and beside the seven windows; four braziers [x, z, size] stand in front of them.
+const LEAN = Math.atan(HALF_BAY / (APSE - 0.36)), PIER_R = Math.hypot(HALF_BAY, APSE - 0.36);
+const PIERS = [-3 * BAY - LEAN, ...[-3, -2, -1, 0, 1, 2, 3].map(i => i * BAY + LEAN)];
+const BANNER_Y = 5.72, BANNER_R = PIER_R - 0.62;
+const LAMPS = [[-3.75, -3.35, 1.08], [3.75, -3.35, 1.08], [-4.45, 0.25, 0.96], [4.45, 0.25, 0.96]];
+// One instance per place: [angle on the apse, radius, height, scale, turn], facing the middle of the chamber.
+function around(scene, geo, mat, places) {
+  const all = new T.InstancedMesh(geo, mat, places.length), dummy = new T.Object3D();
+  places.forEach(([a, r, y, size = 1, turn = 0], i) => {
+    dummy.position.set(r * Math.sin(a), y, -r * Math.cos(a));
+    dummy.rotation.set(0, turn - a, 0);
+    dummy.scale.setScalar(size);
+    dummy.updateMatrix();
+    all.setMatrixAt(i, dummy.matrix);
+  });
+  all.instanceMatrix.needsUpdate = true;
+  all.frustumCulled = false; // the culling sphere of one instance says nothing about a half circle of them
+  scene.add(all);
+  return all;
+}
+
+function apse(scene, kit, glass, glow, accent) {
   const { box, drum, gem, ring } = kit;
-  const span = TAU / 14, radius = 6.65, half = radius * Math.tan(span / 2);
-  const pane = new T.PlaneGeometry(1.59, 3.79);
+  const half = HALF_BAY, windows = [];
   for (let i = -3; i <= 3; i++) {
-    const a = i * span;
-    const bay = group(scene, radius * Math.sin(a), 0, -radius * Math.cos(a));
+    const a = i * BAY;
+    const bay = group(scene, APSE * Math.sin(a), 0, -APSE * Math.cos(a));
     bay.rotation.y = -a;
-    box(bay, 0x22263e, half * 2 + 0.1, 9, 0.32, 0, 4.4, -0.17);
-    mesh(bay, pane, glass, 0, 2.61, 0.015);
+    bay.userData.still = true;
+    bay.userData.ao = { min: 0.4, floorY: -0.2, height: 4.2, radialWeight: 0 };
+    windows.push([a, APSE - 0.015, 2.61]);
+    box(bay, 0x2b3150, half * 2 + 0.1, 9, 0.32, 0, 4.4, -0.17);
     for (const y of [0.22, 0.64, 5.51]) box(bay, SLATE, 2 * half, 0.13, 0.51, 0, y);
     for (const side of [-1, 1]) {
       box(bay, STEEL, 0.12, 2.62, 0.21, side * 0.85, 1.99, 0.1);
@@ -180,18 +301,220 @@ function apse(scene, kit, glass, accent) {
         drum(bay, BRASS, 0.39, 0.38, 0.065, 10, x, y + 0.15, 0.36);
         drum(bay, STEEL, 0.37, 0.34, 0.12, 10, x, y + (y > 1 ? -0.21 : 0.21), 0.36);
       }
+      drum(bay, SLATE, 0.5, 0.58, 0.24, 8, x, -0.1, 0.36); // down to the lower floor
     }
     gem(bay, GOLD, 0.17, 0.33, 0.15, 0, 5.1, 0.62);
     ring(bay, BRASS, 0.61, 0.047, 0, 3.34, 0.07);
     gem(bay, accent, 0.079, 0.147, 0.086, 0, 3.34, 0.12);
-    pool(bay, 0x84afff, 0.14, 3.26, 5.42, 0, 2.75, 0.63);
   }
+  // Bare wall beyond the last piers, for wide phones. It casts no shadow: it stands between the lamp and the dais.
+  const flank = group(scene);
+  flank.userData.ao = { min: 0.4, floorY: -0.2, height: 4.2, radialWeight: 0 };
+  flank.userData.cast = false;
+  for (const a of [-4 * BAY, 4 * BAY]) {
+    const wall = (paint, h, d, y, r) => box(flank, paint, half * 2 + 0.1, h, d, r * Math.sin(a), y, -r * Math.cos(a), 0, -a);
+    wall(0x2b3150, 9, 0.32, 4.4, APSE + 0.17);
+    for (const y of [0.22, 0.64, 5.51]) wall(SLATE, 0.13, 0.51, y, APSE);
+  }
+  for (const a of PIERS) { // the rail a banner hangs from
+    const rail = group(scene, BANNER_R * Math.sin(a), BANNER_Y, -BANNER_R * Math.cos(a));
+    rail.rotation.y = -a;
+    rail.userData.still = true;
+    rail.userData.ao = false;
+    box(rail, BRASS, 0.86, 0.05, 0.05);
+    box(rail, BRASS, 0.05, 0.05, 0.6, 0, 0, -0.3);
+    for (const s of [-1, 1]) gem(rail, GOLD, 0.055, 0.075, 0.055, s * 0.45);
+  }
+  around(scene, new T.PlaneGeometry(1.59, 3.79), glass, windows);
+  around(scene, new T.PlaneGeometry(3.26, 5.42), glow, windows.map(([a]) => [a, APSE - 0.63, 2.75])).renderOrder = 2;
 }
 
-function dais(scene, kit, accent) {
-  const { drum, ring, box, gem } = kit;
+function banners(scene) {
+  const geo = new T.PlaneGeometry(0.7, 2.5, 6, 14), p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) { // a swallowtail foot
+    const x = p.getX(i), y = p.getY(i) - 1.25;
+    p.setXYZ(i, x, y + 0.34 * clamp((-y - 1.75) / 0.75) * (1 - Math.abs(x) / 0.35), 0);
+  }
+  const mat = createWindBannerShader(T, { baseColor: moods[0].cloth, tipColor: 0x9a6a2c, sway: 0.13, speed: 1.15, anchor: 'top' });
+  around(scene, geo, mat, PIERS.map(a => [a, BANNER_R, BANNER_Y - 0.02]));
+  return mat.uniforms;
+}
+
+// Votive candles crowd the foot of every pier and the window ledges. The wax glows from within near the wick, and the
+// GPU moves the flames. One draw for the candles, one for the light around them.
+function candles(scene, textures) {
+  const uTime = { value: 0 }, uPixels = { value: 720 };
+  const wax = new T.ShaderMaterial({
+    vertexColors: true, uniforms: { uTime },
+    vertexShader: `
+      uniform float uTime;
+      varying vec3 vPaint;
+      varying float vLit;
+      void main() {
+        float lick = max(position.y - .335, 0.), seed = dot(instanceMatrix[3].xz, vec2(3.7, 5.1));
+        vec3 p = position;
+        p.x += lick * .32 * sin(uTime * 6.1 + seed);
+        p.z += lick * .32 * sin(uTime * 4.7 + seed * 1.7);
+        p.y += lick * .3 * sin(uTime * 11. + seed * 2.3);
+        vPaint = color;
+        float high = smoothstep(.0, .32, position.y);
+        vLit = lick > 0. ? 2.1 : .07 + .62 * high * high * (.88 + .12 * sin(uTime * 9. + seed));
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(p, 1.);
+      }`,
+    fragmentShader: `
+      varying vec3 vPaint;
+      varying float vLit;
+      void main() {
+        gl_FragColor = vec4(vPaint * vLit, 1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const kit = carvings({ stone: wax }), one = new T.Group();
+  one.userData.ao = false;
+  kit.drum(one, BRASS, 0.082, 0.06, 0.03, 8, 0, 0.015);
+  kit.drum(one, 0xe8bd7c, 0.043, 0.05, 0.29, 8, 0, 0.17);
+  kit.drum(one, 0xf4cd8a, 0.05, 0.043, 0.03, 8, 0, 0.31);
+  kit.gem(one, 0xffb347, 0.027, 0.068, 0.027, 0, 0.402);
+  kit.finish();
+  const places = [], light = [], size = [];
+  PIERS.forEach((a, k) => {
+    for (let i = 0; i < 8; i++) {
+      const u = (i * 0.618 + k * 0.29) % 1, v = (i * 0.382 + k * 0.17) % 1;
+      const at = a + (u - 0.5) * 0.3, r = 5.42 + v * 0.42;
+      if (LAMPS.some(([x, z]) => Math.hypot(r * Math.sin(at) - x, r * Math.cos(at) + z) < 0.85)) continue; // a brazier stands here
+      places.push([at, r, -0.2, 0.62 + 0.8 * ((i * 0.47 + k * 0.13) % 1), i * 2.1]);
+    }
+  });
+  for (let k = -3; k <= 3; k++) for (const [t, s] of [[-0.62, 0.74], [-0.47, 0.98], [0.5, 0.9], [0.65, 0.7]]) {
+    places.push([k * BAY + Math.atan(t / 6.45), 6.45 / Math.cos(Math.atan(t / 6.45)), 0.705, s, t * 9]);
+  }
+  around(scene, one.children[0].geometry, wax, places);
+  for (const [a, r, y, s] of places) { light.push(r * Math.sin(a), y + 0.4 * s, -r * Math.cos(a)); size.push(s); }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(light, 3));
+  geo.setAttribute('aSize', new T.Float32BufferAttribute(size, 1));
+  const glow = new T.Points(geo, new T.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: T.AdditiveBlending,
+    defines: textures.bloomHalo ? { USE_HALO_MAP: '' } : {},
+    uniforms: { uTime, uPixels, uMap: { value: textures.bloomHalo || null } },
+    vertexShader: `
+      attribute float aSize;
+      uniform float uTime, uPixels;
+      varying float vLight;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.);
+        mv.z += .12;
+        vLight = .5 + .1 * sin(uTime * 9. + position.x * 3.7 + position.z * 5.1);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = .62 * aSize * uPixels * .5 * projectionMatrix[1][1] / max(-mv.z, .5);
+      }`,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      varying float vLight;
+      void main() {
+        #ifdef USE_HALO_MAP
+          float a = texture2D(uMap, gl_PointCoord).a;
+        #else
+          float a = pow(max(1. - 2. * length(gl_PointCoord - .5), .0001), 2.5);
+        #endif
+        gl_FragColor = vec4(1., .63, .25, a * vLight);
+        #include <colorspace_fragment>
+      }`,
+  }));
+  glow.frustumCulled = false;
+  glow.renderOrder = 3;
+  scene.add(glow);
+  return { uTime, uPixels };
+}
+
+// Light falls from the tall windows on to the runes. Under every shaft lies the picture of its rose window.
+const SHAFTS = [-2, -1, 1, 2];
+function lightfall(scene, textures) {
+  const up = new T.Vector3(0, 1, 0), from = new T.Vector3(), to = new T.Vector3(), beams = [];
+  for (const i of SHAFTS) {
+    const a = i * BAY;
+    from.set(6.3 * Math.sin(a), 4.5, -6.3 * Math.cos(a));
+    to.set(2.5 * Math.sin(a * 0.92), -0.35, -2.5 * Math.cos(a * 0.92));
+    const beam = createVolumetricShaft(T, textures.godRay, { opacity: 0, radiusTop: 0.6, radiusBottom: 1.4, height: from.distanceTo(to) });
+    beam.position.copy(from).add(to).multiplyScalar(0.5);
+    beam.quaternion.setFromUnitVectors(up, from.sub(to).normalize());
+    scene.add(beam);
+    beams.push(beam.material.uniforms);
+  }
+  const mosaic = new T.MeshBasicMaterial({
+    map: textures.stainedCaustic, transparent: true, opacity: 0.5, depthWrite: false, blending: T.AdditiveBlending, fog: false,
+  });
+  const lying = new T.PlaneGeometry(1.75, 2.7).rotateX(-HALF);
+  const caustics = around(scene, lying, mosaic, [-2, -1, 0, 1, 2].map(i => [i * BAY * 0.94, 2.86, 0.014, i ? 1 : 0.86]));
+  caustics.renderOrder = 1;
+  caustics.visible = !!textures.stainedCaustic; // without its picture it would be a white sheet
+  return { beams, mosaic };
+}
+
+// Two materials lie on the carved floor: a wet sheen over the obsidian, and a sheet that only shows the soft shadows,
+// because the sheen does not know the lamp's shadow map.
+// The shared floor mirrors two flames in square slabs. This one is a round dais with four flames and seven windows, so
+// a few lines are added: slabs cut along the 24 engraved spokes, the second pair of flames, and a mirror ray that
+// meets the curved wall and finds the lancet there. Should the shared shader change, the plain floor is still whole.
+function floorMaterials() {
+  const lamp = i => new T.Vector3(LAMPS[i][0], 1.62 * LAMPS[i][2] / 1.08, LAMPS[i][1]);
+  const sheen = createReflectiveFloorShader(T, {
+    baseColor: moods[0].floor, sheenColor: moods[0].rim, warmColor: FIRE, warmPos1: lamp(0), warmPos2: lamp(1), reflectivity: 0.6, opacity: 0.86,
+  });
+  Object.assign(sheen.uniforms, {
+    uWarmPos3: { value: lamp(2) }, uWarmPos4: { value: lamp(3) },
+    uGlass: { value: new T.Color(moods[0].glass) }, uSun: { value: new T.Color(moods[0].light) }, uMirror: { value: 0.5 },
+  });
+  sheen.fragmentShader = sheen.fragmentShader
+    .replace('vec2 cell = vLocal.xz / 1.25 + 0.5,', `float ringed = length(vLocal.xz);
+        vec2 cell = vec2(atan(vLocal.x, vLocal.z) * ${(24 / TAU).toFixed(5)} + 0.5, ringed < 3.03 ? 0.5 : ringed < 4.79 ? 1.5 : ringed * 0.8),`)
+    .replace('flame(uWarmPos2, N, V, gloss, 2.4);', 'flame(uWarmPos2, N, V, gloss, 2.4) + 0.7 * (flame(uWarmPos3, N, V, gloss, 4.1) + flame(uWarmPos4, N, V, gloss, 5.7));')
+    .replace('void main() {', `
+      uniform vec3 uWarmPos3, uWarmPos4, uGlass, uSun;
+      uniform float uMirror;
+      vec3 lancets(vec3 N, vec3 V, float gloss) {
+        vec3 ray = reflect(-V, N);
+        float a = max(dot(ray.xz, ray.xz), 0.0001), b = dot(vWorld.xz, ray.xz), c = dot(vWorld.xz, vWorld.xz) - ${(APSE * APSE).toFixed(3)};
+        if (c > 0.0) return vec3(0.0); // the strip of floor behind the wall
+        float reach = (sqrt(max(b * b - a * c, 0.0)) - b) / a;
+        vec3 wall = vWorld + ray * reach;
+        float bay = atan(wall.x, -wall.z) * ${(1 / BAY).toFixed(5)}, middle = clamp(floor(bay + 0.5), -3.0, 3.0);
+        vec2 p = vec2((bay - middle) * ${(BAY * APSE / 0.795).toFixed(4)}, (wall.y - 2.61) * 1.256);
+        float soft = 0.1 + 0.045 * reach; // the image melts with distance, as it does on wet stone
+        float edge = length(vec2(abs(p.x) + 0.72, max(0.0, p.y - 0.82)));
+        float inside = (1.0 - smoothstep(1.66 - soft, 1.66 + soft, edge)) * smoothstep(-2.3 - soft, -2.3 + soft, p.y);
+        float rose = 1.0 - smoothstep(0.1, 0.5, length(p - vec2(0.0, 0.91)));
+        float lead = 0.72 + 0.28 * smoothstep(0.0, 0.22, abs(abs(p.x) - 0.34));
+        return mix(uGlass, uSun, 0.16 + 0.6 * rose) * inside * lead * (0.35 + 0.65 * gloss);
+      }
+      void main() {`)
+    .replace('float alpha = uOpacity;', `color += lancets(N, V, gloss) * uMirror * (0.3 + 1.5 * fresnel) * (1.0 - 0.7 * seam);
+        float alpha = uOpacity;`);
+  sheen.userData.layer = -1;
+  const shade = new T.MeshLambertMaterial({ transparent: true, depthWrite: false, fog: false });
+  shade.userData.layer = 0;
+  shade.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <shadowmap_pars_fragment>', '#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>')
+      .replace('#include <opaque_fragment>', 'gl_FragColor = vec4(0.002, 0.002, 0.008, 0.74 * (1.0 - getShadowMask()));');
+  };
+  return { sheen, shade };
+}
+
+function dais(scene, kit, accent, obsidian, sheets) {
+  const { drum, ring, box, gem, part } = kit;
+  const disc = (mat, r, y) => part(scene, mat, new T.CylinderGeometry(r, r, 0.002, 96), 0, y);
   drum(scene, INK, 9, 9, 0.29, 64, 0, -0.35);
-  drum(scene, 0x333b56, 4.8, 5, 0.24, 80, 0, -0.12);
+  drum(scene, 0x434d72, 4.8, 5, 0.24, 80, 0, -0.121);
+  ring(scene, BRASS, 4.83, 0.03, 0, -0.012, 0, HALF);
+  disc(obsidian, 9, -0.204);
+  disc(obsidian, 4.79, 0.001);
+  for (const sheet of sheets) {
+    const lift = sheet.userData.layer < 0 ? 0 : 0.0015;
+    disc(sheet, 9, -0.2 + lift);
+    disc(sheet, 4.79, 0.004 + lift);
+  }
   for (const r of [0.83, 1.04, 1.56, 2.82, 3.03, 3.46, 3.59, 4.32, 4.69]) {
     ring(scene, INK, r, 0.045, 0, -0.023, 0, HALF);
     ring(scene, r === 1.04 || r === 3.46 ? accent : BRASS, r, 0.016, 0, 0.015, 0, HALF);
@@ -226,6 +549,7 @@ function brazier(parent, kit, x, z, size) {
   const { drum, box, gem } = kit;
   const base = group(parent, x, 0, z);
   base.scale.setScalar(size);
+  base.userData.still = true;
   drum(base, INK, 0.21, 0.42, 0.22, 8, 0, 0.11);
   drum(base, STEEL, 0.14, 0.18, 0.64, 8, 0, 0.51);
   drum(base, INK, 0.48, 0.17, 0.31, 10, 0, 0.89);
@@ -242,7 +566,7 @@ function brazier(parent, kit, x, z, size) {
     gem(flames, i % 2 ? core : fire, 0.149, h, 0.136, 0.21 * Math.sin(a), h * 0.63, 0.21 * Math.cos(a), -0.3, a, 0.26);
   }
   gem(flames, core, 0.193, 0.446, 0.19, 0, 0.311, 0, 0, 0, -0.14);
-  const glow = pool(base, 0xff7827, 0.52, 2.74, 2.76, 0, 1.39, 0.24);
+  const glow = kit.halo(base, 0xff8a34, 3.1, 0.62, 0, 1.42, 0.05).material.uniforms.uOpacity;
   pool(base, 0xff883d, 0.25, 3.82, 3.82, 0, 0.052, 0, true);
   const seeds = [];
   for (let i = 0; i < 32; i++) seeds.push(i / 32, (i * 0.618) % 1, (i * 0.3817) % 1);
@@ -270,13 +594,14 @@ function brazier(parent, kit, x, z, size) {
       }`,
   }));
   embers.frustumCulled = false;
+  embers.renderOrder = 3;
   base.add(embers);
   embers.position.y = 1.06;
   return t => {
     const k = Math.sin(t * 8.3 + x) * 0.108 + Math.sin(t * 13.7 + z) * 0.065;
     flames.scale.y = 1 + k;
     flames.rotation.z = k * 0.56;
-    glow.material.uniforms.strength.value = 0.48 + k * 0.66;
+    glow.value = 0.6 + k * 0.7;
     clock.value = t + x;
   };
 }
@@ -518,6 +843,7 @@ function knight(kit, root, id, light) {
     gem(weaponArm, trim, 0.09, 0.09, 0.09, 0.04, -0.66, 0.09);
     box(weaponArm, trim, 0.62, 0.09, 0.11, 0.04, -0.19, 0.26, 0.32);
     gem(weaponArm, light, 0.085, 0.11, 0.085, 0.04, -0.19, 0.32);
+    kit.halo(weaponArm, light.color, 0.95, 0.5, 0.04, 0.72, 0.56);
     box(weaponArm, ASH, 0.18, 1.56, 0.055, 0.04, 0.56, 0.51, 0.32);
     box(weaponArm, light, 0.052, 1.32, 0.068, 0.04, 0.52, 0.5, 0.32);
     part(weaponArm, PALE, new T.ConeGeometry(0.11, 0.44, 4), 0.04, 1.48, 0.82, 0.32, PI / 4);
@@ -564,6 +890,7 @@ function monolith(kit, root, light) {
   part(cap, 0x241d42, new T.ConeGeometry(0.46, 0.72, 4), 0, 0.34, 0, 0, PI / 4);
   ring(cap, GOLD, 0.34, 0.034, 0, 0.02, 0, HALF);
   gem(cap, light, 0.14, 0.14, 0.14, 0, -0.14, 0.06);
+  kit.halo(body, light.color, 1.3, 0.55, 0, 0.12, 0.56);
 
   const ringA = group(body, 0, 0.15), ringB = group(body, 0, 0.15);
   ring(ringA, GOLD, 1.18, 0.038);
@@ -783,6 +1110,9 @@ function warden(kit, root, light) {
   gem(staffArm, ASH, 0.07, 0.64, 0.22, -0.26, 1.62, 0.46, 0.14, 0, 1.12);
   part(staffArm, GOLD, new T.ConeGeometry(0.085, 0.55, 4), -0.64, 1.48, 0.52, 0.14, 0, 1.85);
 
+  kit.halo(body, light.color, 1.15, 0.6, 0, 0.34, 0.2);
+  kit.halo(staffArm, light.color, 1.5, 0.72, 0.06, 1.54, 0.38);
+
   // Left floating chained Lexicon Grimoire.
   const tome = group(body, -1.04, 0.36, 0.44);
   book(kit, tome, 0x3b1d4a, light, 0, 0, 0, 0.22);
@@ -851,6 +1181,9 @@ function examiner(kit, root, light) {
   ring(sceptreArm, GOLD, 0.24, 0.026, 0.06, 1.62, 0.42, HALF);
   gem(sceptreArm, light, 0.16, 0.32, 0.16, 0.06, 1.62, 0.42);
 
+  kit.halo(body, light.color, 1.25, 0.6, 0, 0.46, 0.52);
+  kit.halo(sceptreArm, light.color, 1.7, 0.75, 0.06, 1.62, 0.42);
+
   // Left floating Grand Rubric Tome.
   const tome = group(body, -1.08, 0.42, 0.46);
   book(kit, tome, 0x721c3a, light, 0, 0, 0, -0.18);
@@ -906,7 +1239,7 @@ function buildWard(parent) {
         float lattice = smoothstep(0.86, 0.99, abs(sin(ang * 6.0 + vPos.y * 3.2)))
                       + smoothstep(0.86, 0.99, abs(sin(ang * 6.0 - vPos.y * 3.2)));
         float floorFade = smoothstep(-1.38, -0.82, vPos.y);
-        float alpha = (0.09 + fres * 0.72 + lattice * 0.17 * wave + uFlare * 0.42) * floorFade * uActive;
+        float alpha = (0.05 + fres * 0.6 + lattice * 0.2 * wave + uFlare * (0.08 + 0.2 * fres)) * floorFade * uActive;
         vec3 col = mix(uTint, uGold, clamp(uFlare * 0.7 + lattice * 0.22, 0.0, 1.0));
         gl_FragColor = vec4(col, alpha);
         #include <colorspace_fragment>
@@ -921,106 +1254,101 @@ function buildWard(parent) {
   return { root, domeMat, ringMat, baseRing };
 }
 
-// Floating luminous dust motes drifting across the stained-glass light shafts.
-function buildDust(scene) {
-  const count = 64, seeds = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) {
-    seeds[i * 3] = ((i * 0.6180339) % 1) * 10 - 5;
-    seeds[i * 3 + 1] = ((i * 0.381966) % 1);
-    seeds[i * 3 + 2] = ((i * 0.754877) % 1) * 7.4 - 4.4;
-  }
-  const geo = new T.BufferGeometry();
-  geo.setAttribute('position', new T.Float32BufferAttribute(seeds, 3));
-  const mat = new T.ShaderMaterial({
-    uniforms: { uClock: { value: 0 }, uTint: { value: new T.Color(moods[0].light) } },
-    transparent: true,
-    depthWrite: false,
-    blending: T.AdditiveBlending,
-    vertexShader: `
-      uniform float uClock;
-      varying float vAlpha;
-      void main() {
-        float h = fract(position.y + uClock * 0.045);
-        vec3 p = vec3(
-          position.x + sin(uClock * 0.55 + position.z * 1.7) * 0.28,
-          0.3 + h * 4.9,
-          position.z + cos(uClock * 0.45 + position.x * 1.3) * 0.24
-        );
-        vAlpha = sin(h * 3.14159) * 0.62;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-        gl_PointSize = 1.6 + 2.4 * vAlpha;
-      }`,
-    fragmentShader: `
-      uniform vec3 uTint;
-      varying float vAlpha;
-      void main() {
-        float d = 1.0 - smoothstep(0.15, 0.5, length(gl_PointCoord - 0.5));
-        gl_FragColor = vec4(uTint, vAlpha * d);
-        #include <colorspace_fragment>
-      }`,
-  });
-  const pts = new T.Points(geo, mat);
-  pts.frustumCulled = false;
-  scene.add(pts);
-  return mat;
-}
+const HEMI = 1.05, KEY = 2.7, RIM = 1.7, FIRELIGHT = 0.8;
 
 export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.outputColorSpace = T.SRGBColorSpace;
-  renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.1;
-  renderer.shadowMap.enabled = false;
+  applyFilmicRenderer(T, renderer, { exposure: 1.12, shadows: true });
 
   const scene = new T.Scene();
   const baseMood = moods[0];
   scene.background = new T.Color(baseMood.fog);
   scene.fog = new T.Fog(baseMood.fog, 11.5, 25.5);
+  scene.userData.ao = { min: 0.5, radialWeight: 0 };
 
   const camera = new T.PerspectiveCamera(45, 16 / 9, 0.2, 60);
-  const hemi = new T.HemisphereLight(baseMood.sky, 0x151226, 0.96);
-  const keyLight = new T.DirectionalLight(baseMood.key, 1.48);
+  const rig = createDampedCameraRig(camera, { stiffness: 3.6, swayX: 0.16, swayY: 0.07, swaySpeed: 0.42, reducedMotion });
+  const hemi = new T.HemisphereLight(baseMood.sky, 0x1d1830, HEMI);
+  const keyLight = new T.DirectionalLight(baseMood.key, KEY);
   keyLight.position.set(-3.8, 7.2, 5.4);
-  const rimLight = new T.DirectionalLight(baseMood.rim, 1.36);
+  // The lamp's box fits the dais, the figures and the piers behind them, so 1024 texels stay sharp.
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(1024, 1024);
+  keyLight.shadow.bias = -0.0009;
+  keyLight.shadow.normalBias = 0.035;
+  keyLight.shadow.radius = 2.6;
+  Object.assign(keyLight.shadow.camera, { left: -6.3, right: 6.3, bottom: -4.2, top: 7, near: 0.8, far: 18 });
+  keyLight.shadow.camera.updateProjectionMatrix();
+  const rimLight = new T.DirectionalLight(baseMood.rim, RIM);
   rimLight.position.set(2.8, 5.2, -5.8);
-  const fireLight = new T.DirectionalLight(0xff8c3a, 0.52);
+  const fireLight = new T.DirectionalLight(0xff8c3a, FIRELIGHT);
   fireLight.position.set(-1.6, 1.5, 3.6);
   scene.add(hemi, keyLight, rimLight, fireLight);
 
-  const glassMat = lancets();
-  glassMat.uniforms.glass.value.setHex(baseMood.glass);
-  glassMat.uniforms.sun.value.setHex(baseMood.light);
-  const accentMat = bright(baseMood.light);
+  // One set of painted maps and one set of stone materials for the whole visit. Rooms only bring geometry.
+  const textures = createGothicTextures(T);
+  const gleam = { edge: { value: new T.Color(baseMood.rim) }, shine: { value: new T.Color(0xffd9a0) } };
+  const carved = (map, tile, boost, bump, options) => {
+    const mat = new T.MeshLambertMaterial({ map, bumpMap: bump ? map : null, bumpScale: bump, ...options });
+    mat.color.setScalar(boost); // the maps are paintings of pale stone: this keeps the colours of the palette
+    mat.userData.tile = tile;
+    return mat;
+  };
+  const ashlarMat = polish(carved(textures.ashlar, 1.55, 1.6, 2.2, { vertexColors: true }), gleam, 0.4);
+  const giltMat = polish(carved(textures.goldTrim, 0.4, 2.1, 0.5, { vertexColors: true }), gleam, 0.7);
+  giltMat.userData.leaf = true;
+  const obsidianMat = carved(textures.obsidian, 2.6, 1.15, 0, {});
+  const fleshMat = polish(new T.MeshLambertMaterial({ vertexColors: true }), gleam, 1.6); // foes and sanctuary props
+  fleshMat.color.setScalar(1.45); // the foes wear black and violet: without this they sink into the wall behind them
+  const shared = new Set([ashlarMat, giltMat, obsidianMat, fleshMat]), borrowed = new Set();
+
+  const glassMat = lancets(), windowGlow = poolMaterial(baseMood.glass, 0.15), accentMat = bright(baseMood.light);
 
   // Build static Gothic chamber & 4 flickering iron braziers once.
-  const chamberKit = carvings();
-  apse(scene, chamberKit, glassMat, accentMat);
-  dais(scene, chamberKit, accentMat);
-  const brazierUpdates = [
-    brazier(scene, chamberKit, -3.75, -3.35, 1.08),
-    brazier(scene, chamberKit, 3.75, -3.35, 1.08),
-    brazier(scene, chamberKit, -4.45, 0.25, 0.96),
-    brazier(scene, chamberKit, 4.45, 0.25, 0.96),
-  ];
-  chamberKit.finish();
-
-  const dustMat = buildDust(scene);
+  const chamberKit = carvings({ stone: ashlarMat, gilt: giltMat, textures });
+  const { sheen: floorMat, shade: shadeMat } = floorMaterials();
+  apse(scene, chamberKit, glassMat, windowGlow, accentMat);
+  dais(scene, chamberKit, accentMat, obsidianMat, [floorMat, shadeMat]);
+  const brazierUpdates = LAMPS.map(([x, z, size]) => {
+    // Its own plinth, because the back pair stands half beyond the edge of the dais.
+    chamberKit.drum(scene, SLATE, 0.64, 0.7, 0.225, 8, x, -0.096, z);
+    chamberKit.drum(scene, BRASS, 0.665, 0.665, 0.03, 8, x, -0.018, z);
+    const foot = createContactShadow(T, textures.contactShadow, { radius: 0.78, opacity: 0.8, y: 0.022 });
+    foot.position.x = x;
+    foot.position.z = z;
+    scene.add(foot);
+    return brazier(scene, chamberKit, x, z, size);
+  });
+  chamberKit.finish(scene);
+  // Three keeps the material of the shadow pass to itself. A caster is handed it, so it can be freed with the rest.
+  let depthMat = null;
+  scene.children.find(o => o.isMesh && o.castShadow).onBeforeShadow = (gl, caster, eye, lamp, geo, depth) => { depthMat = depth; };
+  const cloth = banners(scene);
+  const votives = candles(scene, textures);
+  const { beams, mosaic } = lightfall(scene, textures);
+  const motes = createFireflyField(T, { count: 76, bounds: [11.5, 5, 9], center: [0, 2.5, -1.2], color: baseMood.light, altColor: baseMood.glass, size: 4.6 });
+  scene.add(motes.points);
 
   // Player's live customized 3D Scholar Hero + Grammar Ward Shield Dome.
   const heroSlot = group(scene, -1.95, 0, 1.45);
   heroSlot.rotation.y = -1.04;
   const hero = buildScholarHero(T, readScholarSpec());
   heroSlot.add(hero.root);
-  pool(heroSlot, 0, 0.54, 1.85, 1.85, 0, 0.025, 0, true);
+  acclimatise(hero.root, gleam, 0.7);
+  const heroShadow = createContactShadow(T, textures.contactShadow, { radius: 0.86, opacity: 0.72, y: 0.018 });
+  heroSlot.add(heroShadow);
   const ward = buildWard(heroSlot);
 
-  const staffHalo = pool(scene, GOLD, 0.34, 0.92, 0.92, -1.95, 1.5, 1.45);
+  const staffHalo = createBloomHalo(T, textures.bloomHalo, { color: GOLD, size: 1.35, opacity: 0.24 });
+  scene.add(staffHalo);
 
-  // Enemy / Boss / Sanctuary stage.
+  // Enemy / Boss / Sanctuary stage. The contact shadow follows the foe but never leaves the floor.
   const foeSlot = group(scene, 1.65, 0, -1.15);
   foeSlot.rotation.y = -0.52;
   const foeRig = group(foeSlot);
-  const foeShadow = pool(foeRig, 0, 0.52, 2.3, 2.3, 0, 0.025, 0, true);
+  const foeShadow = createContactShadow(T, textures.contactShadow, { radius: 1, opacity: 0.78, y: 0.02 });
+  foeSlot.add(foeShadow);
+  let foeReach = 0; // no foe yet, no shadow
   const subjectRoot = group(foeRig);
 
   // Pre-allocated Combat VFX (zero per-frame allocations).
@@ -1042,7 +1370,8 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     color: PALE, transparent: true, opacity: 0.95, depthWrite: false, blending: T.AdditiveBlending, fog: false,
   });
   const orb = mesh(castFx, new T.IcosahedronGeometry(0.24, 1), orbMat);
-  const orbGlow = pool(castFx, GOLD, 0.85, 1.28, 1.28, 0, 0, 0);
+  const orbGlow = createBloomHalo(T, textures.bloomHalo, { color: GOLD, size: 1.9, opacity: 0.95 });
+  castFx.add(orbGlow);
 
   const shockMat = new T.MeshBasicMaterial({
     color: GOLD, transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending, fog: false,
@@ -1050,8 +1379,9 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
   const shockRing = mesh(scene, new T.TorusGeometry(1, 0.055, 6, 36), shockMat);
   shockRing.visible = false;
 
-  const hitFlashPool = pool(scene, PALE, 0, 2.5, 2.5, 0, 1.5, 0);
-  hitFlashPool.visible = false;
+  const hitFlash = createBloomHalo(T, textures.bloomHalo, { color: PALE, size: 2.9, opacity: 0 });
+  hitFlash.visible = false;
+  scene.add(hitFlash);
 
   // Pre-allocated InstancedMesh for hit sparks & defeat crystal shatter shards.
   const SHARD_COUNT = 56;
@@ -1089,7 +1419,7 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
   foeSlot.add(stormMesh);
   for (let i = 0; i < STORM_COUNT; i++) {
     stormMesh.setMatrixAt(i, initMat);
-    initCol.setHex(i % 3 === 0 ? ICE : i % 3 === 1 ? GOLD : 0xc452ff);
+    initCol.setHex(i % 3 === 0 ? ICE : i % 3 === 1 ? GOLD : VIOLET);
     stormMesh.setColorAt(i, initCol);
   }
   stormMesh.instanceMatrix.needsUpdate = true;
@@ -1109,18 +1439,16 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
   const castStart = new T.Vector3();
   const castEnd = new T.Vector3();
 
-  const curFog = new T.Color(baseMood.fog), tgtFog = new T.Color(baseMood.fog);
-  const curSky = new T.Color(baseMood.sky), tgtSky = new T.Color(baseMood.sky);
-  const curRim = new T.Color(baseMood.rim), tgtRim = new T.Color(baseMood.rim);
-  const curKey = new T.Color(baseMood.key), tgtKey = new T.Color(baseMood.key);
-  const curGlass = new T.Color(baseMood.glass), tgtGlass = new T.Color(baseMood.glass);
-  const curLight = new T.Color(baseMood.light), tgtLight = new T.Color(baseMood.light);
-  const stormRimCol = new T.Color(0xc452ff);
+  // The colours on stage glide to the colours of the act.
+  const now = {}, goal = {};
+  for (const tone of TONES) { now[tone] = new T.Color(baseMood[tone]); goal[tone] = new T.Color(baseMood[tone]); }
+  const violet = new T.Color(VIOLET), gold = new T.Color(GOLD), fire = new T.Color(FIRE);
   const flashTint = new T.Color(0xfff0c8);
 
   // Mutable scene & combat animation state.
-  let disposed = false;
-  let clock = 0;
+  let disposed = false, staged = false;
+  let clock = 0, windClock = 0;
+  let cutTo = true; // the next frame places the camera at once instead of gliding there
   let viewAspect = 16 / 9;
   let currentAct = 1;
   let currentRoomType = 'combat';
@@ -1134,6 +1462,7 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
   let subjectDispose = null;
   let sentinelRef = null;
   let subjectCenterY = 1.55;
+  let subjectHalos = [];
   const subjectFlashMats = [];
 
   let heroBaseX = -1.95, heroBaseZ = 1.45;
@@ -1150,7 +1479,6 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
   let foeLungeDmg = 10, foeLungeBlocked = false;
 
   let defeatActive = false, defeatTime = 0, defeatBurstDone = false;
-  let shakeAmp = 0;
 
   let shockActive = false, shockTime = 0, shockMaxTime = 0.42, shockMaxScale = 2.2, shockFlat = false;
   let hitFlashTime = 0, hitFlashMax = 0.24;
@@ -1214,51 +1542,76 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     shockRing.scale.setScalar(0.24);
   }
 
-  function triggerFlashPool(x, y, z, colorHex, size, duration) {
+  function triggerFlash(x, y, z, colorHex, size, duration) {
     hitFlashTime = duration;
     hitFlashMax = duration;
-    hitFlashPool.visible = true;
-    hitFlashPool.position.set(x, y, z);
-    hitFlashPool.scale.set(size, size, 1);
-    hitFlashPool.material.uniforms.tint.value.setHex(colorHex);
-    hitFlashPool.material.uniforms.strength.value = 0.95;
+    hitFlash.visible = true;
+    hitFlash.position.set(x, y, z);
+    hitFlash.scale.setScalar(size);
+    hitFlash.material.uniforms.uColor.value.setHex(colorHex);
+    hitFlash.material.uniforms.uOpacity.value = 0.6;
   }
 
   function applyMood(actIndex, instant) {
     const m = moods[Math.max(0, Math.min(moods.length - 1, actIndex))];
-    tgtFog.setHex(m.fog);
-    tgtSky.setHex(m.sky);
-    tgtRim.setHex(m.rim);
-    tgtKey.setHex(m.key);
-    tgtGlass.setHex(m.glass);
-    tgtLight.setHex(m.light);
-    if (instant) {
-      curFog.copy(tgtFog);
-      curSky.copy(tgtSky);
-      curRim.copy(tgtRim);
-      curKey.copy(tgtKey);
-      curGlass.copy(tgtGlass);
-      curLight.copy(tgtLight);
-      scene.background.copy(curFog);
-      scene.fog.color.copy(curFog);
-      hemi.color.copy(curSky);
-      keyLight.color.copy(curKey);
-      rimLight.color.copy(curRim);
-      glassMat.uniforms.glass.value.copy(curGlass);
-      glassMat.uniforms.sun.value.copy(curLight);
-      accentMat.color.copy(curLight);
-      dustMat.uniforms.uTint.value.copy(curLight);
+    for (const tone of TONES) {
+      goal[tone].setHex(m[tone]);
+      if (instant) now[tone].copy(goal[tone]);
     }
+    lightStage(0);
+  }
+
+  // Puts the current colours on every lamp, pane, beam and stone. `crackle` is the flicker of a phase 2 storm, 0 to 1.
+  function lightStage(crackle) {
+    scene.background.copy(now.fog);
+    scene.fog.color.copy(now.fog);
+    scene.fog.near = 11.5 - stormMix * 2.2;
+    hemi.color.copy(now.sky);
+    keyLight.color.copy(now.key);
+    keyLight.intensity = KEY * (1 - stormMix * 0.16) + stormPulse * 0.9;
+    rimLight.color.copy(now.rim).lerp(violet, stormMix * 0.65);
+    rimLight.intensity = RIM + stormMix * 0.45 + crackle * 0.6 + stormPulse * 1.2;
+    gleam.edge.value.copy(rimLight.color).multiplyScalar(0.3 + stormMix * 0.18 + stormPulse * 0.25);
+    gleam.shine.value.copy(now.key).lerp(fire, 0.35);
+
+    glassMat.uniforms.glass.value.copy(now.glass).lerp(violet, stormMix * 0.4);
+    glassMat.uniforms.sun.value.copy(now.light).lerp(flashTint, crackle * 0.25 + stormPulse * 0.4);
+    windowGlow.uniforms.tint.value.copy(glassMat.uniforms.glass.value).lerp(flashTint, 0.18);
+    windowGlow.uniforms.strength.value = 0.15 + crackle * 0.06 + stormPulse * 0.12;
+    accentMat.color.copy(now.light);
+    for (let i = 0; i < beams.length; i++) {
+      const { uColor, uOpacity } = beams[i];
+      uColor.value.copy(now.glass).lerp(now.light, i % 2 ? 0.58 : 0.34).lerp(i % 2 ? gold : violet, stormMix * 0.85);
+      uOpacity.value = 0.72 + stormMix * 0.2 + crackle * 0.1 + stormPulse * 0.3;
+    }
+    mosaic.color.copy(now.glass).lerp(flashTint, 0.6).lerp(violet, stormMix * 0.4).multiplyScalar(1.7);
+    mosaic.opacity = 0.8 + stormMix * 0.1 + crackle * 0.12 + stormPulse * 0.25;
+
+    const floor = floorMat.uniforms;
+    floor.uBaseColor.value.copy(now.floor).lerp(violet, stormMix * 0.05);
+    floor.uSheenColor.value.copy(now.rim).lerp(now.glass, 0.4).lerp(violet, stormMix * 0.3).multiplyScalar(0.3);
+    floor.uWarmColor.value.copy(fire).lerp(now.light, 0.14).lerp(violet, stormMix * 0.34 + crackle * 0.12);
+    floor.uReflectivity.value = 0.5 + stormMix * 0.08 + stormPulse * 0.2;
+    floor.uGlass.value.copy(glassMat.uniforms.glass.value);
+    floor.uSun.value.copy(glassMat.uniforms.sun.value);
+    floor.uMirror.value = 0.95 + crackle * 0.12 + stormPulse * 0.3;
+    cloth.uBaseColor.value.copy(now.cloth);
+    motes.setColors(now.light, stormMix > 0.5 ? violet : now.glass);
   }
 
   function clearSubject() {
+    for (const { mat, r, g, b, intensity } of subjectFlashMats) { // the foes share one stone: leave it as it was
+      mat.emissive.setRGB(r, g, b);
+      mat.emissiveIntensity = intensity;
+    }
+    release(subjectRoot, shared, borrowed); // first, because a model steps off the stage when it is disposed
     if (subjectDispose) {
       try { subjectDispose(); } catch (_) { /* already freed */ }
       subjectDispose = null;
     }
-    release(subjectRoot);
     subjectUpdate = null;
     sentinelRef = null;
+    subjectHalos = [];
     subjectFlashMats.length = 0;
   }
 
@@ -1282,14 +1635,15 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
   function buildSubject(roomType, enemyId, isBoss, actIdx) {
     clearSubject();
     const m = moods[actIdx];
+    const kit = carvings({ stone: fleshMat, textures });
+    subjectHalos = kit.halos;
     const isSanctuary = roomType === 'treasure' || roomType === 'campfire' || roomType === 'merchant';
     if (isSanctuary) {
-      const kit = carvings();
       const light = roomType === 'campfire' ? null : bright(roomType === 'treasure' ? PALE : ICE);
       subjectUpdate = sanctuary(kit, subjectRoot, roomType, light);
       kit.finish();
       subjectCenterY = 1.4;
-      foeShadow.scale.set(1.15, 1.15, 1);
+      foeReach = roomType === 'campfire' ? 1.25 : 1.95;
       return;
     }
 
@@ -1299,16 +1653,16 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       sentinel.group.position.set(0, 1.98, 0);
       sentinel.group.scale.setScalar(0.86);
       subjectRoot.add(sentinel.group);
+      acclimatise(sentinel.group, gleam, 1);
       pool(subjectRoot, 0x62d8ff, 0.42, 4.2, 4.2, 0, 0.04, 0, true);
       sentinelRef = sentinel;
       subjectDispose = sentinel.dispose;
       subjectCenterY = 2.05;
-      foeShadow.scale.set(1.55, 1.55, 1);
+      foeReach = 1.85;
       collectFlashMaterials();
       return;
     }
 
-    const kit = carvings();
     const light = bright(m.light);
     if (id === 'rhetoric_knight' || id === 'band9_templar') {
       subjectUpdate = knight(kit, subjectRoot, id, light);
@@ -1333,8 +1687,7 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       subjectCenterY = id === 'gargoyle' ? 1.45 : 1.58;
     }
     kit.finish();
-    const shadowScale = isBoss ? 1.6 : (id === 'obelisk_guard' || id === 'band9_templar' || id === 'gargoyle' ? 1.25 : 1.0);
-    foeShadow.scale.set(shadowScale, shadowScale, 1);
+    foeReach = isBoss ? 1.85 : id === 'obelisk_guard' || id === 'band9_templar' || id === 'gargoyle' ? 1.4 : 1.15;
     collectFlashMaterials();
   }
 
@@ -1346,6 +1699,8 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     camera.aspect = w / h;
     camera.fov = viewAspect < 1 ? Math.min(62, 45 + (1 - viewAspect) * 28) : 45;
     camera.updateProjectionMatrix();
+    votives.uPixels.value = renderer.domElement.height;
+    cutTo = true;
   }
 
   function setRoom({ act = 1, roomType = 'combat', enemyId = 'splice_imp', isBoss = false, phase = 1 } = {}) {
@@ -1374,7 +1729,8 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     defeatBurstDone = false;
     heroCast = 0;
     heroFlinch = 0;
-    shakeAmp = 0;
+    hitFlashTime = 0;
+    hitFlash.visible = false;
     foeRig.position.set(0, 0, 0);
     foeRig.rotation.set(0, 0, 0);
     subjectRoot.visible = true;
@@ -1399,8 +1755,18 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     heroSlot.position.set(heroBaseX, 0, heroBaseZ);
     foeSlot.position.set(foeBaseX, 0, foeBaseZ);
 
-    applyMood(actIdx, true);
+    // At the hearth the camp fire is the brightest thing the floor can mirror.
+    const hearth = roomType === 'campfire', lamp = floorMat.uniforms.uWarmPos2.value;
+    lamp.set(hearth ? foeBaseX : LAMPS[1][0], hearth ? 2.2 : 1.62, hearth ? foeBaseZ : LAMPS[1][1]);
+
+    applyMood(actIdx, !staged);
     buildSubject(roomType, currentEnemyId, boss, actIdx);
+    if (!staged || reducedMotion) cutTo = true;
+    else { // every new room opens one step further back
+      frameShot(0.95, 0.22);
+      rig.snap();
+    }
+    staged = true;
   }
 
   function playerAttack({ kind = 'strike', crit = false } = {}) {
@@ -1424,7 +1790,8 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     beamOuterMat.color.setHex(outerHex);
     beamCoreMat.color.setHex(coreHex);
     orbMat.color.setHex(coreHex);
-    orbGlow.material.uniforms.tint.value.setHex(outerHex);
+    orbGlow.material.uniforms.uColor.value.setHex(outerHex);
+    if (isSkill || crit) rig.impulse(-0.05, 0.02, 0.12); // the staff kicks back
     castFx.visible = true;
   }
 
@@ -1452,10 +1819,10 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     const next = Number(phase) >= 2 ? 2 : 1;
     if (next >= 2 && bossPhase < 2) {
       stormPulse = 1.0;
-      if (!reducedMotion) shakeAmp = Math.max(shakeAmp, 0.34);
+      rig.impulse(-0.16, 0.13, 0.42);
       triggerShock(foeBaseX, 0.14, foeBaseZ, ICE, 3.1, 0.62, true);
-      triggerFlashPool(foeBaseX, subjectCenterY, foeBaseZ, 0xc452ff, 3.2, 0.45);
-      spawnShards(foeBaseX, subjectCenterY, foeBaseZ, 20, 4.6, 1.4, [ICE, 0xc452ff, GOLD], false);
+      triggerFlash(foeBaseX, subjectCenterY, foeBaseZ, VIOLET, 3.2, 0.45);
+      spawnShards(foeBaseX, subjectCenterY, foeBaseZ, 20, 4.6, 1.4, [ICE, VIOLET, GOLD], false);
     }
     bossPhase = next;
   }
@@ -1467,7 +1834,7 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     defeatBurstDone = false;
     bossPhase = 1;
     foeHitFlash = 1.0;
-    if (!reducedMotion) shakeAmp = Math.max(shakeAmp, 0.28);
+    rig.impulse(0.1, 0.12, 0.3);
   }
 
   function update(dt) {
@@ -1477,38 +1844,27 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     clock += step;
     const animClock = clock * motion;
 
-    // 1. Braziers, firelight flicker & ambient dust motes.
+    // 1. Braziers, candles, cloth, wet stone and motes. With reduced motion only the flames breathe, slowly.
     for (let i = 0; i < brazierUpdates.length; i++) brazierUpdates[i](animClock);
-    const flicker = Math.sin(animClock * 8.3) * 0.08 + Math.sin(animClock * 13.7) * 0.05;
-    fireLight.intensity = 0.52 + flicker;
-    dustMat.uniforms.uClock.value = animClock;
+    fireLight.intensity = FIRELIGHT + Math.sin(animClock * 8.3) * 0.1 + Math.sin(animClock * 13.7) * 0.06;
+    motes.update(step, animClock, reducedMotion);
+    if (!reducedMotion) {
+      windClock += step * (1 + stormMix * 1.5);
+      cloth.uTime.value = windClock;
+      cloth.uSway.value = 0.13 + stormMix * 0.06;
+      votives.uTime.value = clock;
+      floorMat.uniforms.uTime.value = clock;
+      for (let i = 0; i < beams.length; i++) beams[i].uTime.value = clock + i * 37;
+    }
 
     // 2. Smooth Act mood & Phase 2 arcane storm lighting.
     const stormTarget = bossPhase >= 2 && !defeatActive ? 1 : 0;
     stormMix += (stormTarget - stormMix) * Math.min(1, step * 3.2);
     if (stormPulse > 0) stormPulse = Math.max(0, stormPulse - step * 1.4);
-
     const moodRate = Math.min(1, step * 4.5);
-    curFog.lerp(tgtFog, moodRate);
-    curSky.lerp(tgtSky, moodRate);
-    curRim.lerp(tgtRim, moodRate);
-    curKey.lerp(tgtKey, moodRate);
-    curGlass.lerp(tgtGlass, moodRate);
-    curLight.lerp(tgtLight, moodRate);
-
+    for (let i = 0; i < TONES.length; i++) now[TONES[i]].lerp(goal[TONES[i]], moodRate);
     const stormCrackle = stormMix > 0.01 ? (0.5 + 0.5 * Math.sin(animClock * 14.5)) * stormMix : 0;
-    scene.background.copy(curFog);
-    scene.fog.color.copy(curFog);
-    scene.fog.near = 11.5 - stormMix * 2.2;
-    hemi.color.copy(curSky);
-    keyLight.color.copy(curKey);
-    keyLight.intensity = 1.48 + stormPulse * 0.65;
-    rimLight.color.copy(curRim).lerp(stormRimCol, stormMix * 0.65);
-    rimLight.intensity = 1.36 + stormMix * 1.15 + stormCrackle * 0.6 + stormPulse * 1.0;
-    glassMat.uniforms.glass.value.copy(curGlass);
-    glassMat.uniforms.sun.value.copy(curLight).lerp(flashTint, stormCrackle * 0.25 + stormPulse * 0.4);
-    accentMat.color.copy(curLight);
-    dustMat.uniforms.uTint.value.copy(curLight);
+    lightStage(stormCrackle);
 
     // 3. Live 3D Scholar Hero & Grammar Ward Shield Dome.
     if (heroCast > 0) heroCast = Math.max(0, heroCast - step * 2.35);
@@ -1539,9 +1895,9 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     heroSlot.updateWorldMatrix(true, true);
     hero.staffGroup.getWorldPosition(tmpV0);
     staffHalo.position.copy(tmpV0);
-    const haloScale = 0.92 + (heroCast > 0 ? Math.sin(heroCast * PI) * 0.95 : 0);
-    staffHalo.scale.set(haloScale, haloScale, 1);
-    staffHalo.material.uniforms.strength.value = 0.3 + (heroCast > 0 ? Math.sin(heroCast * PI) * 0.58 : 0);
+    const charge = heroCast > 0 ? Math.sin(heroCast * PI) : 0;
+    staffHalo.scale.setScalar(0.95 + charge);
+    staffHalo.material.uniforms.uOpacity.value = 0.24 + Math.sin(animClock * 3.8) * 0.04 + charge * 0.6;
 
     wardAlpha += (wardTarget - wardAlpha) * Math.min(1, step * 6.5);
     if (wardFlare > 0) wardFlare = Math.max(0, wardFlare - step * 2.1);
@@ -1572,7 +1928,7 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       const oScale = (attackSkill ? 1.45 : attackCrit ? 1.25 : 0.95) * (0.7 + 0.3 * Math.sin(p * PI));
       orb.scale.setScalar(oScale);
       orb.rotation.set(clock * 9, clock * 7, 0);
-      orbGlow.scale.set(oScale * 1.1, oScale * 1.1, 1);
+      orbGlow.scale.setScalar(oScale * 1.1);
 
       const dist = Math.max(0.05, castStart.distanceTo(castEnd));
       const len = dist * Math.min(1, p * 1.35);
@@ -1593,7 +1949,7 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
         foeKnockback = attackSkill ? 1.15 : attackCrit ? 1.0 : 0.72;
         const burstHex = attackSkill ? ICE : attackCrit ? PALE : GOLD;
         triggerShock(castEnd.x, castEnd.y, castEnd.z, burstHex, attackSkill ? 2.4 : attackCrit ? 1.95 : 1.45, 0.36, false);
-        triggerFlashPool(castEnd.x, castEnd.y, castEnd.z, burstHex, attackSkill ? 3.2 : 2.3, 0.26);
+        triggerFlash(castEnd.x, castEnd.y, castEnd.z, burstHex, attackSkill ? 3.2 : 2.3, 0.26);
         spawnShards(
           castEnd.x, castEnd.y, castEnd.z,
           attackSkill ? 30 : attackCrit ? 24 : 16,
@@ -1602,9 +1958,8 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
           attackSkill ? [ICE, PALE, GOLD] : [GOLD, PALE, 0xff9a3c],
           false,
         );
-        if (!reducedMotion && (attackCrit || attackSkill)) {
-          shakeAmp = Math.max(shakeAmp, attackSkill ? 0.22 : 0.14);
-        }
+        const punch = attackSkill ? 1 : attackCrit ? 0.68 : 0.3;
+        rig.impulse(0.13 * punch, 0.07 * punch, -0.3 * punch); // the camera leans into the hit
       }
       if (attackTime >= 0.36) {
         attackActive = false;
@@ -1648,15 +2003,16 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
           wardFlare = 1.25;
           heroGuardPose = 1.0;
           triggerShock(hitX, hitY, hitZ, ICE, 1.8, 0.34, false);
-          triggerFlashPool(hitX, hitY, hitZ, ICE, 2.2, 0.24);
+          triggerFlash(hitX, hitY, hitZ, ICE, 2.2, 0.24);
           spawnShards(hitX, hitY, hitZ, 18, 4.2, 0.85, [ICE, PALE, GOLD], false);
-          if (!reducedMotion) shakeAmp = Math.max(shakeAmp, 0.11);
+          rig.impulse(-0.07, 0.03, 0.1);
         } else {
           heroFlinch = 1.0;
           triggerShock(hitX, hitY, hitZ, 0xff5a70, 1.65, 0.32, false);
-          triggerFlashPool(hitX, hitY, hitZ, 0xff5a70, 2.4, 0.28);
+          triggerFlash(hitX, hitY, hitZ, 0xff5a70, 2.4, 0.28);
           spawnShards(hitX, hitY, hitZ, 18, 3.8, 0.8, [0xff5a70, 0xffa64d, PALE], false);
-          if (!reducedMotion) shakeAmp = Math.max(shakeAmp, clamp(0.14 + foeLungeDmg * 0.008) * 0.38);
+          const weight = clamp(0.45 + foeLungeDmg * 0.02);
+          rig.impulse(-0.17 * weight, -0.09 * weight, 0.24 * weight);
         }
       }
       if (foeLungeTime >= total) foeLungeActive = false;
@@ -1672,7 +2028,7 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       if (!defeatBurstDone && defeatTime >= 0.08) {
         defeatBurstDone = true;
         triggerShock(foeBaseX, 0.16, foeBaseZ, GOLD, currentIsBoss ? 3.6 : 2.7, 0.68, true);
-        triggerFlashPool(foeBaseX, subjectCenterY, foeBaseZ, PALE, currentIsBoss ? 4.2 : 3.2, 0.38);
+        triggerFlash(foeBaseX, subjectCenterY, foeBaseZ, PALE, currentIsBoss ? 4.2 : 3.2, 0.38);
         spawnShards(
           foeBaseX, subjectCenterY, foeBaseZ,
           SHARD_COUNT,
@@ -1698,6 +2054,16 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       }
     }
 
+    const grounded = (1 - rigY * 0.6) * (1 - shatterProgress);
+    foeShadow.position.x = rigX;
+    foeShadow.position.z = rigZ;
+    foeShadow.scale.setScalar(Math.max(0.01, foeReach * grounded));
+    foeShadow.material.opacity = 0.78 * grounded;
+    for (let i = 0; i < subjectHalos.length; i++) {
+      const { uniforms, base } = subjectHalos[i];
+      uniforms.uOpacity.value = base * (0.9 + 0.1 * Math.sin(animClock * 3.1 + i)) + stormMix * 0.22 + stormCrackle * 0.1 + foeHitFlash * 0.3;
+    }
+
     // Apply zero-allocation hit-flash emissive to subject Lambert materials.
     for (let i = 0; i < subjectFlashMats.length; i++) {
       const entry = subjectFlashMats[i];
@@ -1707,7 +2073,7 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
           entry.g + (flashTint.g - entry.g) * foeHitFlash,
           entry.b + (flashTint.b - entry.b) * foeHitFlash,
         );
-        entry.mat.emissiveIntensity = entry.intensity + foeHitFlash * 0.92;
+        entry.mat.emissiveIntensity = entry.intensity + foeHitFlash * 0.3;
       } else {
         entry.mat.emissive.setRGB(entry.r, entry.g, entry.b);
         entry.mat.emissiveIntensity = entry.intensity;
@@ -1751,8 +2117,8 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     if (hitFlashTime > 0) {
       hitFlashTime = Math.max(0, hitFlashTime - step);
       const u = hitFlashTime / hitFlashMax;
-      hitFlashPool.material.uniforms.strength.value = u * u * 0.95;
-      if (hitFlashTime <= 0) hitFlashPool.visible = false;
+      hitFlash.material.uniforms.uOpacity.value = u * u * 0.6;
+      if (hitFlashTime <= 0) hitFlash.visible = false;
     }
 
     // 8. Instanced Sparks & Defeat Crystal Shards.
@@ -1802,39 +2168,36 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       if (alive === 0) shardsMesh.visible = false;
     }
 
-    // 9. Responsive Camera Framing + Damped Combat Shake.
-    const portraitPull = viewAspect < 1.15 ? (1.15 - viewAspect) * 4.1 : 0;
-    const bossPull = currentIsBoss ? 0.72 : 0;
-    const swayX = reducedMotion ? 0 : Math.sin(clock * 0.42) * 0.16;
-    const swayY = reducedMotion ? 0 : Math.cos(clock * 0.31) * 0.07;
-
-    let shX = 0, shY = 0;
-    if (shakeAmp > 0.002) {
-      shakeAmp = Math.max(0, shakeAmp - step * 1.45);
-      if (!reducedMotion) {
-        shX = Math.sin(clock * 58) * shakeAmp;
-        shY = Math.cos(clock * 47) * shakeAmp * 0.75;
-      }
-    }
-
-    camPos.set(-0.15 + swayX + shX, 2.72 + bossPull * 0.18 + swayY + shY, 8.35 + portraitPull + bossPull);
-    camLook.set(0.0 + shX * 0.25, 0.38 + bossPull * 0.28 + shY * 0.25, -0.9);
-    camera.position.copy(camPos);
-    camera.lookAt(camLook);
-
-    staffHalo.lookAt(camPos);
-    if (orbGlow.visible) orbGlow.lookAt(camPos);
-    if (hitFlashPool.visible) hitFlashPool.lookAt(camPos);
+    // 9. Responsive framing on a camera with weight: it breathes, leans in for phase 2 and takes the knocks of the fight.
+    frameShot(0, 0);
+    if (cutTo) { cutTo = false; rig.snap(); }
+    rig.update(step, clock);
 
     renderer.render(scene, camera);
+  }
+
+  // Portrait screens stand further back and never lean in, so both figures stay whole between the panels.
+  function frameShot(back, lift) {
+    const portraitPull = viewAspect < 1.15 ? (1.15 - viewAspect) * 4.1 : 0;
+    const bossPull = currentIsBoss ? 0.72 : 0;
+    const lean = reducedMotion || portraitPull > 0 ? 0 : stormMix;
+    camPos.set(-0.15 + lean * 0.22, 2.72 + bossPull * 0.18 - lean * 0.24 + lift, 8.35 + portraitPull + bossPull - lean * 0.85 + back);
+    camLook.set(lean * 0.18, 0.38 + bossPull * 0.28 + lean * 0.16, -0.9);
+    rig.setTarget(camPos, camLook);
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
     clearSubject();
+    motes.dispose();
+    release(scene, null, borrowed);
     try { hero.dispose(); } catch (_) { /* already freed */ }
-    release(scene);
+    for (const mat of shared) mat.dispose();
+    depthMat?.dispose();
+    for (const map of borrowed) map.dispose(); // the graphics card's copies; the wardrobe keeps its paintings
+    for (const lamp of [hemi, keyLight, rimLight, fireLight]) lamp.dispose(); // the key light owns the shadow map
+    textures.dispose();
     renderer.dispose();
     renderer.renderLists?.dispose?.();
   }
