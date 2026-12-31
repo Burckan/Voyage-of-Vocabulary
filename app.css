@@ -896,14 +896,86 @@ body.at-sea .ps-return-btn,body.has-sheet .ps-return-btn,body.ps-menu-open .ps-r
 .dg-float.is-heal,.dg-float.is-tonic{color:#78f6bd;text-shadow:0 3px 0 rgba(6,34,24,.95),0 0 18px rgba(94,230,168,.72)}
 .dg-float.is-miss{color:#c4cfe4}
 
+/* ---------- DLC · Tower of Cohesion Menu Entry, Showcase & Expansion Stage ---------- */
+body.dlc-open{overflow:hidden}
+body.dlc-open #ps-menu,body.dlc-open .ps-return-btn{display:none!important}
+.ps-item.is-dlc{border-color:rgba(196,154,255,.36);background:linear-gradient(95deg,rgba(82,42,158,.36) 0%,rgba(28,24,68,.78) 48%,rgba(54,38,18,.52) 100%);box-shadow:0 8px 24px -12px rgba(0,0,0,.8),0 0 22px -10px rgba(182,136,255,.42),inset 0 1px 0 rgba(255,228,162,.16)}
+.ps-item.is-dlc::before{opacity:.78;transform:scaleY(.82);background:linear-gradient(180deg,#ffd470 0%,#b688ff 100%);box-shadow:0 0 12px rgba(182,136,255,.78),0 0 16px rgba(255,212,112,.52)}
+.ps-item.is-dlc::after{opacity:.55;background:linear-gradient(100deg,rgba(182,136,255,.16) 0%,rgba(255,212,112,.11) 46%,transparent 86%)}
+.ps-item.is-dlc:not(:disabled):hover,.ps-item.is-dlc:not(:disabled):focus-visible,.ps-item.is-dlc:not(:disabled).is-focused{border-color:rgba(255,216,120,.78);background:linear-gradient(95deg,rgba(104,54,196,.48) 0%,rgba(34,28,82,.88) 48%,rgba(78,52,20,.68) 100%);box-shadow:0 12px 30px -12px rgba(0,0,0,.86),0 0 26px -6px rgba(182,136,255,.55),0 0 18px -6px rgba(255,212,112,.42),inset 0 1px 0 rgba(255,238,186,.28)}
+.ps-dlc-right{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:3px;min-width:0;max-width:100%}
+.ps-dlc-badge,.ps-dlc-pill{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:2px 9px;border-radius:999px;background:linear-gradient(120deg,rgba(154,96,255,.38) 0%,rgba(245,184,61,.34) 100%);border:1px solid rgba(255,216,122,.64);color:#ffebb3;font-size:.64rem;font-weight:800;letter-spacing:.1em;text-transform:uppercase;line-height:1.25;white-space:nowrap;box-shadow:0 0 14px -4px rgba(182,136,255,.65)}
+.ps-dlc-pill{padding:3px 11px;font-size:.68rem;justify-self:start;background:linear-gradient(120deg,rgba(136,76,244,.52) 0%,rgba(224,158,36,.44) 100%)}
+.ps-item.is-dlc .ps-item-meta{margin-left:0;font-size:.72rem;font-weight:650;color:rgba(224,214,255,.86);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.ps-item.is-dlc:not(:disabled):hover .ps-item-meta,.ps-item.is-dlc:not(:disabled).is-focused .ps-item-meta{color:#ffe6a3}
+.ps-subpanel-inner.ps-dlc-panel{width:min(100%,660px);padding:0;gap:0;overflow:hidden;border-color:rgba(224,186,255,.4);box-shadow:0 30px 76px rgba(0,0,0,.9),0 0 36px -12px rgba(164,110,255,.42),inset 0 1px 0 rgba(255,238,186,.22)}
+.ps-dlc-hero{position:relative;height:192px;display:flex;flex-direction:column;justify-content:flex-end;padding:18px 24px;overflow:hidden;background:radial-gradient(ellipse at 50% 24%,rgba(132,82,226,.34) 0%,rgba(16,14,40,.92) 64%,#080c1c 100%);border-bottom:1px solid rgba(255,214,122,.28)}
+.ps-dlc-hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 36%;display:block;filter:saturate(1.06) contrast(1.05)}
+.ps-dlc-hero::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(8,10,26,.16) 0%,rgba(10,12,30,.52) 44%,rgba(7,11,26,.95) 100%),radial-gradient(ellipse at 20% 95%,rgba(255,204,96,.18) 0%,transparent 58%)}
+.ps-dlc-hero-copy{position:relative;z-index:1;display:grid;gap:4px;justify-items:start}
+.ps-dlc-hero-copy .ps-sub-title{color:#fff5d6;text-shadow:0 2px 18px rgba(0,0,0,.88)}
+.ps-dlc-subtitle{margin:0;font-size:.88rem;font-weight:650;color:#d6c8f5;letter-spacing:.02em;text-shadow:0 1px 10px rgba(0,0,0,.88)}
+.ps-dlc-body{display:grid;gap:15px;padding:18px 24px 22px}
+.ps-dlc-desc{margin:0;font-size:.9rem;line-height:1.5;color:#cbd5ec}
+.ps-dlc-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px}
+.ps-dlc-stat{display:grid;gap:2px;padding:10px 12px;border-radius:12px;background:linear-gradient(180deg,rgba(24,28,60,.78) 0%,rgba(12,16,38,.9) 100%);border:1px solid rgba(196,174,255,.24)}
+.ps-dlc-stat small{font-size:.7rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:#9eb0d4}
+.ps-dlc-stat strong{font-size:.88rem;font-weight:800;color:#ffe6a3;font-variant-numeric:tabular-nums}
+.ps-dlc-stat strong.is-emerald{color:#96f7ca}
+.ps-dlc-stat strong.is-sky{color:#a8e8ff}
+.ps-dlc-stat strong.is-amber{color:#ffdc99}
+.ps-dlc-stat strong.is-crimson{color:#ffe69b}
+.ps-dlc-tags{display:flex;flex-wrap:wrap;gap:7px}
+.ps-dlc-tags span{display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;background:rgba(154,104,255,.15);border:1px solid rgba(194,158,255,.36);color:#e6dcff;font-size:.74rem;font-weight:700;letter-spacing:.01em}
+.ps-dlc-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding-top:10px;border-top:1px solid rgba(206,220,248,.14)}
+.ps-dlc-actions .ps-sub-close{margin-left:auto}
+#dlc-stage.dlc-stage{position:fixed;inset:0;z-index:95;background:#060a18;overflow:hidden;color:#f5f2e8;font-family:var(--sans);color-scheme:dark}
+.dlc-frame{width:100%;height:100%;border:0;display:block;background:#060a18}
+.dlc-veil{position:absolute;inset:0;z-index:2;display:grid;place-content:center;justify-items:center;gap:10px;padding:24px;text-align:center;background:radial-gradient(ellipse 68% 54% at 50% 42%,rgba(94,54,174,.32) 0%,rgba(10,14,34,.95) 60%,#060a18 100%);transition:opacity .34s ease,visibility .34s ease}
+.dlc-veil.is-ready{opacity:0;visibility:hidden;pointer-events:none}
+.dlc-veil-title{font-family:var(--serif);font-size:clamp(1.25rem,3vw,1.7rem);font-weight:400;color:#ffe6a3;text-shadow:0 2px 18px rgba(0,0,0,.85)}
+.dlc-veil-sub{font-size:.88rem;color:#c4cde6}
+.dlc-veil-bar{display:block;width:min(240px,70vw);height:5px;margin-top:4px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden}
+.dlc-veil-bar i{display:block;width:44%;height:100%;border-radius:999px;background:linear-gradient(90deg,#b688ff,#ffd470);animation:dlc-load-slide 1.25s ease-in-out infinite}
+.dlc-fallback-back{position:absolute;z-index:3;top:calc(var(--t) + 14px);left:calc(var(--l) + 14px);display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:7px 14px;border-radius:999px;border:1px solid rgba(255,212,112,.5);background:rgba(10,16,38,.88);color:#f7eed6;font-size:.82rem;font-weight:750;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 8px 22px -8px rgba(0,0,0,.78);transition:opacity .24s ease,visibility .24s ease,transform .14s cubic-bezier(.22,1,.36,1),border-color .15s ease,background-color .15s ease}
+.dlc-fallback-back:not(:disabled):hover{transform:translateY(-1px);border-color:#ffd470;background:rgba(22,30,66,.95);color:#fff}
+.dlc-fallback-back:not(:disabled):active{transform:scale(.97)}
+.dlc-fallback-back.is-ready{opacity:0;visibility:hidden;pointer-events:none}
+
+/* ---------- Dungeon Combat Polish Effects ---------- */
+.dg-root.is-hurt::after{content:'';position:absolute;inset:0;z-index:8;pointer-events:none;background:radial-gradient(ellipse at 50% 50%,transparent 48%,rgba(228,36,64,.36) 84%,rgba(156,12,34,.62) 100%);box-shadow:inset 0 0 44px rgba(255,74,98,.54);animation:dg-hurt-flash .38s ease-out both}
+.dg-root.is-crit-flash::after{content:'';position:absolute;inset:0;z-index:8;pointer-events:none;background:radial-gradient(ellipse at 50% 50%,transparent 46%,rgba(182,136,255,.3) 78%,rgba(255,209,102,.52) 100%);box-shadow:inset 0 0 48px rgba(255,209,102,.56),inset 0 0 28px rgba(182,136,255,.45);animation:dg-crit-flash .42s ease-out both}
+.dg-enemy-plate.is-hit{border-color:#ffe494;box-shadow:0 14px 36px -10px rgba(0,0,0,.84),0 0 26px -2px rgba(255,209,102,.65),inset 0 0 0 1px rgba(255,236,178,.5);animation:dg-plate-hit .32s cubic-bezier(.22,1,.36,1)}
+.dg-phase-banner{position:absolute;z-index:10;top:44%;left:50%;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:4px;width:max-content;max-width:min(92vw,540px);padding:13px 26px;border-radius:14px;background:linear-gradient(125deg,rgba(92,16,38,.95) 0%,rgba(36,14,58,.96) 52%,rgba(88,46,12,.95) 100%);border:2px solid #ffd166;color:#fff2c2;font-family:var(--serif);font-size:clamp(1.1rem,3vw,1.65rem);letter-spacing:.06em;text-transform:uppercase;text-align:center;text-shadow:0 2px 12px rgba(0,0,0,.85),0 0 18px rgba(255,98,120,.72);box-shadow:0 18px 48px rgba(0,0,0,.86),0 0 34px -2px rgba(255,98,120,.72),inset 0 1px 0 rgba(255,236,178,.42);pointer-events:none;animation:dg-phase-in .34s cubic-bezier(.22,1.16,.36,1) both}
+.dg-phase-banner strong{display:block;font-weight:700;line-height:1.15}
+.dg-phase-banner span{display:block;font-family:var(--sans);font-size:clamp(.8rem,1.8vw,.95rem);font-weight:700;letter-spacing:.02em;text-transform:none;color:#ffe6c2;text-shadow:0 1px 8px rgba(0,0,0,.8)}
+.dg-actions .dg-act.is-break-ready,.dg-act.is-break-ready{border-color:#ffd166;background:linear-gradient(145deg,rgba(104,42,172,.96) 0%,rgba(52,22,94,.96) 54%,rgba(120,76,16,.94) 100%);box-shadow:0 0 0 2px rgba(255,209,102,.68),0 0 26px -2px rgba(182,136,255,.86),0 0 18px -2px rgba(255,209,102,.72);animation:dg-break-pulse 1.25s ease-in-out infinite}
+.dg-streak{display:inline-flex;align-items:center;gap:4px;min-height:26px;padding:3px 10px;border-radius:999px;background:linear-gradient(120deg,rgba(130,48,12,.92) 0%,rgba(182,102,16,.9) 100%);border:1.5px solid #ffd166;color:#fff0be;font-size:.76rem;font-weight:800;letter-spacing:.03em;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 0 16px -3px rgba(255,184,77,.78),inset 0 1px 0 rgba(255,244,196,.38)}
+.dg-streak:empty{display:none}
+.dg-relic-pip,.dg-hud button.dg-relic-pip{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;min-width:28px;padding:3px 8px;border-radius:8px;background:rgba(255,209,102,.14);border:1px solid rgba(255,209,102,.42);color:#ffe59e;font-size:.78rem;font-weight:700;line-height:1;white-space:nowrap;cursor:pointer;transition:transform .14s cubic-bezier(.22,1,.36,1),background-color .14s ease,border-color .14s ease,box-shadow .16s ease}
+.dg-relic-pip:hover,.dg-hud button.dg-relic-pip:not(:disabled):hover{transform:translateY(-1.5px);background:rgba(255,209,102,.26);border-color:#ffd166;box-shadow:0 6px 14px -6px rgba(255,209,102,.6)}
+.dg-relic-pip:active,.dg-hud button.dg-relic-pip:not(:disabled):active{transform:scale(.94);background:rgba(255,209,102,.32)}
+
 @media (max-width:700px){
   .ps-subpanel-inner{padding:18px 15px 16px;border-radius:16px}
+  .ps-subpanel-inner.ps-dlc-panel{padding:0}
+  .ps-item.is-dlc{flex-wrap:wrap;row-gap:6px}
+  .ps-dlc-right{flex-direction:row;align-items:center;gap:8px;width:100%;padding-left:20px;justify-content:flex-start}
+  .ps-dlc-hero{height:160px;padding:14px 16px}
+  .ps-dlc-body{padding:14px 16px 16px;gap:12px}
+  .ps-dlc-stats{grid-template-columns:1fr}
+  .ps-dlc-actions{justify-content:stretch}
+  .ps-dlc-actions .ps-btn{flex:1 1 160px}
+  .ps-dlc-actions .ps-sub-close{margin-left:0;flex:0 0 auto}
   .ps-diff-grid{grid-template-columns:1fr}
   .ps-diff-pills{grid-template-columns:repeat(2,minmax(0,1fr))}
   .ps-item{min-height:50px;padding:11px 14px 11px 18px;font-size:.92rem}
   .dg-hud{gap:5px;padding:6px 8px}
   .dg-hp{min-width:96px;height:20px}
   .dg-hud button{min-height:34px;padding:4px 9px;font-size:.74rem}
+  .dg-hud button.dg-relic-pip{min-height:30px;min-width:30px;padding:3px 7px;font-size:.76rem}
+  .dg-streak{min-height:22px;padding:2px 8px;font-size:.7rem}
+  .dg-phase-banner{padding:9px 16px;font-size:clamp(.98rem,4.4vw,1.25rem)}
   .dg-enemy-plate{top:calc(var(--dg-under,102px) + 6px);left:calc(var(--l) + 12px);right:calc(var(--r) + 12px);width:auto;gap:5px;padding:7px 11px}
   .dg-enemy-name{font-size:1rem}
   .dg-enemy-sub{display:none}
@@ -920,6 +992,7 @@ body.at-sea .ps-return-btn,body.has-sheet .ps-return-btn,body.ps-menu-open .ps-r
   .dg-node{min-width:48px;min-height:48px;padding:5px 7px;font-size:.7rem}
   .dg-node.is-boss{min-width:60px;min-height:56px}
 }
+
 @keyframes ps-fade-in{from{opacity:0;transform:translateY(12px)}}
 @keyframes ps-panel-in{from{opacity:0;transform:translateY(10px) scale(.97)}}
 @keyframes dg-rise{from{opacity:0;transform:translateY(12px)}}
@@ -927,11 +1000,17 @@ body.at-sea .ps-return-btn,body.has-sheet .ps-return-btn,body.ps-menu-open .ps-r
 @keyframes dg-ultimate-pulse{0%,100%{box-shadow:0 0 18px -2px rgba(182,136,255,.72),0 0 12px -4px rgba(255,209,102,.62)}50%{box-shadow:0 0 28px 2px rgba(182,136,255,.94),0 0 22px 0 rgba(255,209,102,.88)}}
 @keyframes dg-node-pulse{0%,100%{box-shadow:0 0 0 2px rgba(255,209,102,.42),0 0 18px -2px rgba(255,209,102,.68)}50%{box-shadow:0 0 0 4px rgba(255,209,102,.76),0 0 28px 1px rgba(94,212,255,.72)}}
 @keyframes dg-float-up{0%{opacity:0;transform:translate(-50%,12px) scale(.84)}18%{opacity:1;transform:translate(-50%,-8px) scale(1.06)}76%{opacity:1;transform:translate(-50%,-38px) scale(1)}100%{opacity:0;transform:translate(-50%,-56px) scale(.96)}}
+@keyframes dlc-load-slide{0%{transform:translateX(-110%)}50%{transform:translateX(125%)}100%{transform:translateX(240%)}}
+@keyframes dg-hurt-flash{0%{opacity:0}20%{opacity:1}100%{opacity:0}}
+@keyframes dg-crit-flash{0%{opacity:0}22%{opacity:1}100%{opacity:0}}
+@keyframes dg-plate-hit{0%{transform:translateX(0)}22%{transform:translateX(9px) scale(.985)}50%{transform:translateX(-6px)}76%{transform:translateX(3px)}100%{transform:translateX(0)}}
+@keyframes dg-phase-in{0%{opacity:0;transform:translate(-50%,-50%) scale(.84)}65%{opacity:1;transform:translate(-50%,-50%) scale(1.04)}100%{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+@keyframes dg-break-pulse{0%,100%{box-shadow:0 0 0 2px rgba(255,209,102,.56),0 0 20px -2px rgba(182,136,255,.75),0 0 14px -2px rgba(255,209,102,.58)}50%{box-shadow:0 0 0 3px rgba(255,226,144,.88),0 0 32px 2px rgba(182,136,255,.96),0 0 24px 0 rgba(255,209,102,.88)}}
 
 @media (prefers-reduced-motion:reduce){
   .cloud-veil{display:none!important}
-  .sail-flash,.duel-banner,.cove-toast,.quest-list li,.duel-hp i::after,.boss-bar i::after,.gallery-frame.is-lit .gallery-sheen,.chart-next,.race-gust,.sail-fever,#stage.is-fever::after,.duel-arena.is-sudden .duel-clock-box,.ps-shell,.ps-subpanel-inner,.ps-quit-card,.dg-qbox,.dg-modal-card,.dg-modal > section,.dg-modal > div,.dg-modal-wrap .dg-modal,.dg-intent.is-ultimate,.dg-node.is-avail,.dg-float{animation:none!important}
+  .sail-flash,.duel-banner,.cove-toast,.quest-list li,.duel-hp i::after,.boss-bar i::after,.gallery-frame.is-lit .gallery-sheen,.chart-next,.race-gust,.sail-fever,#stage.is-fever::after,.duel-arena.is-sudden .duel-clock-box,.ps-shell,.ps-subpanel-inner,.ps-quit-card,.dg-qbox,.dg-modal-card,.dg-modal > section,.dg-modal > div,.dg-modal-wrap .dg-modal,.dg-intent.is-ultimate,.dg-node.is-avail,.dg-float,.dlc-veil-bar i,.dg-root.is-hurt::after,.dg-root.is-crit-flash::after,.dg-enemy-plate.is-hit,.dg-phase-banner,.dg-actions .dg-act.is-break-ready,.dg-act.is-break-ready{animation:none!important}
   .duel-hp i::after,.boss-bar i::after,.gallery-sheen{display:none}
-  .isle,.isle .land,.gap,.points,.duel-hp i,.boss-bar i,.duel-stage-wrap canvas,.duel-pad button,.pass-card,.pass-bar i,.quest-list li,.cove-act,.cove-sail-btn,.cbar.is-quest,.cbar i b,.cove-atmo,.sail-env button,.gallery-frame,.duel-gap,.duel-ai-meter i,.studio3d-tabs button,.studio3d-card,.studio3d-opt,.codex-filters button,.codex-drill button,.ps-shell,.ps-item,.ps-item::before,.ps-item::after,.ps-cursor,.ps-sub-close,.ps-btn,.ps-back,.ps-go,.ps-quit-primary,.ps-quit-portal,.ps-quit-cancel,.ps-diff-card,.ps-slot,.ps-slot-del,.ps-slot-cancel,.ps-classic-grid button,.ps-classic-btn,.ps-return-btn,.dg-hp i,.dg-fpip,.dg-hud button,.dg-act,.dg-qhear,.dg-qaudio,.dg-qopts button,.dg-go,.dg-btn-primary,.dg-alt,.dg-btn,.dg-node,.dg-relic-card,.dg-event button,.dg-shop-item{transition:none!important}
-  .isle:hover,.isle:active,.duel-pad button:hover,.duel-pad button:active,.duel-arena.is-ko-zoom .duel-stage-wrap canvas,.pass-card:hover,.pass-card:active,.cove-act:hover,.cove-act:active,.cove-sail-btn:hover,.cove-sail-btn:active,.cbar.is-quest:hover,.cbar.is-quest:active,.cove-atmo:hover,.cove-atmo:active,.sail-env button:hover,.sail-env button:active,.gallery-frame:hover,.gallery-frame:active,.studio3d-tabs button:active,.studio3d-card:hover,.studio3d-card:active,.studio3d-opt:hover,.studio3d-opt:active,.codex-filters button:active,.codex-drill button:hover,.codex-drill button:active,#ps-menu.has-sub .ps-shell,.ps-menu.has-sub .ps-shell,.ps-item:hover,.ps-item:focus-visible,.ps-item.is-focused,.ps-item:active,.ps-cursor,.ps-sub-close:hover,.ps-sub-close:active,.ps-btn:hover,.ps-btn:active,.ps-back:hover,.ps-back:active,.ps-go:hover,.ps-go:active,.ps-quit-primary:hover,.ps-quit-primary:active,.ps-quit-portal:hover,.ps-quit-cancel:hover,.ps-quit-cancel:active,.ps-diff-card:hover,.ps-diff-card:active,.ps-slot:hover,.ps-classic-grid button:hover,.ps-classic-btn:hover,.ps-return-btn:hover,.ps-return-btn:active,.dg-fpip.is-on,.dg-hud button:hover,.dg-hud button:active,.dg-act:hover,.dg-act:active,.dg-qhear:hover,.dg-qaudio:hover,.dg-qopts button:hover,.dg-qopts button:active,.dg-go:hover,.dg-go:active,.dg-btn-primary:hover,.dg-btn-primary:active,.dg-alt:hover,.dg-alt:active,.dg-btn:hover,.dg-btn:active,.dg-node.is-avail:hover,.dg-relic-card:hover,.dg-relic-card:active,.dg-event button:hover,.dg-shop-item:hover{transform:none!important}
+  .isle,.isle .land,.gap,.points,.duel-hp i,.boss-bar i,.duel-stage-wrap canvas,.duel-pad button,.pass-card,.pass-bar i,.quest-list li,.cove-act,.cove-sail-btn,.cbar.is-quest,.cbar i b,.cove-atmo,.sail-env button,.gallery-frame,.duel-gap,.duel-ai-meter i,.studio3d-tabs button,.studio3d-card,.studio3d-opt,.codex-filters button,.codex-drill button,.ps-shell,.ps-item,.ps-item::before,.ps-item::after,.ps-cursor,.ps-sub-close,.ps-btn,.ps-back,.ps-go,.ps-quit-primary,.ps-quit-portal,.ps-quit-cancel,.ps-diff-card,.ps-slot,.ps-slot-del,.ps-slot-cancel,.ps-classic-grid button,.ps-classic-btn,.ps-return-btn,.dg-hp i,.dg-fpip,.dg-hud button,.dg-act,.dg-qhear,.dg-qaudio,.dg-qopts button,.dg-go,.dg-btn-primary,.dg-alt,.dg-btn,.dg-node,.dg-relic-card,.dg-event button,.dg-shop-item,.dlc-veil,.dlc-fallback-back,.dg-relic-pip,.dg-hud button.dg-relic-pip{transition:none!important}
+  .isle:hover,.isle:active,.duel-pad button:hover,.duel-pad button:active,.duel-arena.is-ko-zoom .duel-stage-wrap canvas,.pass-card:hover,.pass-card:active,.cove-act:hover,.cove-act:active,.cove-sail-btn:hover,.cove-sail-btn:active,.cbar.is-quest:hover,.cbar.is-quest:active,.cove-atmo:hover,.cove-atmo:active,.sail-env button:hover,.sail-env button:active,.gallery-frame:hover,.gallery-frame:active,.studio3d-tabs button:active,.studio3d-card:hover,.studio3d-card:active,.studio3d-opt:hover,.studio3d-opt:active,.codex-filters button:active,.codex-drill button:hover,.codex-drill button:active,#ps-menu.has-sub .ps-shell,.ps-menu.has-sub .ps-shell,.ps-item:hover,.ps-item:focus-visible,.ps-item.is-focused,.ps-item:active,.ps-cursor,.ps-sub-close:hover,.ps-sub-close:active,.ps-btn:hover,.ps-btn:active,.ps-back:hover,.ps-back:active,.ps-go:hover,.ps-go:active,.ps-quit-primary:hover,.ps-quit-primary:active,.ps-quit-portal:hover,.ps-quit-cancel:hover,.ps-quit-cancel:active,.ps-diff-card:hover,.ps-diff-card:active,.ps-slot:hover,.ps-classic-grid button:hover,.ps-classic-btn:hover,.ps-return-btn:hover,.ps-return-btn:active,.dg-fpip.is-on,.dg-hud button:hover,.dg-hud button:active,.dg-act:hover,.dg-act:active,.dg-qhear:hover,.dg-qaudio:hover,.dg-qopts button:hover,.dg-qopts button:active,.dg-go:hover,.dg-go:active,.dg-btn-primary:hover,.dg-btn-primary:active,.dg-alt:hover,.dg-alt:active,.dg-btn:hover,.dg-btn:active,.dg-node.is-avail:hover,.dg-relic-card:hover,.dg-relic-card:active,.dg-event button:hover,.dg-shop-item:hover,.dlc-fallback-back:hover,.dlc-fallback-back:active,.dg-relic-pip:hover,.dg-relic-pip:active,.dg-hud button.dg-relic-pip:hover,.dg-hud button.dg-relic-pip:active{transform:none!important}
 }

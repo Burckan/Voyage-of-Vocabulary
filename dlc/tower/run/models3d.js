@@ -1,0 +1,513 @@
+// 29.12.2026: the Observatory and the climb share one wardrobe and the same articulated models.
+// The caller supplies the small local Three bundle. Reading the wardrobe needs neither a DOM nor WebGL.
+export const SCHOLAR_OUTFITS = [
+  { id: 'apprentice', name: 'Apprentice Cloak', band: 'Band 6.0', desc: 'Classic cobalt academy cloak and brass-clasped folio satchel.', unlock: { chapters: 0, stars: 0 }, cloakColor: '#2957a8', trimColor: '#ffd166', hatColor: '#182454', scarfColor: '#ffd166' },
+  { id: 'archivist', name: 'Royal Archivist', band: 'Band 7.0', desc: 'Emerald-velvet scholarly mantle with gold-trimmed lapels.', unlock: { chapters: 2, stars: 3 }, cloakColor: '#1b6d55', trimColor: '#f7d06b', hatColor: '#103b30', scarfColor: '#5ee6a8' },
+  { id: 'astronomer', name: 'Celestial Astronomer', band: 'Band 8.0', desc: 'Star-indigo mantle with orbiting shoulder astrolabe rings.', unlock: { chapters: 3, stars: 6 }, cloakColor: '#2c276d', trimColor: '#78d8ff', hatColor: '#191445', scarfColor: '#4cc9ff' },
+  { id: 'sovereign', name: 'Band 9 Sovereign', band: 'Band 9.0', desc: 'Ivory-and-gold ceremonial regalia crowned with a floating golden laurel halo.', unlock: { chapters: 5, stars: 10 }, cloakColor: '#f3ebd8', trimColor: '#f5b832', hatColor: '#2b2048', scarfColor: '#ff5d73' },
+];
+
+export const RELIC_STAVES = [
+  { id: 'quill', name: 'Golden Quill', desc: 'Precision feathered nib of academic clarity.', gemColor: '#ffd166' },
+  { id: 'lantern', name: 'Citadel Lantern', desc: 'Warm suspended lantern casting cohesion light.', gemColor: '#ffae42' },
+  { id: 'astrolabe', name: 'Armillary Staff', desc: 'Twin spinning celestial brass rings.', gemColor: '#4cc9ff' },
+  { id: 'citadel', name: 'Band 9 Sceptre', desc: 'Radiant faceted emerald-gold crystal crest.', gemColor: '#5ee6a8' },
+];
+
+export const DEFAULT_SCHOLAR = { outfit: 'apprentice', staff: 'quill' };
+export const STORAGE_KEY = 'ielts_tower_scholar_v1';
+
+function scholarSpec(spec) {
+  return {
+    outfit: SCHOLAR_OUTFITS.find(o => o.id === spec?.outfit)?.id || DEFAULT_SCHOLAR.outfit,
+    staff: RELIC_STAVES.find(s => s.id === spec?.staff)?.id || DEFAULT_SCHOLAR.staff,
+  };
+}
+export function readScholarSpec() {
+  try {
+    if (typeof localStorage !== 'undefined') return scholarSpec(JSON.parse(localStorage.getItem(STORAGE_KEY)));
+  } catch (_) { /* Private browsing or an interrupted save. */ }
+  return { ...DEFAULT_SCHOLAR };
+}
+export function saveScholarSpec(spec) {
+  const clean = scholarSpec(spec);
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+  } catch (_) { /* The preview can still use the selected colours. */ }
+  return clean;
+}
+
+const PI = Math.PI, TAU = 2 * PI, GOLD = '#efb451', PALE = '#ffe498', INK = '#151631';
+const clamp = x => Math.max(0, Math.min(1, x));
+
+// Bake all the little pieces fixed to each joint into one indexed, vertex-coloured surface.
+// Only the joints and independently lit materials need separate draws. No cross-scene GPU cache.
+function workshop(T, shadows = false) {
+  const batches = new Map(), resources = new Set();
+  const enamel = new T.MeshLambertMaterial({ vertexColors: true });
+  const tint = new T.Color();
+  function joint(parent, x = 0, y = 0, z = 0) {
+    const pivot = new T.Group();
+    pivot.position.set(x, y, z);
+    if (parent) parent.add(pivot);
+    return pivot;
+  }
+  function part(parent, geo, paint, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+    const mat = paint.isMaterial ? paint : enamel;
+    if (!batches.has(parent)) batches.set(parent, new Map());
+    const byMaterial = batches.get(parent);
+    if (!byMaterial.has(mat)) byMaterial.set(mat, { pos: [], norm: [], col: [], idx: [] });
+    const { pos, norm, col, idx } = byMaterial.get(mat);
+    if (rz) geo.rotateZ(rz);
+    if (rx) geo.rotateX(rx);
+    if (ry) geo.rotateY(ry);
+    const p = geo.attributes.position, n = geo.attributes.normal, base = pos.length / 3;
+    if (mat === enamel) tint.set(paint);
+    for (let i = 0; i < p.count; i++) {
+      pos.push(p.getX(i) + x, p.getY(i) + y, p.getZ(i) + z);
+      norm.push(n.getX(i), n.getY(i), n.getZ(i));
+      if (mat === enamel) col.push(tint.r, tint.g, tint.b);
+    }
+    if (geo.index) for (let i = 0; i < geo.index.count; i++) idx.push(base + geo.index.getX(i));
+    else for (let i = 0; i < p.count; i++) idx.push(base + i);
+    geo.dispose();
+  }
+  const box = (p, c, w, h, d, ...pose) => part(p, new T.BoxGeometry(w, h, d), c, ...pose);
+  const drum = (p, c, a, b, h, sides, ...pose) => part(p, new T.CylinderGeometry(a, b, h, sides), c, ...pose);
+  const oval = (p, c, w, h, d, ...pose) => part(p, new T.SphereGeometry(1, 12, 8).scale(w, h, d), c, ...pose);
+  const gem = (p, c, w, h, d, ...pose) => part(p, new T.IcosahedronGeometry(1).scale(w, h, d), c, ...pose);
+  const ring = (p, c, r, tube, ...pose) => part(p, new T.TorusGeometry(r, tube, 6, 32), c, ...pose);
+  function finish() {
+    for (const [parent, byMaterial] of batches) for (const [mat, { pos, norm, col, idx }] of byMaterial) {
+      const geo = new T.BufferGeometry();
+      geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new T.Float32BufferAttribute(norm, 3));
+      if (col.length) geo.setAttribute('color', new T.Float32BufferAttribute(col, 3));
+      geo.setIndex(idx);
+      const mesh = new T.Mesh(geo, mat);
+      mesh.castShadow = shadows && mat === enamel;
+      parent.add(mesh);
+      resources.add(geo); resources.add(mat);
+    }
+    batches.clear();
+    return () => { for (const r of resources) r.dispose(); resources.clear(); };
+  }
+  return { joint, part, box, drum, oval, gem, ring, finish };
+}
+
+// A staff's origin is its light source so the cast always starts at the moving crest.
+function equipStaff(T, kit, grip, relic) {
+  const { joint, box, drum, gem, ring, part } = kit;
+  const staffGroup = joint(grip, 0, 1.03, 0);
+  const staffGemMat = new T.MeshLambertMaterial({ color: relic.gemColor, emissive: relic.gemColor, emissiveIntensity: 0.72, flatShading: true });
+  drum(staffGroup, '#633725', 0.046, 0.032, 1.73, 9, 0, -1.05);
+  for (const y of [-1.89, -1.12, -0.93, -0.32, -0.23]) drum(staffGroup, GOLD, 0.058, 0.052, 0.057, 9, 0, y);
+  drum(staffGroup, PALE, 0.12, 0.055, 0.12, 8, 0, -0.21);
+  const spinner = joint(staffGroup);
+  if (relic.id === 'quill') {
+    spinner.rotation.z = -0.32;
+    drum(spinner, PALE, 0.009, 0.024, 0.63, 6, 0, 0.087);
+    for (let i = 0; i < 6; i++) for (const side of [-1, 1]) {
+      const length = (0.13 - Math.abs(2 - i) * 0.023) * (side < 0 ? 1 : 0.76);
+      gem(spinner, i % 2 ? staffGemMat : GOLD, 0.043, length, 0.032, side * length * 0.65, i * 0.071 - 0.04, 0, 0, 0, -side * 0.68);
+    }
+    gem(staffGroup, staffGemMat, 0.082, 0.097, 0.082, 0, -0.125);
+  } else if (relic.id === 'lantern') {
+    box(staffGroup, GOLD, 0.044, 0.54, 0.05, 0.19, 0.04);
+    box(staffGroup, PALE, 0.27, 0.04, 0.05, 0.095, 0.31);
+    ring(spinner, GOLD, 0.055, 0.015, 0, 0.25);
+    part(spinner, new T.ConeGeometry(0.215, 0.12, 6), GOLD, 0, 0.15);
+    drum(spinner, staffGemMat, 0.128, 0.1, 0.25, 6, 0, -0.02);
+    drum(spinner, GOLD, 0.17, 0.105, 0.067, 6, 0, -0.16);
+    for (let i = 0; i < 6; i++) box(spinner, GOLD, 0.019, 0.28, 0.019, Math.sin(i * PI / 3) * 0.139, -0.02, Math.cos(i * PI / 3) * 0.139);
+  } else if (relic.id === 'astrolabe') {
+    ring(spinner, GOLD, 0.24, 0.023, 0, 0, 0, 0.38);
+    ring(spinner, PALE, 0.196, 0.019, 0, 0, 0, -0.9, 0.85);
+    gem(spinner, PALE, 0.04, 0.04, 0.04, 0.24);
+    gem(staffGroup, staffGemMat, 0.103, 0.145, 0.103);
+  } else {
+    gem(spinner, staffGemMat, 0.155, 0.32, 0.155, 0, 0.105);
+    for (let i = 0; i < 5; i++) {
+      const a = i * TAU / 5;
+      part(staffGroup, new T.ConeGeometry(0.073, 0.35, 4), GOLD, Math.sin(a) * 0.147, -0.005, Math.cos(a) * 0.147, 0.43, a);
+    }
+    ring(staffGroup, PALE, 0.17, 0.024, 0, -0.047, 0, PI / 2);
+  }
+  return { staffGroup, staffGemMat, spinner };
+}
+
+export function buildScholarHero(T, spec = DEFAULT_SCHOLAR) {
+  const clean = scholarSpec(spec);
+  const outfit = SCHOLAR_OUTFITS.find(o => o.id === clean.outfit), relic = RELIC_STAVES.find(r => r.id === clean.staff);
+  const { cloakColor: cloth, trimColor: trim, hatColor: velvet, scarfColor: silk } = outfit;
+  const kit = workshop(T, true), { joint, part, oval, box, drum, ring, gem } = kit;
+  const root = joint(), body = joint(root, 0, 1, 0), chest = joint(body, 0, 0.07);
+  const leather = '#824025', hide = '#b56633', sole = '#371e29', skin = '#d99362', hair = '#3b2132';
+  // Local -Z is forward. The split mantle flares around the knees on a stride.
+  oval(body, velvet, 0.32, 0.2, 0.265);
+  part(chest, new T.CylinderGeometry(0.32, 0.355, 0.71, 12).scale(1, 1, 0.78), cloth, 0, 0.335);
+  oval(chest, cloth, 0.41, 0.183, 0.284, 0, 0.635);
+  const coatL = joint(body, -0.158, 0.16, 0.155), coatR = joint(body, 0.158, 0.16, 0.155);
+  const limbs = [];
+  for (const side of [-1, 1]) {
+    const tail = side < 0 ? coatL : coatR;
+    part(tail, new T.CylinderGeometry(0.167, 0.225, 0.68, 7).scale(1, 1, 0.55), cloth, 0, -0.34);
+    part(tail, new T.CylinderGeometry(0.225, 0.23, 0.045, 7).scale(1, 1, 0.55), trim, 0, -0.666);
+    box(tail, velvet, 0.055, 0.61, 0.038, 0.093 * side, -0.31, 0.08, 0, 0, side * 0.08);
+    box(chest, velvet, 0.142, 0.6, 0.055, side * 0.137, 0.4, -0.242, 0, 0, -side * 0.31);
+    box(chest, trim, 0.026, 0.6, 0.04, side * 0.077, 0.4, -0.277, 0, 0, -side * 0.31);
+    const thigh = joint(body, side * 0.159, -0.015), shin = joint(thigh, 0, -0.454);
+    part(thigh, new T.CapsuleGeometry(0.131, 0.27, 4, 8), INK, 0, -0.206);
+    drum(shin, velvet, 0.118, 0.09, 0.34, 9, 0, -0.113);
+    drum(shin, leather, 0.143, 0.127, 0.237, 10, 0, -0.313);
+    drum(shin, hide, 0.154, 0.14, 0.06, 10, 0, -0.197);
+    oval(shin, leather, 0.137, 0.106, 0.228, 0, -0.421, -0.072);
+    box(shin, sole, 0.242, 0.057, 0.392, 0, -0.494, -0.066);
+    box(shin, trim, 0.09, 0.052, 0.03, 0, -0.292, 0.13);
+    const arm = joint(chest, side * 0.396, 0.63), elbow = joint(arm, 0, -0.35);
+    drum(arm, cloth, 0.141, 0.107, 0.34, 9, 0, -0.17);
+    oval(arm, velvet, 0.18, 0.14, 0.183, 0, -0.047);
+    drum(arm, trim, 0.172, 0.161, 0.039, 10, 0, -0.113);
+    drum(elbow, cloth, 0.11, 0.14, 0.267, 9, 0, -0.102);
+    drum(elbow, trim, 0.142, 0.137, 0.05, 10, 0, -0.243);
+    oval(elbow, leather, 0.109, 0.13, 0.117, 0, -0.324);
+    limbs.push({ side, thigh, shin, arm, elbow, tail });
+  }
+  const [left, right] = limbs;
+  part(chest, new T.CylinderGeometry(0.363, 0.37, 0.09, 12).scale(1, 1, 0.81), leather, 0, 0.054);
+  box(chest, GOLD, 0.129, 0.091, 0.04, 0, 0.054, -0.298);
+  ring(chest, GOLD, 0.263, 0.046, 0, 0.766, 0, PI / 2);
+  ring(chest, silk, 0.236, 0.077, 0, 0.835, 0, PI / 2);
+  gem(chest, PALE, 0.072, 0.096, 0.058, 0, 0.731, -0.292);
+  const head = joint(chest, 0, 0.856);
+  oval(head, skin, 0.29, 0.302, 0.273, 0, 0.259);
+  oval(head, hair, 0.314, 0.285, 0.229, 0, 0.317, 0.083);
+  for (const side of [-1, 1]) {
+    oval(head, skin, 0.055, 0.081, 0.037, side * 0.287, 0.227, -0.022);
+    oval(head, INK, 0.024, 0.042, 0.024, side * 0.113, 0.244, -0.25);
+    ring(head, GOLD, 0.084, 0.01, side * 0.116, 0.24, -0.26, 0, -side * 0.26);
+    oval(head, hair, 0.113, 0.08, 0.068, side * 0.145, 0.412, -0.174, 0, 0, -side * 0.3);
+  }
+  box(head, GOLD, 0.075, 0.013, 0.018, 0, 0.242, -0.277);
+  part(head, new T.TorusGeometry(0.061, 0.009, 5, 10, PI * 0.62), leather, 0, 0.176, -0.252, 0, 0, -PI * 0.81);
+  drum(head, velvet, 0.344, 0.299, 0.173, 12, 0, 0.488);
+  drum(head, trim, 0.315, 0.312, 0.034, 12, 0, 0.429);
+  box(head, trim, 0.718, 0.027, 0.718, 0, 0.574, 0, 0, PI / 4);
+  box(head, velvet, 0.745, 0.061, 0.745, 0, 0.614, 0, 0, PI / 4);
+  oval(head, GOLD, 0.057, 0.038, 0.057, 0, 0.653);
+  box(head, GOLD, 0.443, 0.019, 0.023, -0.212, 0.649, 0.026, 0, 0.12);
+  const tassel = joint(head, -0.44, 0.641, 0.054);
+  drum(tassel, GOLD, 0.013, 0.014, 0.242, 6, 0, -0.12);
+  drum(tassel, PALE, 0.026, 0.061, 0.144, 8, 0, -0.3);
+  gem(tassel, GOLD, 0.043, 0.04, 0.043, 0, -0.235);
+
+  // The rear silhouette is visible in all three chase views.
+  const satchel = joint(chest, 0.028, 0.367, 0.35);
+  box(satchel, sole, 0.607, 0.523, 0.269);
+  box(satchel, hide, 0.568, 0.485, 0.277);
+  box(satchel, leather, 0.628, 0.213, 0.304, 0, 0.144);
+  box(satchel, hide, 0.453, 0.174, 0.041, 0, -0.118, 0.139);
+  for (const side of [-1, 1]) {
+    box(satchel, sole, 0.058, 0.489, 0.034, side * 0.231, 0, 0.15);
+    box(satchel, GOLD, 0.07, 0.052, 0.036, side * 0.231, 0.12, 0.169);
+    const y = side < 0 ? 0.326 : 0.305, z = side * 0.084;
+    drum(satchel, '#ffe5af', 0.083, 0.083, 0.79, 10, 0, y, z, 0, 0, PI / 2);
+    for (const x of [-0.239, 0.239]) drum(satchel, leather, 0.09, 0.09, 0.059, 10, x, y, z, 0, 0, PI / 2);
+    for (const x of [-0.397, 0.397]) drum(satchel, '#bf8650', 0.046, 0.046, 0.008, 10, x, y, z, 0, 0, PI / 2);
+  }
+  box(satchel, GOLD, 0.125, 0.134, 0.044, 0, 0.045, 0.165, 0, 0, PI / 4);
+  gem(satchel, trim, 0.05, 0.057, 0.04, 0, 0.045, 0.195);
+
+  const scarf = joint(chest, -0.267, 0.856, 0.218), folds = [];
+  const scarfMat = new T.MeshLambertMaterial({ color: silk, emissive: silk });
+  for (let i = 0; i < 8; i++) {
+    const fold = i ? joint(folds[i - 1], 0, 0, 0.195) : scarf;
+    box(fold, scarfMat, 0.234 - i * 0.009, 0.033, 0.212, 0, 0, 0.097);
+    if (i > 5) box(fold, PALE, 0.236 - i * 0.009, 0.038, 0.034, 0, 0, 0.14);
+    folds.push(fold);
+  }
+  const grip = joint(right.elbow, 0.067, -0.322, 0);
+  const { staffGroup, staffGemMat, spinner } = equipStaff(T, kit, grip, relic);
+  const halo = outfit.id === 'sovereign' ? joint(head, 0, 0.885) : null;
+  if (halo) {
+    ring(halo, GOLD, 0.403, 0.026, 0, 0, 0, PI / 2);
+    for (let i = 0; i < 18; i++) {
+      const a = i * TAU / 18;
+      gem(halo, i % 2 ? GOLD : PALE, 0.042, 0.091, 0.026, Math.sin(a) * 0.413, 0.035, Math.cos(a) * 0.413, 0.28, a, 0.78);
+    }
+  }
+  const orbit = outfit.id === 'astronomer' ? joint(chest, -0.53, 0.92) : null;
+  if (orbit) {
+    ring(orbit, trim, 0.236, 0.014, 0, 0, 0, 0.64);
+    ring(orbit, GOLD, 0.197, 0.018, 0, 0, 0, -0.6, 0.7);
+    gem(orbit, PALE, 0.056, 0.056, 0.056, 0.23);
+    gem(orbit, trim, 0.081, 0.1, 0.081);
+  }
+
+  let phase = 0, lastTime = 0, duck = 0, roll = 0, stretch = 1, spring = 0, wasAir = false;
+  function pose(t, opts = {}) {
+    const { time = t, speed = 0, pull = 0, air = opts.h || 0, vy = 0, slide = 0, fever = 0, mode = 'idle', reducedMotion = false } = opts;
+    const dt = Math.min(0.05, Math.max(0, opts.dt ?? (time - lastTime)));
+    lastTime = time;
+    const run = mode === 'teeter' || mode === 'cheer' ? 0 : clamp(speed / 11);
+    const clock = reducedMotion ? 0 : t, fly = air > 0;
+    duck += ((fly ? 0 : slide) - duck) * Math.min(1, dt * 22);
+    roll += (pull - roll) * Math.min(1, dt * 12);
+    phase += dt * (3.2 + speed * 0.72) * (1 - duck * 0.75);
+    const swing = Math.sin(phase), step = Math.cos(phase), breath = Math.sin(clock * 2.2) * 0.026 * (1 - run);
+    const stride = run * (fly ? 0.27 : 1) * (1 - duck) * (reducedMotion ? 0.65 : 1);
+    const flutter = reducedMotion ? 0 : Math.sin(phase + 1) * stride;
+    for (let i = 0; i < limbs.length; i++) {
+      const { side, thigh, shin, arm, elbow, tail } = limbs[i];
+      const forward = -side * swing * stride;
+      thigh.rotation.x = forward * 0.99 + (0.15 * run + (fly ? (i ? -0.3 : 0.98) : 0)) * (1 - duck) + (i ? 0.91 : 0.28) * duck;
+      shin.rotation.x = -0.11 - 1.31 * Math.max(0, -side * step + 0.15) * stride - (fly ? (i ? 0.66 : 1.08) : 0) - (i ? 1.86 : 0) * duck;
+      arm.rotation.x = -(i ? 0.37 : 0.81) * forward + breath - 0.16 * run + 0.52 * duck;
+      arm.rotation.z = side * (0.21 + (fly ? 0.68 : 0) + 0.57 * duck);
+      elbow.rotation.x = 0.31 + (i ? 0.77 : 0.99) * run * (1 - duck);
+      if (mode === 'teeter') {
+        arm.rotation.set(Math.sin(clock * 9 + i * 2) * 1.1, 0, side * (1.38 + Math.cos(clock * 9 + i) * 0.36));
+        thigh.rotation.x = -side * 0.2;
+      } else if (mode === 'cheer') arm.rotation.z = side * (2.62 + Math.sin(clock * 8) * 0.16);
+      tail.rotation.set(-0.28 - 0.59 * run - side * flutter * 0.2 - (fly ? 0.34 : 0) - 1.92 * duck, side * 0.16, side * (0.18 + run * 0.11));
+    }
+    if (reducedMotion) { stretch = 1; spring = 0; }
+    else {
+      if (fly !== wasAir || opts.landed) { stretch = fly ? 1.07 : 0.78; spring = fly ? 0.7 : -0.35; }
+      const target = fly ? 1 + Math.max(-0.03, Math.min(0.08, vy * 0.006)) : 1;
+      for (let i = 0; i < 2; i++) {
+        spring += ((target - stretch) * 260 - spring * 16.5) * dt * 0.5;
+        stretch += spring * dt * 0.5;
+      }
+    }
+    wasAir = fly;
+    // Leave root transforms to the scene so the Observatory can frame and turn the model.
+    body.scale.set(1.75 - 0.75 * stretch, stretch, 1.75 - 0.75 * stretch);
+    body.position.y = stretch - duck * 0.69 + Math.abs(step) * 0.087 * stride + breath;
+    body.rotation.set(-0.19 * run * (1 - duck) + 1.15 * duck + (mode === 'teeter' ? 0.18 + Math.sin(clock * 7) * 0.09 : 0), -roll * 0.31, -roll * 0.29);
+    chest.rotation.y = swing * 0.149 * stride;
+    head.rotation.set(0.12 * run - 0.04 - 0.42 * duck, -swing * 0.1 * stride + Math.sin(clock * 0.83) * (1 - run) * 0.31, 0);
+    tassel.rotation.set(-0.23 - 0.48 * run + flutter * 0.26, 0, -0.23 + Math.sin(clock * 3.3) * 0.14);
+    satchel.rotation.z = -0.086 + flutter * 0.055;
+    grip.rotation.set(-right.elbow.rotation.x - right.arm.rotation.x * 0.78 + 0.08, 0, -right.arm.rotation.z - 0.25 - duck * 0.78);
+    if (relic.id === 'lantern') spinner.rotation.z = Math.sin(clock * 3.2) * 0.17;
+    else if (relic.id !== 'quill') spinner.rotation.y = clock * 2;
+    if (orbit) orbit.rotation.set(clock * 0.64, clock * 1.3, 0.25);
+    if (halo) { halo.rotation.y = clock * 0.52; halo.position.y = 0.89 + Math.sin(clock * 2.7) * 0.047; }
+    for (let i = 0; i < folds.length; i++) {
+      const wave = reducedMotion ? 0 : Math.sin(clock * (4 + 6 * run) - i * 0.91);
+      folds[i].rotation.set((i ? 0.166 * (1 - run) : 0.21 - run * 0.37 - duck * 0.92) + wave * 0.095,
+        (i ? 0 : -0.65 + run * 0.27 - roll * 0.41) + wave * 0.061, wave * 0.09);
+    }
+    scarfMat.emissiveIntensity = 0.24 + fever * 1.05;
+    staffGemMat.emissiveIntensity = 0.76 + Math.sin(clock * 3.8) * 0.16 + fever * 0.52;
+  }
+  pose(0);
+  return { root, body, coatL, coatR, armL: left.arm, armR: right.arm, legL: left.thigh, legR: right.thigh,
+    scarf, staffGroup, staffGemMat, halo, satchel, pose, dispose: kit.finish() };
+}
+
+export function buildCohesionSentinel(T) {
+  const { joint, part, box, drum, ring, gem, finish } = workshop(T);
+  const group = joint(), float = joint(group), heart = joint(float), rings = [], wings = [];
+  const coreMat = new T.MeshLambertMaterial({ color: '#392452', emissive: '#ff9c2c', flatShading: true });
+  const amber = new T.MeshBasicMaterial({ color: '#ffce61' });
+  gem(heart, coreMat, 0.89, 1.15, 0.86);
+  // Black crystal armour leaves a bright diamond pupil visible from the stairs.
+  for (const side of [-1, 1]) {
+    gem(heart, INK, 0.42, 0.88, 0.49, side * 0.49, -0.06, 0.21, 0, 0, -side * 0.38);
+    box(heart, GOLD, 0.74, 0.135, 0.16, side * 0.388, 0.24, 0.706, 0, 0, side * 0.42);
+    const wing = joint(float, 2.09 * side);
+    wings.push(wing);
+    box(wing, '#2b274b', 0.51, 1.64, 0.58);
+    box(wing, '#66608c', 0.32, 1.41, 0.052, 0, 0, 0.301);
+    box(wing, amber, 0.051, 0.92, 0.03, 0, -0.02, 0.337);
+    gem(wing, PALE, 0.141, 0.209, 0.098, 0, 0.228, 0.354);
+    for (const sign of [-1, 1]) {
+      box(wing, GOLD, 0.608, 0.134, 0.667, 0, sign * 0.754);
+      part(wing, new T.ConeGeometry(0.419, 0.66, 4), '#4c436d', 0, sign * 1.142, 0, sign < 0 ? PI : 0, PI / 4);
+      gem(wing, amber, 0.065, 0.114, 0.065, 0, 1.5 * sign);
+    }
+  }
+  gem(heart, amber, 0.177, 0.352, 0.15, 0, -0.029, 0.808);
+  for (let i = 0; i < 2; i++) {
+    const band = joint(float), r = 1.19 + 0.36 * i;
+    rings.push(band);
+    ring(band, GOLD, r, 0.059);
+    ring(band, amber, r - 0.087, 0.014);
+    for (let j = 0; j < 12; j++) {
+      const a = j * TAU / 12;
+      gem(band, j % 3 ? PALE : amber, 0.081, j % 3 ? 0.113 : 0.21, 0.088, -r * Math.sin(a), r * Math.cos(a), 0, 0, 0, a);
+    }
+  }
+  drum(float, GOLD, 0.55, 0.43, 0.158, 8, 0, 1.18);
+  for (let i = -2; i <= 2; i++) {
+    const h = 0.78 - Math.abs(i) * 0.15;
+    part(float, new T.ConeGeometry(0.15, h, 5), amber, i * 0.244, 1.212 + h * 0.5, 0.28 - Math.abs(i) * 0.13, 0, 0, -i * 0.2);
+  }
+  function update(t, hpRatio = 1, shatterPulse = 0) {
+    const pulse = clamp(shatterPulse), fury = 1 - clamp(hpRatio);
+    float.position.y = Math.sin(t * 1.91) * 0.123;
+    heart.rotation.y = Math.sin(t * 1.64) * 0.27;
+    heart.scale.setScalar(1 - pulse * 0.84);
+    coreMat.emissiveIntensity = 0.39 + Math.sin(t * 3) * 0.14 + fury * 0.25 + pulse * 2.1;
+    for (let i = 0; i < 2; i++) {
+      const sign = i ? 1 : -1;
+      rings[i].rotation.set(sign * (0.29 + Math.sin(t * 1.4) * 0.12), sign * 0.53, sign * (t * (0.72 + 0.23 * i + fury) + pulse * 2));
+      rings[i].scale.setScalar(1 + pulse * 0.66);
+      wings[i].position.set(sign * (2.09 + pulse * 1.6), Math.sin(t * 2.36 + i * PI) * 0.16, 0);
+      wings[i].rotation.z = -sign * (0.24 + 0.06 * Math.sin(t * 1.9) + pulse);
+    }
+  }
+  update(0);
+  return { group, coreMat, rings, wings, update, dispose: finish() };
+}
+
+export function buildUpdraftPad(T) {
+  const { joint, box, drum, ring, finish } = workshop(T);
+  const group = joint(), rings = [];
+  const cyan = new T.MeshBasicMaterial({ color: '#48edff' });
+  drum(group, '#4c537c', 1.19, 1.31, 0.17, 16);
+  drum(group, INK, 1.027, 1.12, 0.086, 16, 0, 0.115);
+  ring(group, GOLD, 1.076, 0.062, 0, 0.154, 0, PI / 2);
+  ring(group, cyan, 0.851, 0.026, 0, 0.168, 0, PI / 2);
+  for (let i = 0; i < 16; i++) {
+    const a = i * TAU / 16;
+    box(group, i % 4 ? '#929ec3' : GOLD, 0.348, 0.128, 0.146, Math.sin(a) * 1.185, 0.099, Math.cos(a) * 1.185, 0, a);
+  }
+  for (const z of [-0.28, 0.16]) for (const side of [-1, 1]) {
+    box(group, cyan, 0.642, 0.049, 0.141, side * 0.246, 0.197, z, 0, -side * 0.63);
+  }
+  for (let i = 0; i < 3; i++) {
+    const band = joint(group), mat = new T.MeshBasicMaterial({ color: i === 1 ? '#ffcd58' : '#50ecff', transparent: true, depthWrite: false, blending: T.AdditiveBlending });
+    ring(band, mat, 1, 0.04, 0, 0, 0, PI / 2);
+    rings.push(band);
+  }
+  function update(t) {
+    for (let i = 0; i < rings.length; i++) {
+      const k = (t * 0.81 + i / 3) % 1, band = rings[i];
+      band.position.y = 0.21 + k * 1.36;
+      band.scale.setScalar(1.12 - k * 0.57);
+      band.children[0].material.opacity = 0.86 * (1 - k);
+    }
+  }
+  const dispose = finish();
+  update(0);
+  return { group, rings, update, dispose };
+}
+
+// The tower stands on y=0. Each named storey turns with the caller's group, with its
+// chapter number available on the pivot for a gallery that wants to pick a storey.
+export function buildSpireDiorama(T, progress = {}) {
+  const { joint, part, box, drum, ring, gem, finish } = workshop(T);
+  const group = joint(), rings = [], clouds = [];
+  const unlocked = Math.max(1, Math.min(5, Number(progress.unlockedChapters ?? progress.chapters) || 1));
+  const stars = Math.max(0, Math.min(12, Number(progress.stars) || 0));
+  const lit = new T.MeshBasicMaterial({ color: '#ffcf6d' }), blue = new T.MeshBasicMaterial({ color: '#8be3ff' });
+  const beaconMat = new T.MeshLambertMaterial({ color: PALE, emissive: progress.summited ? '#ffcf52' : '#ff9346', flatShading: true });
+  const stone = '#7d8ab2', edge = '#c2cce8', shade = '#424769', roof = '#263665';
+  const names = ['Foundation Courtyard', "Scholar's Gallery", 'Rhetoric Spire', 'Grand Observatory', 'Band 9 Citadel Crown'];
+  const radii = [1.39, 1.14, 0.931, 0.809, 0.609], level = 0.99, base = 0.38;
+  drum(group, shade, 1.98, 1.63, 0.21, 16, 0, 0.105);
+  drum(group, GOLD, 1.993, 1.969, 0.052, 16, 0, 0.234);
+  drum(group, stone, 1.935, 2.065, 0.127, 16, 0, 0.314);
+  ring(group, GOLD, 1.8, 0.026, 0, base, 0, PI / 2);
+  for (let i = 0; i < 12; i++) {
+    const a = i * TAU / 12;
+    gem(group, i < stars ? lit : shade, 0.073, 0.092, 0.054, 1.976 * Math.sin(a), 0.237, 1.976 * Math.cos(a), 0, a);
+  }
+
+  for (let floor = 0; floor < 5; floor++) {
+    const r = radii[floor], y = base + floor * level, open = floor < unlocked;
+    const tier = joint(group, 0, y);
+    tier.name = names[floor];
+    tier.userData.chapter = floor + 1;
+    const count = floor === 0 ? 12 : 8, half = PI / count, face = r * Math.cos(half);
+    const wall = open ? stone : '#535d85', trim = open ? GOLD : stone;
+    drum(tier, wall, r, r, level, count, 0, level / 2, 0, 0, half);
+    drum(tier, shade, r + 0.052, r + 0.095, 0.123, count, 0, 0.061, 0, 0, half);
+    drum(tier, edge, r + 0.126, r, 0.115, count, 0, 0.887, 0, 0, half);
+    drum(tier, trim, r + 0.123, r + 0.123, 0.05, count, 0, 0.951, 0, 0, half);
+    for (let i = 0; i < count; i++) {
+      const a = i * 2 * half, sin = Math.sin(a), cos = Math.cos(a);
+      // Local tangential offsets keep the masonry flush with each octagonal face.
+      const tile = (c, w, h, d, x, v, radius, angle = 0) => box(tier, c, w, h, d, radius * sin + x * cos, v, radius * cos - x * sin, 0, a, angle);
+      const w = Math.min(0.216, r * 0.237), glass = open ? lit : '#293658';
+      tile(shade, w * 2.42, 0.44, 0.049, 0, 0.383, face);
+      tile(glass, w * 1.91, 0.397, 0.041, 0, 0.389, face + 0.026);
+      // Pointed head, mullions, coloured transom and central roundel.
+      tile(glass, w * 1.375, w * 1.375, 0.036, 0, 0.582, face + 0.026, PI / 4);
+      tile(shade, 0.026, 0.56, 0.038, 0, 0.471, face + 0.046);
+      tile(shade, 2.02 * w, 0.028, 0.036, 0, 0.482, face + 0.05);
+      gem(tier, open ? blue : stone, 0.059, 0.076, 0.052, (face + 0.078) * sin, 0.593, (face + 0.078) * cos);
+      for (const sign of [-1, 1]) {
+        tile(edge, 0.041, 0.441, 0.079, sign * w, 0.373, face + 0.058);
+        tile(edge, 0.044, 1.55 * w, 0.074, sign * w * 0.51, 0.579 + w * 0.51, face + 0.058, sign * PI / 4);
+      }
+      const b = a + half, bx = Math.sin(b), bz = Math.cos(b);
+      box(tier, wall, 0.144, 0.981, 0.214, (r + 0.029) * bx, 0.482, (r + 0.029) * bz, 0, b);
+      box(tier, edge, 0.115, 0.752, 0.147, (r + 0.155) * bx, 0.397, (r + 0.155) * bz, -0.324, b);
+      part(tier, new T.ConeGeometry(0.126, 0.328, 5), floor === 4 ? trim : roof, (r + 0.052) * bx, 1.083, (r + 0.052) * bz, 0, b);
+      if (floor === 0) {
+        const radius = 1.657;
+        drum(tier, edge, 0.062, 0.092, 0.679, 8, radius * bx, 0.339, radius * bz);
+        drum(tier, trim, 0.113, 0.083, 0.079, 8, radius * bx, 0.661, radius * bz);
+        for (let j = 0; j < 8; j++) {
+          const arc = PI * (j + 0.5) / 8;
+          tile(edge, 0.193, 0.082, 0.146, 0.43 * Math.cos(arc), 0.66 + 0.252 * Math.sin(arc),
+            radius * Math.cos(half), -Math.atan2(0.252 * Math.cos(arc), 0.43 * Math.sin(arc)));
+        }
+      }
+    }
+    if (open && floor >= 2) {
+      const band = joint(group, 0, y + 0.56);
+      rings.push(band);
+      ring(band, GOLD, r + 0.574, 0.021, 0, 0, 0, PI / 2);
+      ring(band, PALE, r + 0.517, 0.009, 0, 0, 0, PI / 2);
+      for (let i = 0; i < 12; i++) {
+        const a = i * PI / 6;
+        gem(band, i % 3 ? GOLD : lit, 0.036, i % 3 ? 0.046 : 0.087, 0.036, (r + 0.574) * Math.sin(a), 0, (r + 0.574) * Math.cos(a));
+      }
+    }
+  }
+  // Overlapping outer treads and a thin continuous brass handrail spiral up the taper.
+  for (let i = 0; i < 144; i++) {
+    const u = i / 144 * 5, a = u * 2.53 - 0.7, k = Math.floor(u);
+    const r = (1 - u + k) * radii[k] + (u - k) * radii[Math.min(k + 1, 4)] + 0.339;
+    const x = Math.sin(a), z = Math.cos(a), y = base + u * level;
+    box(group, i % 2 ? stone : edge, r * 0.117, 0.078, 0.363, x * r, y, z * r, 0, a);
+    box(group, GOLD, (r + 0.155) * 0.115, 0.024, 0.028, x * (r + 0.155), y + 0.147, z * (r + 0.155), 0, a, Math.atan2(0.034, r * 0.09));
+    if (i % 4 === 0) box(group, shade, 0.036, 0.154, 0.036, x * (r + 0.155), y + 0.067, z * (r + 0.155), 0, a);
+  }
+  const crown = base + level * 5;
+  part(group, new T.ConeGeometry(0.714, 0.884, 8), roof, 0, crown + 0.442);
+  for (let i = 0; i < 8; i++) {
+    const a = i * PI / 4;
+    box(group, GOLD, 0.032, 1.119, 0.042, Math.sin(a) * 0.355, crown + 0.448, Math.cos(a) * 0.355, -0.671, a);
+  }
+  drum(group, GOLD, 0.032, 0.11, 0.428, 8, 0, crown + 0.969);
+  gem(group, beaconMat, 0.122, 0.213, 0.122, 0, crown + 1.263);
+  if (progress.summited) ring(group, lit, 0.274, 0.018, 0, crown + 1.26, 0, 1.182);
+  for (let i = 0; i < 6; i++) {
+    const cloud = joint(group);
+    clouds.push(cloud);
+    for (let j = -2; j <= 2; j++) {
+      const size = 0.407 - 0.094 * Math.abs(j);
+      part(cloud, new T.IcosahedronGeometry(size, 1).scale(1.37, 0.65, 1), j % 2 ? '#c1ccec' : '#e2e6ff', j * 0.313, -0.074 * Math.abs(j), Math.sin(i + j) * 0.15);
+    }
+  }
+  function update(t) {
+    beaconMat.emissiveIntensity = (progress.summited ? 1.25 : 0.48) + 0.016 * stars + Math.sin(t * 2.64) * 0.194;
+    for (let i = 0; i < rings.length; i++) {
+      rings[i].rotation.set(0.311 + Math.sin(t * 0.53 + i) * 0.101, t * (i % 2 ? -0.46 : 0.368), i % 2 ? -0.316 : 0.315, 'YXZ');
+    }
+    for (let i = 0; i < clouds.length; i++) {
+      const a = i * TAU / clouds.length + t * 0.054, r = 2.047 + (i % 3) * 0.15;
+      clouds[i].position.set(Math.sin(a) * r, 0.04 + Math.sin(t * 0.51 + i * 2.1) * 0.157, Math.cos(a) * r);
+      clouds[i].rotation.y = a;
+      clouds[i].scale.setScalar(0.76 + (i % 3) * 0.111);
+    }
+  }
+  update(0);
+  return { group, rings, clouds, beaconMat, update, dispose: finish() };
+}

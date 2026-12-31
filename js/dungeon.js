@@ -75,6 +75,7 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
       <div class="dg-hp" data-hp role="img" style="flex:1 1 130px;max-width:230px"><i></i><b></b></div>
       <span class="dg-shield" data-shield role="img"></span>
       <span class="dg-focus" data-focus role="img"></span>
+      <span class="dg-streak" data-streak role="img" hidden></span>
       <span class="dg-relic-chip" data-weak hidden title="Your next right answer deals less damage.">🌀 Weak</span>
       <div class="dg-relic-bar" data-relics role="group" aria-label="Your relics"></div>
       <div class="dg-hud-btns">
@@ -138,9 +139,21 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
   // A sound is an extra: a missing or failing one must never stop a turn halfway.
   function play(name, ...args) { try { sound[name]?.(...args); } catch (e) { console.warn(`No sound for ${name}`, e); } }
   // Delayed steps of a turn wait while the drawer or the map is open, and closing the game forgets them.
-  const timers = new Set(); let held = [];
-  function after(ms, fn) { const id = setTimeout(() => { timers.delete(id); if (over.firstChild) held.push(fn); else fn(); }, ms); timers.add(id); }
-  function forget() { timers.forEach(clearTimeout); timers.clear(); held = []; }
+  const timers = new Set(), pulses = new Set(); let held = [];
+  function after(ms, fn) { const id = setTimeout(() => { timers.delete(id); if (done) return; if (over.firstChild) held.push(fn); else fn(); }, ms); timers.add(id); }
+  function pulse(node, cls, ms) {
+    if (!node || reducedMotion) return;
+    for (const p of pulses) if (p.node === node && p.cls === cls) { clearTimeout(p.id); pulses.delete(p); }
+    node.classList.remove(cls); void node.offsetWidth; node.classList.add(cls);
+    const entry = { node, cls, id: 0 };
+    entry.id = setTimeout(() => { pulses.delete(entry); node.classList.remove(cls); }, ms);
+    pulses.add(entry);
+  }
+  function forget() {
+    timers.forEach(clearTimeout); timers.clear(); held = [];
+    pulses.forEach(p => { clearTimeout(p.id); p.node.classList.remove(p.cls); }); pulses.clear();
+    root.querySelectorAll('.dg-phase-banner').forEach(b => b.remove());
+  }
   const say = text => { $('[data-say]').textContent = text; };
   function float(side, text, tone = '') {
     const n = el(`<span class="dg-float ${tone}"></span>`); n.textContent = text;
@@ -149,7 +162,8 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
   }
   function toast(text) {
     root.querySelectorAll('[data-toast]').forEach(t => t.remove());
-    const n = el('<div class="dg-banner" data-toast style="position:absolute;z-index:21;left:50%;translate:-50% 0;bottom:calc(var(--b) + 18px);width:max-content;max-width:min(92vw,560px);border-radius:16px;pointer-events:none"></div>'); n.textContent = text; root.append(n); say(text);
+    const lift = !battle.hidden ? ($('.dg-bottom')?.offsetHeight || 86) + 22 : 18;
+    const n = el(`<div class="dg-banner" data-toast style="position:absolute;z-index:21;left:50%;translate:-50% 0;bottom:calc(var(--b) + ${lift}px);width:max-content;max-width:min(92vw,560px);border-radius:16px;pointer-events:none"></div>`); n.textContent = text; root.append(n); say(text);
     setTimeout(() => n.remove(), 3200);
   }
   const listenButton = (text, label = 'Listen') => (text ? `<button type="button" class="dg-qhear" data-listen="${esc(text)}" aria-label="Listen: ${esc(text)}">${SPEAKER}${label ? `<span>${label}</span>` : ''}</button>` : '');
@@ -182,10 +196,13 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
     $('[data-shield]').textContent = `🛡️ ${view.shield}`; $('[data-shield]').setAttribute('aria-label', `Shield ${view.shield}`); $('[data-shield]').classList.toggle('is-zero', !view.shield);
     const f = $('[data-focus]'); f.setAttribute('aria-label', `Focus ${view.focus} of ${run.maxFocus}`);
     f.innerHTML = `${Array.from({ length: run.maxFocus }, (_, i) => `<i class="dg-fpip${i < view.focus ? ' is-on' : ''}"></i>`).join('')}<span>✦ ${view.focus}/${run.maxFocus}</span>`;
+    const streak = $('[data-streak]');
+    if (run.streak >= 2) { streak.hidden = false; streak.textContent = `🔥 ${run.streak} Streak`; streak.setAttribute('aria-label', `Answer streak ${run.streak}`); }
+    else { streak.hidden = true; streak.textContent = ''; streak.removeAttribute('aria-label'); }
     if (root.clientWidth < 700) { $('[data-score]').hidden = run.mode === 'battle'; $('[data-shield]').hidden = !view.shield; } // a phone has room for what the fight needs
     else { $('[data-score]').hidden = false; $('[data-shield]').hidden = false; }
     $('[data-weak]').hidden = !view.weak;
-    $('[data-relics]').innerHTML = run.relics.map(id => RELICS[id]).map(r => `<span class="dg-relic-pip" role="img" style="cursor:help" data-relic-info="${r.id}" title="${esc(r.name)}: ${esc(r.desc)}" aria-label="${esc(r.name)}: ${esc(r.desc)}">${r.icon}</span>`).join('');
+    $('[data-relics]').innerHTML = run.relics.map(id => RELICS[id]).filter(Boolean).map(r => `<button type="button" class="dg-relic-pip" data-relic-info="${r.id}" title="${esc(r.name)}: ${esc(r.desc)}" aria-label="${esc(r.name)}: ${esc(r.desc)}">${r.icon}</button>`).join('');
     $('[data-relics]').hidden = !run.relics.length;
     $('[data-pause]').hidden = run.over; $('[data-map]').hidden = run.over || run.mode === 'map'; // the map is on the screen already
     underHud();
@@ -211,9 +228,12 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
   }
   function syncActions() {
     const asking = !!question && !question.answered;
+    const breakReady = Boolean(view?.foe?.intent?.interruptible && run.canUse('skill'));
     $('[data-actions]').querySelectorAll('[data-act]').forEach(b => {
-      const a = ACTIONS.find(x => x.id === b.dataset.act), tonic = a.id === 'potion';
-      b.disabled = busy || !run.canUse(a.id); b.querySelector('small').textContent = a.sub(run);
+      const a = ACTIONS.find(x => x.id === b.dataset.act), tonic = a.id === 'potion', isBreak = a.id === 'skill' && breakReady;
+      b.disabled = busy || !run.canUse(a.id);
+      b.classList.toggle('is-break-ready', isBreak);
+      b.querySelector('small').textContent = isBreak ? 'Breaks the Ultimate!' : a.sub(run);
       const count = b.querySelector('[data-count]'); count.textContent = tonic ? `×${run.potions}` : a.id === 'skill' ? `✦${run.skillCost}` : ''; count.hidden = !count.textContent;
     });
     // One thing at a time: from the question to the enemy's answer the four cards make room, and the tonic moves into the head line.
@@ -354,13 +374,19 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
     const text = spoken(q.full, q.item.p); if (text) voice.prepare?.(text);
     qbox.className = `dg-qbox is-${id}`; qbox.hidden = false;
     const gap = esc(q.prompt).replace('___', '<span class="dg-gap">___</span>');
-    qbox.innerHTML = `<div class="dg-qhead"><span class="dg-qkind">${ACTIONS.find(a => a.id === id).icon} ${esc(q.title)}</span><button type="button" class="dg-btn" data-act="potion" data-n="4" data-sip style="white-space:nowrap" hidden></button></div>
+    qbox.innerHTML = `<div class="dg-qhead"><span class="dg-qkind">${ACTIONS.find(a => a.id === id).icon} ${esc(q.title)}</span><div data-qtools style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end"><button type="button" class="dg-btn" data-act="potion" data-n="4" data-sip style="white-space:nowrap" hidden></button><button type="button" class="dg-qhear" data-back-move style="white-space:nowrap">Change move</button></div></div>
       <p class="dg-qtext">${q.kind === 'form' ? `Meaning: <b>${gap}</b>` : gap}</p>
       ${q.hint ? `<div class="dg-qwhy" data-hint>💡 ${esc(q.hint)}</div>` : ''}
       <div class="dg-qopts" role="group" aria-label="Answers">${q.options.map((o, i) => `<button type="button" data-option="${i}" data-n="${i + 1}"${i === q.eliminated ? ' disabled style="text-decoration:line-through"' : ''}><kbd>${i + 1}</kbd><span style="min-width:0;overflow-wrap:anywhere">${esc(o)}</span></button>`).join('')}</div>
       <div class="dg-qwhy" data-note hidden></div>`;
     syncActions(); focusFirst(qbox.querySelector('.dg-qopts'));
     return q;
+  }
+  function backToMoves() {
+    if (done || busy || over.firstChild || run.mode !== 'battle' || !question || question.answered) return false;
+    voice.hush?.(); question = null; qbox.hidden = true; qbox.replaceChildren();
+    play('menuMove'); syncActions(); focusFirst($('[data-actions]'));
+    return true;
   }
   function drink() {
     const got = run.resolvePlayerTurn({ action: 'potion' }); if (!got.ok) { play('miss'); return got; }
@@ -386,6 +412,8 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
       if (i === q.right) b.classList.add('is-yes'); else if (i === picked) b.classList.add('is-no');
     });
     if (gap) { gap.textContent = q.answer; }
+    qbox.querySelector('[data-back-move]')?.remove();
+    const tools = qbox.querySelector('[data-qtools]'); if (tools) tools.hidden = true;
     qbox.querySelector('[data-hint]')?.remove(); if (text) qbox.querySelector('.dg-qhead').append(el(listenButton(text)));
     const verdict = qbox.querySelector('.dg-qkind'); verdict.className = `dg-qfb ${right ? 'is-good' : 'is-bad'}`;
     verdict.textContent = right ? '✓ Right.' : `✗ You chose “${q.options[picked]}”. The answer is “${q.answer}”.`;
@@ -407,6 +435,8 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
     foe.shield = r.interrupted ? 0 : Math.max(0, foe.shield - r.absorbed); foe.hp = Math.max(0, foe.hp - (r.dmg - r.absorbed));
     foe.burn += r.burn; foe.vulnerable = r.action === 'skill' ? run.enemy?.vulnerable || 0 : Math.max(0, foe.vulnerable - 1);
     play('slash', r.crit); play('right', 2); fx('playerAttack', { kind: r.action, crit: r.crit });
+    if (r.right && r.dmg > 0) pulse($('.dg-enemy-plate'), 'is-hit', 320);
+    if (r.right && (r.action === 'skill' || r.crit || r.interrupted)) pulse(root, 'is-crit-flash', 420);
     float('foe', `-${r.dmg}${r.crit ? ' CRIT!' : ''}`, r.crit ? 'is-crit' : 'is-dmg');
     if (r.absorbed) float('foe', `🛡️ ${r.absorbed} STOPPED`, 'is-shield');
     if (r.interrupted) { float('foe', 'INTERRUPTED!', 'is-crit'); play('bell'); foe.intent = null; }
@@ -415,13 +445,17 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
   function secondPhase() {
     const foe = view.foe; if (!foe || foe.phase > 1) return;
     foe.phase = 2; if (run.enemy) { foe.shield = run.enemy.shield; foe.intent = run.enemy.intent; view.focus = run.focus; }
-    scene.phase = 2; play('bossRoar'); fx('setBossPhase', 2); float('foe', 'PHASE 2 · ENRAGED', 'is-crit'); syncBattle();
+    scene.phase = 2; play('bossRoar'); fx('setBossPhase', 2); float('foe', 'PHASE 2 · ENRAGED', 'is-crit');
+    root.querySelectorAll('.dg-phase-banner').forEach(b => b.remove());
+    const banner = el(`<div class="dg-phase-banner" role="status" aria-live="polite"><strong>⚡ PHASE 2 · ENRAGED</strong><span>Break ${esc(foe.intent?.name || 'the Ultimate')} with a Band 9 Skill!</span></div>`);
+    root.append(banner); after(1850, () => banner.remove());
+    syncBattle();
   }
   // Second half: what the enemy did. From here on the screen shows the run itself again.
   function enemyBeat(r) {
     const t = r.enemyTurn; lanes.hero = lanes.foe = 0;
     if (t) {
-      if (t.burn) float('foe', `🔥 -${t.burn}`, 'is-dmg');
+      if (t.burn > 0) { float('foe', `🔥 -${t.burn}`, 'is-dmg'); pulse($('.dg-enemy-plate'), 'is-hit', 260); }
       if (t.type === 'fortify') { play('shield'); float('foe', `+${t.shield} SHIELD`, 'is-shield'); }
       else if (t.type === 'gather') float('foe', t.name.toUpperCase(), 'is-crit');
       else if (t.type === 'staggered') float('foe', 'STAGGERED', 'is-crit');
@@ -430,7 +464,7 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
         for (let k = 0; k < t.hits; k++) after(k * HIT_GAP, () => fx('enemyAttack', { dmg: Math.ceil(t.dmg / t.hits), blocked: stopped }));
         if (stopped) play('shield'); else if (t.type === 'ultimate') play('cannon'); else play('crash');
         if (t.blocked) float('hero', `🛡️ ${t.blocked} BLOCKED`, 'is-shield');
-        if (t.lost) float('hero', `-${t.lost}`, 'is-dmg');
+        if (t.lost > 0) { float('hero', `-${t.lost}`, 'is-dmg'); pulse(root, 'is-hurt', 380); }
         if (t.drained) float('hero', '-1 FOCUS', 'is-miss');
         if (t.reflected) float('foe', `-${t.reflected} REFLECTED`, 'is-dmg');
         if (t.survived) { float('hero', '🕊️ SAVED AT 10 HP', 'is-heal'); play('relic'); }
@@ -475,11 +509,12 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
     if (!over.firstChild) return;
     over.replaceChildren(); drawer = null; [hud, battle, layer].forEach(n => { n.inert = false; }); askedAt += performance.now() - pausedAt;
     if (quiet) return;
-    if (!busy) focusFirst(topView()); const list = held; held = []; list.forEach(fn => fn());
+    if (!busy) focusFirst(topView()); const list = held; held = []; list.forEach(fn => { if (!done) fn(); });
   }
   function peekMap() { if (done || run.over || run.mode === 'map') return; if (over.firstChild) { if (!drawer) closeOver(); return; } play('menuSelect'); openOver(mapView(false)); }
   function openPause(page = 'main') {
     if (done || run.over) return null;
+    voice.hush?.();
     if (!drawer) play('menuSelect');
     drawer = ['main', 'save', 'load', 'settings'].includes(page) ? page : 'main'; openOver(drawerView()); return drawer;
   }
@@ -538,10 +573,11 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
     const b = e.target.closest('button, [data-relic-info]'); if (!b || b.disabled || done) return;
     const d = b.dataset;
     if (d.listen) return void voice.say?.(d.listen, true);
+    if ('backMove' in d) return void backToMoves();
     if (d.act) return void chooseAction(d.act);
     if (d.option) return void answerChallenge(Number(d.option));
     if (d.node) return void enterNode(d.node);
-    if (d.relicInfo) return toast(`${RELICS[d.relicInfo].name}: ${RELICS[d.relicInfo].desc}`);
+    if (d.relicInfo) { const r = RELICS[d.relicInfo]; if (!r) return; play('menuMove'); return toast(`${r.icon} ${r.name} — ${r.desc}`); }
     if (d.relic) return void pickRelic(d.relic);
     if (d.fire) return void useCampfire(d.fire);
     if (d.buy) return void buy(Number(d.buy));
@@ -560,7 +596,7 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
   });
   root.addEventListener('change', e => {
     const k = e.target.dataset?.sound; if (!k) return;
-    host.setSound?.(k, e.target.checked); if (k === 'music' && e.target.checked) { play('start'); play('boss', run.mode === 'battle' && run.enemy.isBoss); }
+    host.setSound?.(k, e.target.checked); if (k === 'music' && e.target.checked) { play('start'); play('boss', run.mode === 'battle' && !!run.enemy?.isBoss); }
     play('tap');
   });
   function move(step) {
@@ -572,6 +608,10 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
     if (e.repeat) { if (['Enter', ' '].includes(e.key)) e.preventDefault(); return; } // a held key must not answer the next question
     const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
     if (step) { e.preventDefault(); return move(step); }
+    if (e.key === 'Backspace' && question && !question.answered && !over.firstChild && !busy && run.mode === 'battle') {
+      const tag = e.target?.tagName;
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !e.target?.isContentEditable) { e.preventDefault(); return void backToMoves(); }
+    }
     if (e.key === 'Escape') {
       e.preventDefault(); play('menuMove');
       if (!over.firstChild) return void openPause();
@@ -600,7 +640,7 @@ export function openDungeon(host, { difficulty = 'medium', savedRun = null, slot
 
   const api = {
     get run() { return run; }, get busy() { return busy; }, get question() { return question?.q || null; }, get flat() { return !!chamber?.flat; },
-    enterNode, chooseAction, answerChallenge, openPause, close, pickRelic, useCampfire, buy, openChest, resume: () => closeOver(),
+    enterNode, chooseAction, backToMoves, answerChallenge, openPause, close, pickRelic, useCampfire, buy, openChest, resume: () => closeOver(),
   };
   window.__dungeon = api;
   play('start'); resize(); persist(); render(); raf = requestAnimationFrame(loop);

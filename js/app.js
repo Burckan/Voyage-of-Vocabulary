@@ -12,6 +12,7 @@ import { openRaceSetup } from './race.js';
 import { openShipyard3D } from './shipyard3d.js';
 import { createPsMenu } from './ps-menu.js';
 import { openDungeon } from './dungeon.js';
+import { createDlcManager } from './dlc.js';
 import { el, esc, plural, dayName, openSheet, note, SPEAKER, LANTERN } from './dom.js';
 import './install.js';
 
@@ -36,6 +37,10 @@ const host = {
   closeSheets() { closeSheets(); },
   onReturnToTitle() { draw(); },
   openTitleMenu() { psMenu?.show(); },
+  hideTitleMenu() { psMenu?.hide(); },
+  refreshTitleMenu() { psMenu?.refresh(); },
+  openDlc(opts = {}) { return dlc.open(opts); },
+  closeDlc(opts = {}) { return dlc.close(opts); },
   openDungeon(opts = {}) {
     closeSheets();
     psMenu?.hide();
@@ -56,6 +61,7 @@ const host = {
 };
 
 let psMenu = null;
+const dlc = createDlcManager(host);
 function sail(island) { closeSheets(); psMenu?.hide(); openVoyage(host, island, pickPhrases(save, island.items, day())); }
 function openBossVoyage(isle = nextIsland()) {
   const island = (typeof isle === 'string' ? ISLANDS.find(i => i.id === isle) : isle) || nextIsland();
@@ -438,6 +444,7 @@ window.__openShipyard = (a, b) => {
 };
 window.__openBoss = openBossVoyage;
 window.__openDungeon = (opts = {}) => host.openDungeon(opts);
+window.__openDlc = opts => dlc.open(opts);
 
 draw();
 const homeEl = $('home');

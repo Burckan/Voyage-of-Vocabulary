@@ -2,6 +2,7 @@
 import { DIFFICULTIES, getDifficulty, readDifficulty, saveDifficulty } from './dungeon-rules.js';
 import { SLOT_COUNT, listSlots, hasAnySave, saveToSlot, loadFromSlot, deleteSlot, loadAuto, saveAuto } from './slots.js';
 import { openDungeon } from './dungeon.js';
+import { DLC_INFO, getDlcSummary } from './dlc.js';
 import { ITEMS } from './words.js';
 import { isLit } from './rules.js';
 import { el, esc, plural, cover, note } from './dom.js';
@@ -63,6 +64,7 @@ const MENU_ITEMS = [
   { id: 'new',      label: 'New Game' },
   { id: 'save',     label: 'Save Game' },
   { id: 'load',     label: 'Load Game' },
+  { id: 'dlc',      label: 'DLC · Tower of Cohesion', isDlc: true },
   { id: 'settings', label: 'Settings' },
   { id: 'quit',     label: 'Quit' },
 ];
@@ -259,10 +261,11 @@ export function createPsMenu(host) {
         </div>
       </header>
       <nav class="ps-list" role="menu" aria-label="Main Menu">
-        ${MENU_ITEMS.map((item, idx) => `<button type="button" class="ps-item" role="menuitem" data-action="${item.id}" data-index="${idx}">
+        ${MENU_ITEMS.map((item, idx) => `<button type="button" class="ps-item${item.isDlc ? ' is-dlc' : ''}" role="menuitem" data-action="${item.id}" data-index="${idx}">
           <span class="ps-cursor" aria-hidden="true">▸</span>
           <span class="ps-item-label">${item.label}</span>
           ${item.id === 'continue' ? '<small class="ps-item-hint" data-continue-hint></small>' : ''}
+          ${item.id === 'dlc' ? '<span class="ps-dlc-right"><span class="ps-dlc-badge">EXPANSION</span><small class="ps-item-meta" data-dlc-meta></small></span>' : ''}
         </button>`).join('')}
       </nav>
       <p class="ps-hint" aria-hidden="true">↑↓ Navigate · Enter Select · Esc Back</p>
@@ -277,6 +280,7 @@ export function createPsMenu(host) {
   const items = [...root.querySelectorAll('.ps-list > .ps-item')];
   const continueBtn = items[0];
   const continueHint = root.querySelector('[data-continue-hint]');
+  const dlcMeta = root.querySelector('[data-dlc-meta]');
   const diffBadge = root.querySelector('[data-diff-badge]');
   const subpanel = root.querySelector('.ps-subpanel');
 
@@ -452,6 +456,10 @@ export function createPsMenu(host) {
       continueHint.textContent = canContinue
         ? (target?.hint || `${tier.name} · Resume voyage`)
         : 'No active voyage yet';
+    }
+    if (dlcMeta) {
+      const dlcSummary = safeCall(getDlcSummary);
+      dlcMeta.textContent = dlcSummary?.statusLabel || 'Included · Ready to Play';
     }
 
     if (!hadSave && canContinue) {
@@ -669,6 +677,94 @@ export function createPsMenu(host) {
     return body;
   }
 
+  function renderDlcSub() {
+    const summary = safeCall(getDlcSummary) || {
+      hasSave: false,
+      activeRun: false,
+      slotCount: 0,
+      difficulty: currentDiffId(),
+      act: null,
+      floor: null,
+      hp: null,
+      maxHp: null,
+      score: 0,
+      relicsCount: 0,
+      stars: 0,
+      ascent: 0,
+      summited: false,
+      duelWins: 0,
+      statusLabel: 'Included · Ready to Play',
+    };
+    const tier = tierById(summary.hasSave ? summary.difficulty : currentDiffId());
+    const saveState = summary.hasSave && summary.act != null && summary.floor != null
+      ? `Act ${summary.act} · Floor ${summary.floor}${summary.hp != null ? ` · HP ${summary.hp}${summary.maxHp != null ? `/${summary.maxHp}` : ''}` : ''}`
+      : summary.summited
+        ? 'Citadel Summited'
+        : 'Fresh Campaign';
+
+    const progressParts = [];
+    if (summary.summited) progressParts.push('Summited');
+    else if (summary.ascent > 0) progressParts.push(`${summary.ascent}% Ascent`);
+    if (summary.stars > 0) progressParts.push(`★ ${summary.stars}`);
+    if (summary.duelWins > 0) progressParts.push(plural(summary.duelWins, 'Duel'));
+
+    const body = el(`<div class="ps-subpanel-inner ps-dlc-panel">
+      <header class="ps-dlc-hero">
+        <img src="${esc(DLC_INFO.cover)}" alt="" decoding="async">
+        <div class="ps-dlc-hero-copy">
+          <span class="ps-dlc-pill">${esc(DLC_INFO.badge)}</span>
+          <h2 class="ps-sub-title">${esc(DLC_INFO.title)}</h2>
+          <p class="ps-dlc-subtitle">${esc(DLC_INFO.subtitle)}</p>
+        </div>
+      </header>
+      <div class="ps-dlc-body">
+        <p class="ps-dlc-desc">${esc(DLC_INFO.desc)}</p>
+        <div class="ps-dlc-stats" role="list" aria-label="Expansion status">
+          <div class="ps-dlc-stat" role="listitem">
+            <small>Campaign State</small>
+            <strong>${esc(saveState)}</strong>
+          </div>
+          ${progressParts.length ? `<div class="ps-dlc-stat" role="listitem">
+            <small>Citadel Ascent</small>
+            <strong>${esc(progressParts.join(' · '))}</strong>
+          </div>` : ''}
+          <div class="ps-dlc-stat" role="listitem">
+            <small>Synced Difficulty</small>
+            <strong class="is-${esc(tier.tone)}">${esc(tier.name)} · ${esc(tier.band)}</strong>
+          </div>
+        </div>
+        <div class="ps-dlc-tags" aria-label="Expansion features">
+          ${DLC_INFO.features.map(f => `<span>${esc(f)}</span>`).join('')}
+        </div>
+        <div class="ps-dlc-actions">
+          ${summary.hasSave
+            ? `<button type="button" class="ps-btn is-primary" data-dlc-launch="continue" data-sub-first>Continue Expansion</button>
+               <button type="button" class="ps-btn" data-dlc-launch="new">New Expansion Run</button>`
+            : `<button type="button" class="ps-btn is-primary" data-dlc-launch="title" data-sub-first>Play Expansion</button>
+               <button type="button" class="ps-btn" data-dlc-launch="new">New Expansion Run</button>`}
+          <button type="button" class="ps-sub-close" data-sub-close aria-label="Back to Title Menu">Back</button>
+        </div>
+      </div>
+    </div>`);
+
+    const heroImg = body.querySelector('.ps-dlc-hero img');
+    if (heroImg) {
+      heroImg.addEventListener('error', () => { heroImg.hidden = true; }, { once: true });
+    }
+
+    body.querySelectorAll('[data-dlc-launch]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const launch = btn.dataset.dlcLaunch || 'title';
+        playSelect();
+        if (typeof host?.openDlc === 'function') {
+          host.openDlc({ launch, onClose: () => show() });
+        }
+      });
+    });
+
+    return body;
+  }
+
   function renderSettingsSub() {
     const activeDiff = currentDiffId();
     const s = host?.settings || { music: true, effects: true, voice: true };
@@ -811,6 +907,7 @@ export function createPsMenu(host) {
     if (name === 'new') content = renderNewGameSub();
     else if (name === 'save') content = renderSaveSub();
     else if (name === 'load') content = renderLoadSub();
+    else if (name === 'dlc') content = renderDlcSub();
     else if (name === 'settings') content = renderSettingsSub();
     else if (name === 'quit') content = renderQuitSub();
     else if (name === 'farewell') content = renderFarewellSub();
@@ -835,7 +932,7 @@ export function createPsMenu(host) {
   }
 
   function openSub(name) {
-    const valid = ['new', 'save', 'load', 'settings', 'quit', 'farewell'];
+    const valid = ['new', 'save', 'load', 'dlc', 'settings', 'quit', 'farewell'];
     if (!valid.includes(name)) return;
     if (!visible) show();
     pendingDeleteSlot = null;
