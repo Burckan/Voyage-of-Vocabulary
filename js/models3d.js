@@ -1,7 +1,7 @@
 // 29.12.2026 — The shipyard and the sea share the same models, scale and pivot.
 // The bow points down -Z. The waterline is y=0. No renderer or DOM is needed to read a save.
 import { CanvasTexture, SRGBColorSpace } from './three.js';
-import { createSurfaceTextures, bakeVertexAO, createBloomHalo, createWindFoliageShader } from './visuals3d.js';
+import { createSurfaceTextures, createPbrMaterial, createSubsurfaceMaterial, bakeVertexAO, createBloomHalo, createWindFoliageShader } from './visuals3d.js';
 
 export const SHIP_CLASSES = [
   { id: 'sloop', name: 'Harbour Sloop', rank: 'Band 6.0', desc: 'Agile clinker-built coastal sloop with brass bow lantern.', unlock: { lanterns: 0, beacons: 0 }, hullColor: '#8d552b', trimColor: '#e6c57a', accentColor: '#bc2130' },
@@ -151,24 +151,43 @@ const SKINS = {
   stone: { mean: [0.459, 0.426, 0.352], tile: 0.9, grain: 0, row: 0.25, join: 1 },
   marble: { mean: [0.038, 0.065, 0.096], tile: 5.6, grain: 0, row: 0, join: 1 },
   sail: { mean: [0.804, 0.732, 0.58], tile: 2, grain: 0, row: 0, join: 1 },
+  glass: { mean: [1, 1, 1], tile: 1, grain: 0, row: 0, join: 1 },
+  foliage: { mean: [1, 1, 1], tile: 1, grain: 0, row: 0, join: 1 },
   plain: { mean: [1, 1, 1], tile: 1, grain: 0, row: 0, join: 1 },
+};
+const SKIN_PBR = {
+  wood: { kind: 'wood', normalScale: 0.65, metalness: 0.06, roughness: 0.88, fallbackRoughness: 0.54, envMapIntensity: 0.92 },
+  brass: { kind: 'brass', normalScale: 0.55, metalness: 0.82, roughness: 0.28, fallbackRoughness: 0.28, envMapIntensity: 1.25 },
+  stone: { kind: 'stone', normalScale: 0.95, metalness: 0.04, roughness: 1.0, fallbackRoughness: 0.86, envMapIntensity: 0.72 },
+  marble: { kind: 'marble', normalScale: 0.70, metalness: 0.18, roughness: 0.92, fallbackRoughness: 0.28, envMapIntensity: 1.18 },
+  plain: { kind: null, normalScale: 0.0, metalness: 0.04, roughness: 0.72, fallbackRoughness: 0.72, envMapIntensity: 0.78 },
+};
+const SKIN_SSS = {
+  sail: { mapKey: 'sail', sssColor: 0xffdf9a, normalScale: 0.65, roughness: 0.84, metalness: 0.0, thickness: 0.52, power: 2.8, envMapIntensity: 0.72 },
+  glass: { mapKey: null, sssColor: 0x7ef0e8, normalScale: 0.0, roughness: 0.16, metalness: 0.12, thickness: 0.48, power: 3.0, envMapIntensity: 1.35 },
+  foliage: { mapKey: null, sssColor: 0x9ce26b, normalScale: 0.0, roughness: 0.78, metalness: 0.0, thickness: 0.42, power: 2.6, envMapIntensity: 0.70 },
 };
 const whole = (size, part) => (part ? Math.max(part, Math.round(size/part)*part) : size);
 
 // One painted set for the whole page, made with the first model. It belongs to this module and not to a model: when a
 // ship is disposed, the ship next to it keeps its planks. A renderer frees its own copies in renderer.dispose(), and a map
 // that somebody else disposes is simply sent to the graphics card again. A caller can bring its own set instead.
-let shared = null;
+let shared = null, sharedHasDom = false;
 function mapsFor(T, given) {
   if (given) return given;
-  if (!shared && typeof document !== 'undefined') shared = createSurfaceTextures(T);
-  return shared || {};
+  const hasDom = typeof document !== 'undefined';
+  if (!shared || (hasDom && !sharedHasDom)) {
+    shared = createSurfaceTextures(T);
+    sharedHasDom = hasDom;
+  }
+  return shared;
 }
 
 // Most surfaces here are sheets with two faces: sails, planks, a radar dish. The shadow bias follows the normal, and when
 // the sun stands behind a sheet that is the wrong way: the cloth would be striped by its own shadow. So the normal that the
 // shadow lookup uses always leans towards the sun. (The third row of the shadow matrix points away from it.)
 function leanToSun(shader) {
+  if (typeof shader.vertexShader !== 'string') return;
   shader.vertexShader = shader.vertexShader.replace('#include <shadowmap_vertex>', `
     #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
       vec3 fromSun = vec3( directionalShadowMatrix[ 0 ][ 0 ].z, directionalShadowMatrix[ 0 ][ 1 ].z, directionalShadowMatrix[ 0 ][ 2 ].z );
@@ -176,10 +195,32 @@ function leanToSun(shader) {
     #endif
     #include <shadowmap_vertex>`);
 }
-function litMaterial(T, options) {
-  const material = new T.MeshLambertMaterial({ side: T.DoubleSide, ...options });
-  material.onBeforeCompile = leanToSun;
+function applyLeanToSun(material) {
+  const hasPrevCompile = Object.prototype.hasOwnProperty.call(material, 'onBeforeCompile');
+  const prevCompile = hasPrevCompile ? material.onBeforeCompile : null;
+  const hasPrevKey = Object.prototype.hasOwnProperty.call(material, 'customProgramCacheKey');
+  const prevKey = hasPrevKey ? material.customProgramCacheKey : null;
+  material.customProgramCacheKey = () => `${prevKey ? prevKey.call(material) : 'models3d-pbr'}-lean-v1`;
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevCompile) prevCompile.call(material, shader, renderer);
+    leanToSun(shader);
+  };
   return material;
+}
+
+function syncSssLight(materials, dir) {
+  if (!dir || !materials.length) return;
+  let x, y, z;
+  if (Array.isArray(dir)) { x = dir[0]; y = dir[1]; z = dir[2]; }
+  else if (typeof dir.x === 'number') { x = dir.x; y = dir.y; z = dir.z; }
+  else return;
+  const len = Math.hypot(x, y, z);
+  if (!Number.isFinite(len) || len < 1e-6) return;
+  const inv = 1 / len;
+  for (let i = 0; i < materials.length; i++) {
+    const u = materials[i]?.userData?.sssUniforms?.uSssLightDir;
+    if (u) u.value.set(x * inv, y * inv, z * inv);
+  }
 }
 
 const tinted = (material, skin, color) => {
@@ -189,10 +230,49 @@ const tinted = (material, skin, color) => {
   return material;
 };
 
-// The materials of one model, one for each surface it uses. All parts of the model share them.
-function surfacesOf(T, maps) {
+// The PBR and subsurface materials of one model, one for each surface it uses. All parts of the model share them.
+function surfacesOf(T, maps, sssList = null) {
   const made = {}, white = new T.Color(1, 1, 1);
-  return skin => made[skin] ||= tinted(litMaterial(T, { vertexColors: true, map: maps[skin] || null }), skin, white);
+  return skin => {
+    if (made[skin]) return made[skin];
+    let mat;
+    if (SKIN_SSS[skin]) {
+      const cfg = SKIN_SSS[skin], k = cfg.mapKey;
+      mat = createSubsurfaceMaterial(T, {
+        color: 0xffffff,
+        sssColor: cfg.sssColor,
+        map: k ? (maps[k] || null) : null,
+        normalMap: k ? (maps[`${k}Normal`] || null) : null,
+        roughnessMap: k ? (maps[`${k}Rough`] || null) : null,
+        normalScale: k ? cfg.normalScale : null,
+        roughness: cfg.roughness,
+        metalness: cfg.metalness,
+        thickness: cfg.thickness,
+        power: cfg.power,
+        side: T.DoubleSide,
+        vertexColors: true,
+        envMapIntensity: cfg.envMapIntensity,
+      });
+      if (sssList) sssList.push(mat);
+    } else {
+      const cfg = SKIN_PBR[skin] || SKIN_PBR.plain;
+      const isPlain = !cfg.kind;
+      const roughMap = isPlain ? null : (maps[`${cfg.kind}Rough`] || null);
+      mat = createPbrMaterial(T, isPlain ? null : maps, cfg.kind || 'stone', {
+        name: `pbr-${skin}`,
+        map: isPlain ? null : (maps[cfg.kind] || null),
+        normalMap: isPlain ? null : (maps[`${cfg.kind}Normal`] || null),
+        roughnessMap: roughMap,
+        normalScale: cfg.normalScale,
+        roughness: roughMap ? cfg.roughness : cfg.fallbackRoughness,
+        metalness: cfg.metalness,
+        envMapIntensity: cfg.envMapIntensity,
+        vertexColors: true,
+        side: T.DoubleSide,
+      });
+    }
+    return (made[skin] = tinted(applyLeanToSun(mat), skin, white));
+  };
 }
 
 // Fold fixed fittings into one indexed mesh per moving part and surface. Preserve smooth
@@ -387,7 +467,13 @@ function disposeModel(group, owned) {
   group.traverse(o => {
     if (o.isInstancedMesh) resources.add(o);
     if (o.geometry) resources.add(o.geometry);
-    if (o.material) resources.add(o.material);
+    if (o.material) {
+      if (Array.isArray(o.material)) {
+        for (const m of o.material) if (m) resources.add(m);
+      } else {
+        resources.add(o.material);
+      }
+    }
   });
   for (const item of resources) item.dispose();
   group.removeFromParent(); group.clear();
@@ -531,7 +617,8 @@ function buildFigurehead(T, surfaces, halos, group, id, trim, accent, z) {
 }
 
 function captainAndHelm(T, surfaces, group, deck, trim, accent) {
-  const wheel = new Batch(T, surfaces, 'wood'), sailor = new Batch(T, surfaces), skin = '#e6a373';
+  const wheel = new Batch(T, surfaces, 'wood', { [trim]: 'brass', [GOLD]: 'brass' });
+  const sailor = new Batch(T, surfaces, 'plain', { [WOOD]: 'wood', [trim]: 'brass' }), skin = '#e6a373';
   wheel.ring(WOOD,0,0,0,0.26,0.04); wheel.ring(trim,0,0,0.031,0.26,0.012);
   for (let i = 0; i < 8; i++) wheel.rod(trim,[0,0,0],[Math.sin(i*PI/4)*0.355,Math.cos(i*PI/4)*0.355,0],0.016,0.024);
   wheel.cyl(GOLD,0,0,0,0.073,0.073,0.15,10,PI/2);
@@ -565,8 +652,8 @@ function captainAndHelm(T, surfaces, group, deck, trim, accent) {
 export function buildCustomShip(T, spec, { teamColor, teamLabel, textures, reducedMotion } = {}) {
   const selected = readShipSpec({ ship: spec }), type = choice(SHIP_CLASSES, selected.shipClass);
   const star = type.id === 'caravel', castle = star || type.id === 'galleon', twin = type.id !== 'sloop';
-  const accent = teamColor || type.accentColor, trim = type.trimColor;
-  const maps = mapsFor(T, textures), surfaces = surfacesOf(T, maps), halos = halosOf(T, maps, reducedMotion);
+  const accent = teamColor || type.accentColor, trim = type.trimColor, sssMats = [];
+  const maps = mapsFor(T, textures), surfaces = surfacesOf(T, maps, sssMats), halos = halosOf(T, maps, reducedMotion);
   const group = new T.Group(), b = new Batch(T, surfaces, 'wood', { [trim]: 'brass', [GOLD]: 'brass' }), lights = new Batch(T), cannons = [];
   group.name = type.name;
   const deck = carveHull(b, type.hullColor, trim, accent, castle);
@@ -615,13 +702,19 @@ export function buildCustomShip(T, spec, { teamColor, teamLabel, textures, reduc
       b.rod(trim,[0,5.72,-0.92],[r*Math.sin(i*PI/4),5.72+r*Math.cos(i*PI/4),-0.92],0.078,0.005);
     }
   }
-  let foreSail = null;
+  let foreSail = null, foreMat = null;
   if (twin) {
     b.cyl(WOOD,0,2.83,-2.03,0.043,0.078,3.4);
     b.rod(ROPE,[0,5.58,-0.92],[0,4.46,-2.03],0.02);
     b.rod(ROPE,[0,4.46,-2.03],[0,1.86,tip],0.02);
-    const linen = litMaterial(T, { map: maps.sail || null, vertexColors: true });
-    foreSail = place(group,new T.Mesh(clothGeometry(T,true),tinted(linen,'sail',new T.Color(IVORY))),0,4.39,-2.06);
+    foreMat = tinted(applyLeanToSun(createSubsurfaceMaterial(T, {
+      color: 0xffffff, sssColor: 0xffdf9a,
+      map: maps.sail || null, normalMap: maps.sailNormal || null, roughnessMap: maps.sailRough || null,
+      normalScale: 0.65, roughness: 0.84, metalness: 0.0, thickness: 0.52, power: 2.8,
+      side: T.DoubleSide, vertexColors: true, envMapIntensity: 0.72,
+    })), 'sail', new T.Color(IVORY));
+    sssMats.push(foreMat);
+    foreSail = place(group, new T.Mesh(clothGeometry(T, true), foreMat), 0, 4.39, -2.06);
   }
   const lampY = deck+0.92;
   b.cyl(WOOD,0.71,deck+0.38,2.15,0.035,0.045,0.81);
@@ -639,20 +732,40 @@ export function buildCustomShip(T, spec, { teamColor, teamLabel, textures, reduc
   const { pivot: figureheadGroup, rings, lantern: bowLantern } = buildFigurehead(T,surfaces,halos,group,selected.figurehead,trim,accent,tip);
   const { helm, captain } = captainAndHelm(T,surfaces,group,deck,trim,accent);
   halos.add(group,'#ffbe55',1.8,0.6,0.71,lampY,2.15);
-  const blade = new Batch(T, surfaces, 'wood');
+  const blade = new Batch(T, surfaces, 'wood', { [trim]: 'brass' });
   blade.box(WOOD,0,0,0.22,0.095,1.23,0.46,0.17);
   for (const y of [-0.4,0.32]) blade.box(trim,0,y,0.22+y*0.17,0.12,0.075,0.5);
   blade.shade(0.6);
   const rudder = blade.mesh(group,0,0.18,2.23);
   const map = drawEmblemSail(selected.emblem,accent,teamLabel,maps.sail);
-  const sailMat = litMaterial(T, { map, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.28, vertexColors: true });
+  const sailMat = applyLeanToSun(createSubsurfaceMaterial(T, {
+    color: 0xffffff, sssColor: 0xffdf9a,
+    map, normalMap: maps.sailNormal || null, roughnessMap: maps.sailRough || null,
+    normalScale: 0.65, roughness: 0.84, metalness: 0.0, thickness: 0.52, power: 2.8,
+    side: T.DoubleSide, vertexColors: true, envMapIntensity: 0.72,
+  }));
+  sailMat.emissive.set('#ffffff');
+  sailMat.emissiveMap = map;
+  sailMat.emissiveIntensity = 0.16;
   if (map && maps.sail) sailMat.color.setRGB(...SAIL_LIGHT);
+  sssMats.push(sailMat);
   const sail = place(group,new T.Mesh(clothGeometry(T,false),sailMat),0,4.82,-0.22);
-  const pennant = place(group,new T.Mesh(new T.PlaneGeometry(1,0.38,8,1),
-    litMaterial(T, { color: accent, emissive: accent, emissiveIntensity: 0.25 })),0,star ? 6.03 : 5.63,-0.92);
+  const pennantSss = new T.Color(accent).lerp(new T.Color('#ffdf9a'), 0.45);
+  const pennantMat = applyLeanToSun(createSubsurfaceMaterial(T, {
+    color: accent, sssColor: pennantSss,
+    normalMap: maps.sailNormal || null, roughnessMap: maps.sailRough || null,
+    normalScale: 0.55, roughness: 0.82, metalness: 0.0, thickness: 0.58, power: 2.6,
+    side: T.DoubleSide, envMapIntensity: 0.7,
+  }));
+  pennantMat.emissive.set(accent);
+  pennantMat.emissiveIntensity = 0.2;
+  sssMats.push(pennantMat);
+  const pennant = place(group,new T.Mesh(new T.PlaneGeometry(1,0.38,8,1),pennantMat),0,star ? 6.03 : 5.63,-0.92);
   const flag = pennant.geometry.attributes.position.setUsage(T.DynamicDrawUsage);
   for (const cloth of [sail, foreSail, pennant]) if (cloth) cloth.castShadow = cloth.receiveShadow = true;
-  function update(t, { speed = 0, lean = 0, belly = 0.7, feverMix = 0, recoil = 0 } = STILL) {
+  function update(t, second, third) {
+    const opts = (second && typeof second === 'object') ? second : (third && typeof third === 'object') ? third : STILL;
+    const { speed = 0, lean = 0, belly = 0.7, feverMix = 0, recoil = 0, sunDir = null, lightDir = null } = opts;
     helm.rotation.z = -lean*1.6; rudder.rotation.y = lean*0.59;
     captain.rotation.z = -lean*0.11 + Math.sin(1.6*t)*0.025;
     sail.scale.z = 0.12 + Math.max(0,belly)*0.46;
@@ -664,8 +777,11 @@ export function buildCustomShip(T, spec, { teamColor, teamLabel, textures, reduc
       flag.setXYZ(i,u*1.03,(i<9 ? 0.2 : -0.2)*(1-0.86*u)+f*0.046*u,u*(0.4+f*(0.12+Math.min(speed,30)*0.004)));
     }
     flag.needsUpdate = true;
-    sailMat.emissiveIntensity = 0.28 + feverMix*0.24;
-    pennant.material.emissiveIntensity = 0.25 + feverMix*0.35;
+    sailMat.emissiveIntensity = 0.16 + feverMix*0.28;
+    sailMat.userData.sssUniforms.uSssThickness.value = 0.52 + feverMix*0.26;
+    if (foreMat) foreMat.userData.sssUniforms.uSssThickness.value = 0.52 + feverMix*0.24;
+    pennantMat.emissiveIntensity = 0.2 + feverMix*0.35;
+    syncSssLight(sssMats, sunDir || lightDir);
     bowLantern.scale.setScalar(1+feverMix*0.2+Math.sin(3*t)*0.032);
     halos.update(t,feverMix*0.35);
   }
@@ -678,9 +794,10 @@ export function buildCustomShip(T, spec, { teamColor, teamLabel, textures, reduc
 // stand on the harbour hill or on distant islands at a smaller scale.
 const MASONRY = { education: 'stone', environment: 'stone', work: 'stone', cities: 'stone', travel: 'stone', media: 'stone' }; // the others are steel
 export function buildIslandLandmark3D(T, islandId, { textures, reducedMotion } = {}) {
-  const maps = mapsFor(T, textures), surfaces = surfacesOf(T, maps), halos = halosOf(T, maps, reducedMotion);
+  const sssMats = [];
+  const maps = mapsFor(T, textures), surfaces = surfacesOf(T, maps, sssMats), halos = halosOf(T, maps, reducedMotion);
   const stone = '#d9c4a1', white = '#fff7e7', teal = '#187c78', ruby = '#bc3542', glass = '#6fc9cd';
-  const made = { [GOLD]: 'brass', [NAVY]: 'brass', [teal]: 'brass', [WOOD]: 'wood', [ROPE]: 'wood', [stone]: 'stone', [glass]: 'plain' };
+  const made = { [GOLD]: 'brass', [NAVY]: 'brass', [teal]: 'brass', [WOOD]: 'wood', [ROPE]: 'wood', [stone]: 'stone', [glass]: 'glass' };
   const SCALE = 2.7; // the maps are drawn for a ship; a building is seen from farther away
   const batch = (main, by = made) => new Batch(T, surfaces, main, by, SCALE);
   const group = new T.Group(), b = batch(MASONRY[islandId] || 'brass'), lamps = new Batch(T);
@@ -751,13 +868,13 @@ export function buildIslandLandmark3D(T, islandId, { textures, reducedMotion } =
     for (const side of SIDES) for (let i = 0; i < 5; i++) {
       const x = side*(4.36+(i*1.67)%4), z = -4+i*1.98, h = 0.81 + 0.5*Math.sin(i*1.84+side)**2;
       b.cyl(WOOD,x,1,z,0.17,0.25,2); b.shade(0.5);
-      b.skin = 'plain';
+      b.skin = 'foliage';
       for (let j = 0; j < 3; j++) { roof(['#135957','#168062','#40a669'][j],x,(1.7+j*1.04)*h,z,(1.63-j*0.28)*h,2.64*h); b.shade(0.52); }
       b.skin = null;
     }
     for (const s of SIDES) halo('#ffb04a',2.8,0.52,s*1.08,5.42,2.35);
   } else if (islandId === 'technology') {
-    made['#41869f'] = 'plain';
+    made['#41869f'] = 'glass';
     b.cyl(NAVY,-2.95,1.46,0,4.8,5.17,2.95,24); b.shade(0.55);
     lamps.cyl('#71faff',-2.95,2.42,0,4.95,4.95,0.25,24);
     b.put(new T.IcosahedronGeometry(1,2),'#41869f',-2.95,2.46,0,4.48,4.48,4.48); b.shade(0.45, { floorY: 2.2, height: 3.4 });
@@ -808,7 +925,7 @@ export function buildIslandLandmark3D(T, islandId, { textures, reducedMotion } =
   } else if (islandId === 'health') {
     for (let i = -1; i <= 1; i++) {
       const x = i*5.26, r = i ? 2.22 : 3, y = i ? 2.2 : 4.1;
-      b.skin = 'plain';
+      b.skin = 'glass';
       b.box(glass,x,y/2,0,r*2,y,6);
       b.put(new T.CylinderGeometry(r,r,6,18,1,false,-PI/2,PI),glass,x,y,0,1,1,1,-PI/2);
       b.skin = null; b.shade(0.45, { floorY: 0, height: 3.2 });
@@ -820,7 +937,7 @@ export function buildIslandLandmark3D(T, islandId, { textures, reducedMotion } =
     lamps.box('#38cb97',0,2.23,3.2,3.18,4.5,0.28); arch(0,3.45,3.4,1.6,0.17);
     b.box(white,0,2.28,3.4,1.91,0.51,0.16); b.box(white,0,2.28,3.4,0.51,1.91,0.16); b.shade(0.8);
     halo('#63ffbe',4.2,0.6,0,8.14,0); halo('#58f0ae',5.4,0.3,0,2.3,3.5);
-    b.skin = 'plain';
+    b.skin = 'foliage';
     for (const s of SIDES) for (let i = 0; i < 5; i++) {
       b.ball(i%2 ? teal : '#39aa77',s*(3+i*1.16),0.66,4.17,0.86,0.96,0.81); b.shade(0.4);
       b.ball(i%2 ? '#fcbf68' : '#f68f9b',s*(3+i*1.16),1.42,4.52,0.27); b.shade(0.7);
@@ -900,7 +1017,9 @@ export function buildIslandLandmark3D(T, islandId, { textures, reducedMotion } =
   b.shade(0.7);
   b.mesh(group); lamps.mesh(group,0,0,0,true);
   const wind = plantReeds(T, group, [...group.name].reduce((n, c) => n+c.charCodeAt(0), 0)/7);
-  function update(t) {
+  function update(t, second, third) {
+    const opts = (second && typeof second === 'object') ? second : (third && typeof third === 'object') ? third : STILL;
+    syncSssLight(sssMats, opts.sunDir || opts.lightDir);
     wind.value = calm(reducedMotion) ? 0 : t;
     halos.update(t);
     if (mill) mill.rotation.z = 0.58+t*0.51;
@@ -1001,7 +1120,7 @@ export function buildStormLeviathan(T, { textures, reducedMotion } = {}) {
   for (let i = 0; i < 2; i++) {
     const ring = place(group,new T.Group(),0,6.19,4.15), pieces = [], radius = 2.35+i*0.69;
     for (let j = 0; j < 9; j++) {
-      const shard = new Batch(T, surfaces, 'brass'), a = j*TAU/9;
+      const shard = new Batch(T, surfaces, 'brass', { ['#79558a']: 'marble', [slate]: 'marble' }), a = j*TAU/9;
       shard.ring(i ? '#dfad55' : '#fbd579',0,0,0,radius,0.085,0,0,-PI/9,TAU/9-0.016);
       shard.put(new T.IcosahedronGeometry(1,0),j%2 ? '#79558a' : slate,radius,0,0,0.32,0.47,0.29);
       shard.box(GOLD,radius,0,0.23,0.22,0.24,0.08,0,0,PI/4);

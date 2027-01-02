@@ -3,7 +3,8 @@
 // and 40 examiner-grade Band 6 -> Band 9 IELTS Cohesion Masterclass upgrade drills.
 import * as T from '../run/three.js';
 import {
-  applyFilmicRenderer, createGothicTextures, createContactShadow, createReflectiveFloorShader,
+  applyFilmicRenderer, createGothicTextures, createPbrMaterial, createHdriSky,
+  createPlanarReflection, createPostPipeline, createContactShadow, createReflectiveFloorShader,
   createVolumetricShaft, createBloomHalo, createFireflyField,
 } from '../run/visuals3d.js';
 import {
@@ -156,23 +157,29 @@ function disposeObjectTree(root) {
 // 31.12.2026 - Both displays meet the stone at y=0. The Spire's floating clouds
 // dip below its foot, so its bounding box is only for framing the camera.
 function buildSculptedPedestal(group, textures, spire) {
-  const radius = spire ? 2.85 : 1.23;
-  const slate = new T.MeshLambertMaterial({ color: 0x45558b, map: textures.ashlar });
-  const stone = new T.MeshLambertMaterial({ color: textures.obsidian ? 0xffffff : 0x192144, map: textures.obsidian });
-  const gold = new T.MeshLambertMaterial({ color: 0xffe5a0, map: textures.goldTrim, emissive: 0x623810, emissiveIntensity: 0.38 });
+  const pedestalRadius = spire ? 2.85 : 1.23;
+  const pedestalTopY = 0;
   textures.ashlar?.repeat.set(5, 0.5);
+  textures.ashlarNormal?.repeat.set(5, 0.5);
+  textures.ashlarRough?.repeat.set(5, 0.5);
   textures.goldTrim?.repeat.set(8, 1);
+  textures.goldTrimNormal?.repeat.set(8, 1);
+  textures.goldTrimRough?.repeat.set(8, 1);
+  const slate = createPbrMaterial(T, textures, 'ashlar', { color: 0x5d6ea8, normalScale: 0.95, envMapIntensity: 0.85 });
+  const stone = createPbrMaterial(T, textures, 'obsidian', { color: textures.obsidian ? 0xffffff : 0x1d274e, normalScale: 0.6, envMapIntensity: 1.32 });
+  const gold = createPbrMaterial(T, textures, 'goldTrim', { color: 0xffe5a0, emissive: 0x623810, emissiveIntensity: 0.34, metalness: 0.88, envMapIntensity: 1.5 });
 
   function drum(top, bottom, h, y, material) {
     const mesh = new T.Mesh(new T.CylinderGeometry(top, bottom, h, 48), material);
     mesh.position.y = y;
     mesh.receiveShadow = true;
     group.add(mesh);
+    return mesh;
   }
-  const baseRadius = radius + 0.36;
-  drum(radius + 0.23, baseRadius, 0.18, -0.33, stone);
-  drum(radius + 0.04, radius + 0.22, 0.16, -0.16, slate);
-  drum(radius, radius + 0.05, 0.08, -0.04, stone);
+  const baseRadius = pedestalRadius + 0.36;
+  drum(pedestalRadius + 0.23, baseRadius, 0.18, -0.33, stone);
+  drum(pedestalRadius + 0.04, pedestalRadius + 0.22, 0.16, -0.16, slate);
+  const pedestalTopMesh = drum(pedestalRadius, pedestalRadius + 0.05, 0.08, -0.04, stone);
 
   function ring(r, y, tube, material) {
     const mesh = new T.Mesh(new T.TorusGeometry(r, tube, 8, 64), material);
@@ -181,35 +188,44 @@ function buildSculptedPedestal(group, textures, spire) {
     group.add(mesh);
     return mesh;
   }
-  ring(radius, -0.008, 0.031, gold);
+  ring(pedestalRadius, -0.008, 0.031, gold);
   const rune = new T.MeshBasicMaterial({ transparent: true, opacity: 0.7, depthWrite: false });
-  const pulseRing = ring(radius + 0.11, -0.067, 0.014, rune);
+  const pulseRing = ring(pedestalRadius + 0.11, -0.067, 0.014, rune);
   const crystal = new T.MeshBasicMaterial();
-  ring(radius + 0.26, -0.24, 0.013, crystal);
+  ring(pedestalRadius + 0.26, -0.24, 0.013, crystal);
 
-  const lampX = radius * 0.87, lampY = spire ? 0.34 : 0.21, lampZ = -radius * 0.26;
+  const lampX = pedestalRadius * 0.87, lampY = spire ? 0.34 : 0.21, lampZ = -pedestalRadius * 0.26;
   const floor = createReflectiveFloorShader(T, {
-    radius, baseColor: 0x141931, reflectivity: 0.65, opacity: 0.74,
+    radius: pedestalRadius, baseColor: 0x141931, reflectivity: 0.65, opacity: 0.74,
     warmPos1: [-lampX, lampY, lampZ], warmPos2: [lampX, lampY, lampZ],
   });
-  const disc = new T.PlaneGeometry(radius * 2, radius * 2);
+  const disc = new T.PlaneGeometry(pedestalRadius * 2, pedestalRadius * 2);
   const reflection = new T.Mesh(disc, floor);
   reflection.rotation.x = -Math.PI / 2;
   reflection.position.y = 0.004;
-  reflection.renderOrder = -1;
+  reflection.renderOrder = -2;
   group.add(reflection);
+  const planar = createPlanarReflection(T, {
+    size: pedestalRadius * 2.02, resolution: 384, planeY: pedestalTopY + 0.012,
+    radius: pedestalRadius * 0.94, tint: 0x7c86d4, reflectivity: 0.42, ripple: 0.003, opacity: 0.48,
+  });
+  group.add(planar.mesh);
+  let glass = null;
   if (textures.stainedCaustic) {
-    const glass = new T.Mesh(disc, new T.MeshBasicMaterial({
+    glass = new T.Mesh(disc, new T.MeshBasicMaterial({
       map: textures.stainedCaustic, transparent: true, blending: T.AdditiveBlending,
       opacity: 0.36, depthWrite: false, toneMapped: false,
     }));
     glass.rotation.x = -Math.PI / 2;
-    glass.position.y = 0.007;
+    glass.position.y = 0.014;
+    glass.renderOrder = 0;
     group.add(glass);
   }
-  group.add(createContactShadow(T, textures.contactShadow, {
-    radius: spire ? radius : 0.93, opacity: spire ? 0.94 : 0.74, y: 0.01,
-  }));
+  const contactShadowMesh = createContactShadow(T, textures.contactShadow, {
+    radius: spire ? pedestalRadius : 0.93, opacity: spire ? 0.94 : 0.74, y: 0.016,
+  });
+  group.add(contactShadowMesh);
+  const planarHide = [pedestalTopMesh, reflection, glass, contactShadowMesh].filter(Boolean);
 
   // The two crystals and their reflections share positions and a single animated tint.
   crystal.color = floor.uniforms.uWarmColor.value;
@@ -231,7 +247,7 @@ function buildSculptedPedestal(group, textures, spire) {
 
   let pulse = 0;
   return {
-    baseRadius, warm: crystal.color, sheen: rune.color,
+    baseRadius, warm: crystal.color, sheen: rune.color, planar, planarHide,
     triggerPulse() { pulse = 1; },
     update(t, dt, motionOn) {
       floor.uniforms.uTime.value = t;
@@ -244,7 +260,7 @@ function buildSculptedPedestal(group, textures, spire) {
 
 function lightModel(root) {
   root.traverse(node => {
-    if (!node.isMesh || !node.material.isMeshLambertMaterial || node.material.transparent) return;
+    if (!node.isMesh || (!node.material.isMeshLambertMaterial && !node.material.isMeshStandardMaterial) || node.material.transparent) return;
     node.castShadow = true;
     node.receiveShadow = true;
   });
@@ -304,8 +320,11 @@ function buildStudio(scene, spire, summitY) {
   });
   group.add(fireflies.points);
   const tint = new T.Color();
+  const planarTint = new T.Color(0x7c86d4);
   return {
     baseRadius: pedestal.baseRadius,
+    planar: pedestal.planar,
+    planarHide: pedestal.planarHide,
     triggerPulse: pedestal.triggerPulse,
     illuminate(preset, k) {
       scene.background.lerp(tint.set(preset.sky), k);
@@ -319,6 +338,8 @@ function buildStudio(scene, spire, summitY) {
       rim.intensity += (preset.edge - rim.intensity) * k;
       pedestal.sheen.lerp(tint.set(preset.sheen), k);
       pedestal.warm.lerp(tint.set(preset.warm), k);
+      planarTint.set(0x7c86d4).lerp(pedestal.sheen, 0.45);
+      pedestal.planar.setTint(planarTint);
       fireflies.setColors(pedestal.warm, rim.color);
     },
     update(t, dt, motionOn, azimuth) {
@@ -330,6 +351,7 @@ function buildStudio(scene, spire, summitY) {
     },
     dispose() {
       group.removeFromParent();
+      pedestal.planar.dispose();
       fireflies.dispose();
       key.dispose();
       rim.dispose();
@@ -618,8 +640,14 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
   let scene = null;
   let camera = null;
   let studio = null;
+  let hdri = null;
+  let planar = null;
+  let post = null;
   let lightingId = 'twilight';
   let fadeLeft = 0;
+  let spinBlur = 0;
+  const postBlurDir = [0, 0];
+  const postOpts = { motionBlur: 0, blurDir: postBlurDir };
   let spireDiorama = null;
   let spireBounds = { minY: 0, maxY: 6.6, centerY: 3.3, radius: 3.8 };
   let heroObj = null;
@@ -653,10 +681,12 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
     const rect = stageWrap.getBoundingClientRect();
     const w = Math.max(160, Math.round(rect.width));
     const h = Math.max(140, Math.round(rect.height));
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    post?.resize(w, h, dpr);
 
     // Reserve space only where the labels actually cross the model on narrow screens.
     const middle = rect.left + rect.width / 2;
@@ -677,6 +707,9 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
     root.querySelectorAll('[data-lighting]').forEach(btn => {
       btn.setAttribute('aria-pressed', String(btn.dataset.lighting === id));
     });
+    const skyPreset = id === 'dawn' ? 'dawn' : id === 'storm' ? 'storm' : 'twilight';
+    hdri?.setPreset(skyPreset);
+    post?.setPreset(skyPreset);
     fadeLeft = studio && !prefersReduced() ? 0.72 : 0;
     if (!fadeLeft) studio?.illuminate(LIGHTING[id], 1);
     return lightingId;
@@ -719,6 +752,10 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
     releaseModel(spireDiorama, spireDiorama?.group);
     releaseModel(heroObj, heroObj?.root);
     spireDiorama = heroObj = null;
+    post?.dispose();
+    hdri?.dispose();
+    planar?.dispose();
+    post = hdri = planar = null;
     studio?.dispose();
     starfield?.dispose();
     studio = starfield = scene = null;
@@ -741,6 +778,8 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
       scene = new T.Scene();
       scene.background = new T.Color();
       scene.fog = new T.Fog(0x091028, 22, 56);
+      const skyPreset = lightingId === 'dawn' ? 'dawn' : lightingId === 'storm' ? 'storm' : 'twilight';
+      hdri = createHdriSky(T, renderer, { preset: skyPreset, scene, applyBackground: false });
       starfield = buildStudioStarfield();
       scene.add(starfield.points);
       const spire = currentTab === 'spire';
@@ -753,8 +792,14 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
         mountHeroModel(previewSpec);
       }
       studio = buildStudio(scene, spire, spireBounds.maxY);
+      planar = studio.planar;
+      post = createPostPipeline(T, renderer, scene, camera, {
+        preset: skyPreset, bloomStrength: 0.25, bloomThreshold: 0.78,
+        vignette: 0.2, saturation: 1.07, contrast: 1.04, reducedMotion: prefersReduced(),
+      });
       studio.illuminate(LIGHTING[lightingId], 1);
       fadeLeft = 0;
+      spinBlur = 0;
       lastTs = performance.now();
       raf = requestAnimationFrame(tick3D);
     } catch (_) {
@@ -1246,6 +1291,8 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
       studio.illuminate(LIGHTING[lightingId], 1 - (remaining / fadeLeft) ** 3);
       fadeLeft = remaining;
     }
+    const prevAz = orbit.azimuth;
+    const prevElev = orbit.elevation;
     updateOrbit(dt, motionOn);
     starfield.update(elapsed);
     studio.update(elapsed, dt, motionOn, orbit.azimuth);
@@ -1260,7 +1307,30 @@ export function openCitadelObservatory(host, { initialTab = 'spire', onBack = nu
     }
     heroObj?.pose(elapsed, { mode: 'idle', time: elapsed, dt: motionOn ? dt : 0, speed: 0, reducedMotion: !motionOn });
     frameTurntable();
-    renderer.render(scene, camera);
+    planar.update(elapsed, !motionOn);
+    planar.render(renderer, scene, camera, { hide: studio.planarHide });
+    post.setReducedMotion(!motionOn);
+    if (motionOn && dt > 0.0001) {
+      const azSpeed = (orbit.azimuth - prevAz) / dt;
+      const elSpeed = (orbit.elevation - prevElev) / dt;
+      const spinSpeed = Math.hypot(azSpeed, elSpeed);
+      const targetBlur = clamp((spinSpeed - 0.5) / 5.5, 0, 0.42);
+      spinBlur += (targetBlur - spinBlur) * Math.min(1, dt * 16);
+      if (spinSpeed > 0.001) {
+        postBlurDir[0] = -azSpeed / spinSpeed;
+        postBlurDir[1] = elSpeed / spinSpeed;
+      } else {
+        postBlurDir[0] = 0;
+        postBlurDir[1] = 0;
+      }
+      postOpts.motionBlur = spinBlur > 0.003 ? spinBlur : 0;
+    } else {
+      spinBlur = 0;
+      postOpts.motionBlur = 0;
+      postBlurDir[0] = 0;
+      postBlurDir[1] = 0;
+    }
+    post.render(dt, postOpts);
   }
 
   // ---------- Clean Disposal & Close ----------

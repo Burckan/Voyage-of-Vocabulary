@@ -2,8 +2,9 @@
 // 31.12.2026 — Keep the studio light, sky and reflections in step while the player compares ship finishes.
 import * as T from './three.js';
 import {
-  applyFilmicRenderer, createSurfaceTextures, createContactShadow, createWaterShader,
+  applyFilmicRenderer, createSurfaceTextures, createPbrMaterial, createContactShadow, createWaterShader,
   createVolumetricShaft, createBloomHalo, createFireflyField,
+  createHdriSky, createPlanarReflection, createPostPipeline,
 } from './visuals3d.js';
 import {
   SHIP_CLASSES,
@@ -74,6 +75,7 @@ const STUDIO_LIGHTS = [
     top: 0x091332, horizon: 0x254777, low: 0x091831, sun: 0xd5f5ff, fog: 0x304a72, clouds: 0.28,
     deep: 0x094065, shallow: 0x2fced2, sky: 0x89ccff, night: 0.86,
     shaft: 0x90dfff, gold: 0xffcf62, glint: 0x65f4ff,
+    planarTint: 0x4b93b8, planarRefl: 0.46, planarRipple: 0.012,
   },
   {
     id: 'sunset', label: 'Golden Sunset',
@@ -81,6 +83,7 @@ const STUDIO_LIGHTS = [
     top: 0x363262, horizon: 0xe87844, low: 0x311f42, sun: 0xffdc88, fog: 0xdb836c, clouds: 0.45,
     deep: 0x103554, shallow: 0x269a99, sky: 0xf09560, night: 0,
     shaft: 0xffbf72, gold: 0xffbd4f, glint: 0xffeabb,
+    planarTint: 0xcf8458, planarRefl: 0.5, planarRipple: 0.011,
   },
   {
     id: 'storm', label: 'Storm Beacon',
@@ -88,6 +91,7 @@ const STUDIO_LIGHTS = [
     top: 0x090d21, horizon: 0x485684, low: 0x050e1d, sun: 0x97bcff, fog: 0x58648b, clouds: 0.98,
     deep: 0x07152f, shallow: 0x256b88, sky: 0x869cd0, night: 0.58,
     shaft: 0x8d9eff, gold: 0xff9941, glint: 0x49beff,
+    planarTint: 0x365b7d, planarRefl: 0.44, planarRipple: 0.017,
   },
 ];
 
@@ -188,14 +192,16 @@ function createWaterPedestal(textures) {
   const group = new T.Group();
   const disposables = [];
   const radius = 5.32;
+  const waterY = -0.02;
   const waterGeo = buildWaterDiskGeometry(radius);
   const waterMat = createWaterShader(T, {
     radius, waveAmp: 0.065, waveFreq: 1.65, reflectionStrength: 0.76,
     foamStrength: 0.32, opacity: 0.97, sunDir: [-0.36, 0.36, 0.93],
   });
+  waterMat.depthWrite = false;
   const waterMesh = new T.Mesh(waterGeo, waterMat);
-  waterMesh.position.y = -0.02;
-  waterMesh.renderOrder = -1;
+  waterMesh.position.y = waterY;
+  waterMesh.renderOrder = -2;
   group.add(waterMesh);
   disposables.push(waterGeo, waterMat);
 
@@ -203,12 +209,15 @@ function createWaterPedestal(textures) {
   const shadow = createContactShadow(T, textures.contactShadow, { radius: 3.45, opacity: 0.65, y: 0.115 });
   shadow.scale.x = 0.54;
   shadow.position.z = -0.18;
+  shadow.renderOrder = 0;
   group.add(shadow);
   disposables.push(shadow);
 
   // Carved slate-navy basin & gilded compass rim
   const basinGeo = new T.CylinderGeometry(5.38, 5.84, 0.66, 64);
-  const basinMat = new T.MeshLambertMaterial({ color: '#162844' });
+  const basinMat = createPbrMaterial(T, textures, 'marble', {
+    map: null, color: '#1b3152', roughness: 0.48, metalness: 0.16, envMapIntensity: 1.0,
+  });
   const basin = new T.Mesh(basinGeo, basinMat);
   basin.position.y = -0.53;
   basin.receiveShadow = true;
@@ -216,7 +225,9 @@ function createWaterPedestal(textures) {
   disposables.push(basinGeo, basinMat);
 
   const footGeo = new T.CylinderGeometry(5.94, 6.24, 0.32, 64);
-  const footMat = new T.MeshLambertMaterial({ color: '#101d34' });
+  const footMat = createPbrMaterial(T, textures, 'stone', {
+    map: null, color: '#12223d', roughness: 0.78, metalness: 0.08, envMapIntensity: 0.75,
+  });
   const foot = new T.Mesh(footGeo, footMat);
   foot.position.y = -0.95;
   group.add(foot);
@@ -227,7 +238,10 @@ function createWaterPedestal(textures) {
   // Tile the rim in its UVs, leaving the same brass map at the ship fittings' scale.
   const uv = rimGeo.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * 16);
-  const rimMat = new T.MeshLambertMaterial({ map: brass, color: brass ? 0xffffff : 0xdfa949, emissive: 0x6a4412, emissiveIntensity: 0.35 });
+  const rimMat = createPbrMaterial(T, textures, 'brass', {
+    color: brass ? 0xfff3d4 : 0xdfa949, emissive: 0x52340c, emissiveIntensity: 0.25,
+    metalness: 0.88, normalScale: 0.55, envMapIntensity: 1.35,
+  });
   const rim = new T.Mesh(rimGeo, rimMat);
   rim.rotation.x = Math.PI / 2;
   rim.position.y = 0.0;
@@ -250,9 +264,13 @@ function createWaterPedestal(textures) {
   // 6 warm floating golden beacons encircling the turntable
   const beacons = [];
   const postGeo = new T.CylinderGeometry(0.11, 0.19, 0.56, 7);
-  const postMat = new T.MeshLambertMaterial({ color: '#243a5a' });
+  const postMat = createPbrMaterial(T, textures, 'wood', {
+    map: null, color: '#243a5a', roughness: 0.72, envMapIntensity: 0.9,
+  });
   const capGeo = new T.ConeGeometry(0.24, 0.22, 6);
-  const capMat = new T.MeshLambertMaterial({ color: '#d7a143' });
+  const capMat = createPbrMaterial(T, textures, 'brass', {
+    color: brass ? 0xfff0c4 : 0xd7a143, metalness: 0.86, envMapIntensity: 1.3,
+  });
   const orbGeo = new T.IcosahedronGeometry(0.22, 1);
   const orbMat = new T.MeshBasicMaterial({ color: '#ffe38d' });
   disposables.push(postGeo, postMat, capGeo, capMat, orbGeo, orbMat);
@@ -287,10 +305,10 @@ function createWaterPedestal(textures) {
     for (const item of disposables) item.dispose?.();
   }
 
-  return { group, water: waterMat.uniforms, update, dispose };
+  return { group, radius, waterY, water: waterMat.uniforms, reflectHide: [waterMesh, shadow, basin, foot], update, dispose };
 }
 
-function createStudioLighting(scene, textures, sky, water) {
+function createStudioLighting(scene, textures, sky, water, planar) {
   const hemi = new T.HemisphereLight(0xffffff, 0xffffff, 1.42);
   const keyLight = new T.DirectionalLight(0xffffff, 2.45);
   keyLight.position.set(9, 13, -10);
@@ -320,10 +338,13 @@ function createStudioLighting(scene, textures, sky, water) {
     top: sky.uTop.value, horizon: sky.uMid.value, low: sky.uLow.value, sun: sky.uSun.value,
     fog: scene.fog.color, deep: water.uDeep.value, shallow: water.uShallow.value, sky: water.uSky.value,
     shaft: port.material.uniforms.uColor.value, gold: new T.Color(), glint: new T.Color(),
+    planarTint: new T.Color(STUDIO_LIGHTS[0].planarTint),
   };
   const channels = Object.keys(colors);
   const target = new T.Color();
   let preset = STUDIO_LIGHTS[0];
+  let curRefl = preset.planarRefl;
+  let curRipple = preset.planarRipple;
   let fade = 0;
 
   function blend(amount) {
@@ -334,6 +355,13 @@ function createStudioLighting(scene, textures, sky, water) {
     sky.uClouds.value += (preset.clouds - sky.uClouds.value) * amount;
     starboard.material.uniforms.uColor.value.copy(colors.shaft);
     fireflies.setColors(colors.gold, colors.glint);
+    curRefl += (preset.planarRefl - curRefl) * amount;
+    curRipple += (preset.planarRipple - curRipple) * amount;
+    if (planar) {
+      planar.setTint(colors.planarTint);
+      planar.setReflectivity(curRefl);
+      planar.setRipple(curRipple);
+    }
   }
   blend(1);
 
@@ -407,12 +435,27 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
   scene.fog = new T.Fog(0xffffff, 12, 27);
   const camera = new T.PerspectiveCamera(40, 16 / 9, 0.2, 160);
   const lookTarget = new T.Vector3(0, 1.98, -0.45);
+  const still = reducedMotionQuery();
 
+  const hdri = createHdriSky(T, renderer, { preset: 'night', scene, applyBackground: false });
   const textures = createSurfaceTextures(T);
   const sky = createSkyDome();
   const pedestal = createWaterPedestal(textures);
+  const planar = createPlanarReflection(T, {
+    size: pedestal.radius * 2.02, resolution: 384, planeY: pedestal.waterY + 0.012,
+    radius: pedestal.radius * 0.96, tint: 0x4b93b8, reflectivity: 0.46, ripple: 0.012, opacity: 0.5,
+  });
+  planar.mesh.material.depthWrite = false;
+  planar.mesh.renderOrder = -1;
+  pedestal.group.add(planar.mesh);
   scene.add(sky.mesh, pedestal.group);
-  const lighting = createStudioLighting(scene, textures, sky.mat.uniforms, pedestal.water);
+  const lighting = createStudioLighting(scene, textures, sky.mat.uniforms, pedestal.water, planar);
+  const post = createPostPipeline(T, renderer, scene, camera, {
+    preset: 'crypt', bloomStrength: 0.25, bloomThreshold: 0.78,
+    vignette: 0.2, saturation: 1.07, contrast: 1.04, reducedMotion: !!still.matches,
+  });
+  let hdriPreset = 'night';
+  let postPreset = 'crypt';
 
   const shipHolder = new T.Group();
   scene.add(shipHolder);
@@ -440,7 +483,6 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
   setShip(activeSpec);
 
   // Interactive 360° orbit camera starting at a flattering front-starboard 3/4 bow angle
-  const still = reducedMotionQuery();
   const yaw = orbitAxis(2.48);
   const pitch = orbitAxis(0.24, 0.06, 0.78);
   const hint = stageEl.querySelector('.studio3d-hint');
@@ -455,12 +497,20 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
   let raf = 0;
   let lastMs = performance.now();
   let elapsed = 0;
+  let prevAzimuth = 2.48;
+  let orbitBlur = 0;
+  const orbitBlurDir = [0, 0];
+  const postOpts = { motionBlur: 0, blurDir: orbitBlurDir };
+  const reflectOpts = { hide: pedestal.reflectHide };
 
   function resize() {
     if (disposed) return;
     const w = stageEl.clientWidth || 640;
     const h = stageEl.clientHeight || 360;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
+    post.resize(w, h, dpr);
     lighting.resize(w);
     // Keep the hint clear of the lighting bar when the sheet is narrow.
     const compact = w < 620;
@@ -554,6 +604,20 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
     const azimuth = yaw.advance(dt, dragging, reduced);
     const elevation = pitch.advance(dt, dragging, reduced);
 
+    const angSpeed = reduced ? 0 : (azimuth - prevAzimuth) / dt;
+    prevAzimuth = azimuth;
+    const wantBlur = reduced ? 0 : clamp((Math.abs(angSpeed) - 0.7) / 8.5, 0, 0.45);
+    orbitBlur += (wantBlur - orbitBlur) * Math.min(1, dt * 14);
+    if (reduced || orbitBlur < 0.005) {
+      postOpts.motionBlur = 0;
+      orbitBlurDir[0] = 0;
+      orbitBlurDir[1] = 0;
+    } else {
+      postOpts.motionBlur = orbitBlur;
+      orbitBlurDir[0] = angSpeed >= 0 ? 1 : -1;
+      orbitBlurDir[1] = 0;
+    }
+
     const cosE = Math.cos(elevation);
     camera.position.set(
       lookTarget.x + Math.sin(azimuth) * cosE * radius,
@@ -583,14 +647,30 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
     pedestal.update(elapsed);
     lighting.update(dt, elapsed, reduced);
 
-    renderer.render(scene, camera);
+    planar.update(elapsed, reduced);
+    planar.render(renderer, scene, camera, reflectOpts);
+    post.setReducedMotion(reduced);
+    post.render(dt, postOpts);
   }
 
   raf = requestAnimationFrame(frame);
 
   return {
     setShip,
-    setLighting(preset) { lighting.setLighting(preset, still.matches); },
+    setLighting(preset) {
+      lighting.setLighting(preset, still.matches);
+      const id = preset?.id;
+      const nextHdri = id === 'sunset' ? 'sunset' : id === 'storm' ? 'storm' : 'night';
+      if (nextHdri !== hdriPreset) {
+        hdriPreset = nextHdri;
+        hdri.setPreset(nextHdri);
+      }
+      const nextPost = id === 'sunset' ? 'sunset' : id === 'storm' ? 'storm' : 'crypt';
+      if (nextPost !== postPreset) {
+        postPreset = nextPost;
+        post.setPreset(nextPost);
+      }
+    },
     setVisible(on) {
       visible = !!on;
       if (visible) resize();
@@ -610,6 +690,9 @@ function createTurntableEngine(canvas, stageEl, initialSpec) {
       canvas.removeEventListener('keydown', onCanvasKey);
       currentShip?.dispose();
       currentShip = null;
+      post.dispose();
+      planar.dispose();
+      hdri.dispose();
       lighting.dispose();
       pedestal.dispose();
       sky.geo.dispose();

@@ -5,7 +5,8 @@
 import * as T from './three.js';
 import { buildScholarHero, readScholarSpec, buildCohesionSentinel, buildUpdraftPad } from './models3d.js';
 import {
-  applyFilmicRenderer, createGothicTextures, bakeVertexAO, createContactShadow, createReflectiveFloorShader,
+  applyFilmicRenderer, createGothicTextures, createPbrMaterial, createHdriSky, createPostPipeline,
+  bakeVertexAO, createContactShadow, createReflectiveFloorShader,
   createVolumetricShaft, createBloomHalo, createWindBannerShader, createFireflyField, createDampedCameraRig,
 } from './visuals3d.js';
 
@@ -77,13 +78,27 @@ function lampLight(s, l, h) {
   return mul(WARM, Math.min(1.5, k * k * 3));
 }
 
-function stoneMaterial(extra = {}) {
-  const m = new T.MeshLambertMaterial({ vertexColors: true, ...extra });
+function stoneMaterial(textures, kind = 'ashlar', extra = {}) {
+  const m = createPbrMaterial(T, textures, kind, { vertexColors: true, ...extra });
+  m.customProgramCacheKey = () => 'world-pbr-glow-v1';
   m.onBeforeCompile = sh => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 glow; varying vec3 vGlow;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGlow;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vGlow;');
   };
   return m;
+}
+
+function gateMasonry(geometry) {
+  const { position: p, normal: n } = geometry.attributes;
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    if (Math.abs(n.getY(i)) > 0.7) { uv[i * 2] = x / 3; uv[i * 2 + 1] = z / 3; }
+    else if (Math.abs(n.getX(i)) > 0.7) { uv[i * 2] = z / 3; uv[i * 2 + 1] = y / 3; }
+    else { uv[i * 2] = x / 3; uv[i * 2 + 1] = y / 3; }
+  }
+  geometry.setAttribute('uv', new T.BufferAttribute(uv, 2));
+  return bakeVertexAO(geometry);
 }
 
 const STONE = rgb('#93a0c4'), STONE_DARK = rgb('#5d6b95'), WALL = rgb('#7887b2'), TRIM = rgb('#c3cce6'), WOOD = rgb('#5a4338'), GOLD = rgb('#e6b54a');
@@ -352,16 +367,21 @@ function buildGates(renderer, textures) {
     box(x - 0.13, x + 0.13, 6.5, 7.1, -0.13, 0.13, GOLD);
   }
   box(-5.35, 5.35, 4.65, 5.0, -0.4, 0.4, TRIM); box(-5.2, 5.2, 6.35, 6.55, -0.3, 0.3, TRIM);
-  const stone = new T.Mesh(bakeVertexAO(frame.build()), stoneMaterial());
+  const stone = new T.Mesh(gateMasonry(frame.build()), stoneMaterial(textures, 'ashlar', { normalScale: 1.0, envMapIntensity: 0.82 }));
   stone.castShadow = stone.receiveShadow = true;
   group.add(stone);
   const archGeo = (() => {
-    const pos = [], norm = [], idx = [];
+    const pos = [], norm = [], uv = [], idx = [];
     const addBox = (x, y, z, w, h, d) => {
       const b = new T.BoxGeometry(w, h, d);
       b.translate(x, y, z);
-      const base = pos.length / 3, pa = b.attributes.position, na = b.attributes.normal, ia = b.index;
-      for (let i = 0; i < pa.count; i++) { pos.push(pa.getX(i), pa.getY(i), pa.getZ(i)); norm.push(na.getX(i), na.getY(i), na.getZ(i)); }
+      const base = pos.length / 3, pa = b.attributes.position, na = b.attributes.normal, ua = b.attributes.uv, ia = b.index;
+      const uScale = Math.max(1, Math.round(Math.max(w, h, d) / 0.75));
+      for (let i = 0; i < pa.count; i++) {
+        pos.push(pa.getX(i), pa.getY(i), pa.getZ(i));
+        norm.push(na.getX(i), na.getY(i), na.getZ(i));
+        uv.push(ua.getX(i) * uScale, ua.getY(i));
+      }
       for (let i = 0; i < ia.count; i++) idx.push(base + ia.getX(i));
       b.dispose();
     };
@@ -374,13 +394,17 @@ function buildGates(renderer, textures) {
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
     g.setAttribute('normal', new T.Float32BufferAttribute(norm, 3));
+    g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
     g.setIndex(idx);
     return g;
   })();
   LANES.forEach((x, i) => {
     const veil = new T.Mesh(new T.PlaneGeometry(2.76, 4.4), veilMaterial(LANE_COLORS[i]));
     veil.position.set(x, 2.35, 0); group.add(veil);
-    const arch = new T.Mesh(archGeo, new T.MeshLambertMaterial({ color: '#d8e2fa', emissive: LANE_COLORS[i], emissiveIntensity: 0.12 }));
+    const arch = new T.Mesh(archGeo, createPbrMaterial(T, textures, 'goldTrim', {
+      color: '#d8e2fa', emissive: LANE_COLORS[i], emissiveIntensity: 0.14,
+      metalness: 0.56, roughness: 0.44, normalScale: 0.85, envMapIntensity: 1.35,
+    }));
     arch.castShadow = arch.receiveShadow = true;
     arch.position.set(x, 2.35, 0); group.add(arch);
     const sign = signTexture();
@@ -461,6 +485,11 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
   applyFilmicRenderer(T, renderer, { exposure: 1.1, shadows: true });
   const textures = createGothicTextures(T);
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 700);
+  const hdri = createHdriSky(T, renderer, { preset: 'dawn', scene, applyBackground: false });
+  const post = createPostPipeline(T, renderer, scene, camera, {
+    preset: 'dawn', bloomStrength: 0.24, bloomThreshold: 0.78,
+    vignette: 0.22, saturation: 1.08, contrast: 1.04, reducedMotion,
+  });
   const rig = createDampedCameraRig(camera, { stiffness: 15, swayX: 0.049, swayY: 0.028, swaySpeed: 1.35, reducedMotion });
   scene.fog = new T.Fog('#000', 34, 128);
   const hemi = new T.HemisphereLight('#fff', '#444', 1.5), sun = new T.DirectionalLight('#fff', 1.8);
@@ -498,18 +527,23 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
   clouds.frustumCulled = false; scene.add(clouds);
   const cloudData = Array.from({ length: CLOUDS }, (_, i) => ({ a: rand(i) * Math.PI * 2, r: R + 24 + rand(i + 50) ** 1.4 * 190, d: 17 + rand(i + 99) * 15, w: 4 + rand(i + 7) * 11, t: rand(i + 3) * 9 }));
 
-  const stone = stoneMaterial({ map: textures.ashlar });
+  const stone = stoneMaterial(textures, 'ashlar', { normalScale: 1.05, envMapIntensity: 0.82 });
   const inst = (geo, n, mat = stone, shadow = true) => { const m = new T.InstancedMesh(geo, mat, n); m.frustumCulled = false; m.receiveShadow = shadow; m.count = 0; scene.add(m); return m; };
   const { stonework, treads } = roadGeometry();
   const road = inst(stonework, VISIBLE);
-  const deck = inst(treads, VISIBLE, stoneMaterial({ map: textures.obsidian, color: new T.Color().multiplyScalar(textures.obsidian ? 4 : 1) }));
+  const deck = inst(treads, VISIBLE, stoneMaterial(textures, 'obsidian', {
+    color: new T.Color().multiplyScalar(textures.obsidian ? 3.4 : 1), normalScale: 0.65, envMapIntensity: 1.35,
+  }));
   const sheen = inst(treads, VISIBLE, treadSheen(), false);
   sheen.renderOrder = -1;
   const walls = [inst(masonry(wallGeometry(1)), VISIBLE), inst(masonry(wallGeometry(2)), VISIBLE)];
   const ribs = inst(masonry(ribGeometry()), VISIBLE);
   road.castShadow = ribs.castShadow = true;
   for (const wall of walls) wall.castShadow = true;
-  const clothMat = stoneMaterial({ color: '#e4574c', side: T.DoubleSide });
+  const clothMat = stoneMaterial(textures, 'parchment', {
+    color: '#e4574c', side: T.DoubleSide, map: null, normalMap: null, roughnessMap: null,
+    roughness: 0.86, metalness: 0.04, envMapIntensity: 0.55,
+  });
   const cloth = inst(clothGeometry(), VISIBLE, clothMat);
   const slabs = inst(masonry(slabGeometry()), STEPS * 3); slabs.castShadow = true;
   for (let i = 0; i < STEPS * 3; i++) slabs.setColorAt(i, new T.Color(1, 1, 1));
@@ -613,7 +647,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
   });
   for (let i = 0; i < BEAM_STEPS * 2; i++) beam.setColorAt(i, i < BEAM_STEPS ? moteGold : moteCyan);
   const source = new T.Vector3(), previous = new T.Vector3(), point = new T.Vector3(), delta = new T.Vector3(), effectScale = new T.Vector3();
-  const brass = new T.MeshLambertMaterial({ color: '#ecaa43', emissive: '#bc7325' });
+  const brass = createPbrMaterial(T, textures, 'goldTrim', { color: '#ecaa43', emissive: '#bc7325', emissiveIntensity: 0.35, metalness: 0.88, envMapIntensity: 1.5 });
   const armillaries = inst(new T.TorusGeometry(1, 0.025, 6, 48), 6, brass, false);
   const studs = inst(new T.IcosahedronGeometry(1), 6 * 12, new T.MeshBasicMaterial({ color: '#ffdb82' }), false);
   const rim = new T.Matrix4(), orbitCenter = new T.Vector3();
@@ -667,23 +701,29 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
 
   // Coins and things to jump over.
   const coinGeo = new T.CylinderGeometry(0.42, 0.42, 0.12, 14); coinGeo.rotateX(Math.PI / 2);
-  const coinMesh = new T.InstancedMesh(coinGeo, new T.MeshLambertMaterial({ color: '#ffc42e', emissive: '#a86400' }), 60);
+  const coinMesh = new T.InstancedMesh(coinGeo, createPbrMaterial(T, textures, 'goldTrim', {
+    color: '#ffd25a', emissive: '#a86400', emissiveIntensity: 0.28, metalness: 0.88, envMapIntensity: 1.45,
+  }), 60);
   coinMesh.frustumCulled = false; coinMesh.castShadow = true; coinMesh.count = 0; scene.add(coinMesh);
   let coins = [], books = [], arches = [];
   const bookGeo = new T.BoxGeometry(1, 1, 1), pageMat = new T.MeshLambertMaterial({ color: '#f3e8cf' });
   const covers = ['#c2453d', '#2f6db5', '#2f8f6b', '#d99a2b', '#7a54b8'].map(c => new T.MeshLambertMaterial({ color: c }));
-  const archPostMat = new T.MeshLambertMaterial({ color: '#454e75' });
-  const archBeamMat = new T.MeshLambertMaterial({ color: '#b83244', emissive: '#380b12' });
-  const archTrimMat = new T.MeshLambertMaterial({ color: '#ffd166', emissive: '#6e4a00' });
+  const archPostMat = createPbrMaterial(T, textures, 'ashlar', { color: '#5c6794', normalScale: 0.9, envMapIntensity: 0.8 });
+  const archBeamMat = createPbrMaterial(T, textures, 'obsidian', { color: '#c43c4f', emissive: '#380b12', emissiveIntensity: 0.35, roughness: 0.45, envMapIntensity: 1.1 });
+  const archTrimMat = createPbrMaterial(T, textures, 'goldTrim', { color: '#ffd166', emissive: '#6e4a00', emissiveIntensity: 0.3, metalness: 0.86, envMapIntensity: 1.45 });
   const archChevronGeo = (() => {
-    const pos = [], norm = [], idx = [];
+    const pos = [], norm = [], uv = [], idx = [];
     const tm = new T.Matrix4(), tq = new T.Quaternion(), ts = new T.Vector3(1, 1, 1), tp = new T.Vector3(), zAxis = new T.Vector3(0, 0, 1);
     const addStrip = (x, y, z, w, h, d, rz) => {
       const box = new T.BoxGeometry(w, h, d);
       tm.compose(tp.set(x, y, z), tq.setFromAxisAngle(zAxis, rz), ts);
       box.applyMatrix4(tm);
-      const base = pos.length / 3, pa = box.attributes.position, na = box.attributes.normal, ia = box.index;
-      for (let i = 0; i < pa.count; i++) { pos.push(pa.getX(i), pa.getY(i), pa.getZ(i)); norm.push(na.getX(i), na.getY(i), na.getZ(i)); }
+      const base = pos.length / 3, pa = box.attributes.position, na = box.attributes.normal, ua = box.attributes.uv, ia = box.index;
+      for (let i = 0; i < pa.count; i++) {
+        pos.push(pa.getX(i), pa.getY(i), pa.getZ(i));
+        norm.push(na.getX(i), na.getY(i), na.getZ(i));
+        uv.push(ua.getX(i), ua.getY(i));
+      }
       for (let i = 0; i < ia.count; i++) idx.push(base + ia.getX(i));
       box.dispose();
     };
@@ -699,6 +739,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
     g.setAttribute('normal', new T.Float32BufferAttribute(norm, 3));
+    g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
     g.setIndex(idx);
     return g;
   })();
@@ -754,17 +795,32 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
   // ---------- state ----------
   const cur = {}, want = {}, C = k => [k, new T.Color()];
   for (const k of ['top', 'mid', 'low', 'fog', 'sky', 'ground', 'sun', 'cloth']) { cur[k] = C(k)[1]; want[k] = C(k)[1]; }
+  let weatherMode = 'clear', chapterMood = 1, activeSkyPreset = 'dawn';
+  function syncSkyPreset() {
+    const next = weatherMode === 'rain' ? 'storm'
+      : (chapterMood === 2 || chapterMood === 3) ? 'citadel'
+      : chapterMood === 4 ? 'twilight'
+      : 'dawn';
+    if (next === activeSkyPreset) return;
+    activeSkyPreset = next;
+    hdri.setPreset(next);
+    post.setPreset(next);
+  }
   function setMood(n, now = false) {
-    const m = MOODS[Math.max(1, Math.min(5, n)) - 1];
+    chapterMood = Math.max(1, Math.min(5, n));
+    const m = MOODS[chapterMood - 1];
     for (const k in want) if (want[k].isColor) want[k].set(m[k]);
     for (const k of ['power', 'stars', 'aurora']) want[k] = m[k];
     if (now) for (const k in want) { if (want[k].isColor) cur[k].copy(want[k]); else cur[k] = want[k]; }
+    syncSkyPreset();
   }
   setMood(1, true);
 
   const gaps = new Map();                 // segment number -> { build: null | time, fall: null | time }
   let time = 0, previousS = 0, bank = 0, shake = 0, fov = 60, feverGlow = 0, moteDrift = 0, lastSeg = null, dirty = true, inset = { top: 0, bottom: 0 }, W = 1, H = 1, ratio = 1, orbit = 0, gateAt = 0;
-  let weatherMode = 'clear', rainMix = 0, lightning = 0, lightningTimer = 4.5, justLanded = false;
+  let rainMix = 0, lightning = 0, lightningTimer = 4.5, justLanded = false, blurLevel = 0;
+  const postBlurDir = [0, 0];
+  const postOpts = { motionBlur: 0, blurDir: postBlurDir, bloomStrength: 0.24 };
   let cameraView = 'chase', camReady = false, camBack = 7.6, camHigh = 4.2, camAhead = 8, camLookY = 0.9, camLatMix = 0.55, camFovOff = 0;
   const m4 = new T.Matrix4(), q4 = new T.Quaternion(), v3 = new T.Vector3(), one = new T.Vector3(1, 1, 1), up = new T.Vector3(0, 1, 0), e3 = new T.Euler(), cloudScale = new T.Vector3();
   const turn = new T.Quaternion(), origin = new T.Vector3(), velocity = new T.Vector3(), sparkColor = new T.Color();
@@ -960,7 +1016,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     m4.makeScale(0, 0, 0); slabs.setMatrixAt(0, m4); coinMesh.setMatrixAt(0, m4);
     slabs.count = Math.max(1, had[0]); coinMesh.count = Math.max(1, had[1]);
     slabs.instanceMatrix.needsUpdate = coinMesh.instanceMatrix.needsUpdate = true;
-    renderer.render(scene, camera);
+    post.render(0);
     [slabs.count, coinMesh.count] = had; scene.remove(b.g); scene.remove(a.g);
   }
 
@@ -1044,7 +1100,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     knockArch(a) { a.hit = true; a.t = 0; },
     jump() { justLanded = false; },
     land() { justLanded = true; },
-    setWeather(mode) { weatherMode = mode === 'rain' ? 'rain' : 'clear'; },
+    setWeather(mode) { weatherMode = mode === 'rain' ? 'rain' : 'clear'; syncSkyPreset(); },
     get weather() { return weatherMode; },
     setCameraView(mode) { cameraView = mode === 'close' || mode === 'high' ? mode : 'chase'; },
     get cameraView() { return cameraView; },
@@ -1061,9 +1117,10 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       W = w; H = h; ratio = dpr;
       renderer.setPixelRatio(dpr); renderer.setSize(w, h, false);
       camera.aspect = w / h;
+      post.resize(w, h, dpr);
     },
     lowerQuality() {
-      if (ratio > 1) { ratio = Math.max(1, ratio - 0.35); renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); return true; }
+      if (ratio > 1) { ratio = Math.max(1, ratio - 0.35); renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); post.resize(W, H, ratio); return true; }
       if (renderer.shadowMap.enabled) { renderer.shadowMap.enabled = false; sun.castShadow = false; scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); return true; }
       return false;
     },
@@ -1311,12 +1368,41 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       // through lane changes and vaults so the arch shadows stay on the stone.
       const a = s / R, target = position(sun.target.position, s + 3, lat * 0.5, (s + 3) * SLOPE);
       sun.position.set(target.x + Math.cos(a) * 9 + Math.sin(a) * 13, target.y + 19, target.z - Math.sin(a) * 9 + Math.cos(a) * 13);
+      const shock = cast >= 0.185 && cast < 0.75 ? Math.exp(-(cast - 0.185) * 7.2) * 0.8 : (cast >= 0 && cast < 0.185 ? (cast / 0.185) * 0.24 : 0);
+      if (reducedMotion || view.title) {
+        blurLevel = 0;
+        postOpts.motionBlur = 0;
+        postBlurDir[0] = 0;
+        postBlurDir[1] = 0;
+      } else {
+        const sprintBlur = (view.sprint ? 0.44 : 0) + feverGlow * 0.34 + Math.max(0, (view.speed || 0) - 16) * 0.04;
+        const h = view.h || 0, vy = view.vy || 0;
+        const vaultBlur = h > 0.35 ? Math.min(1, (h - 0.35) / 1.9) * (0.3 + Math.min(1, Math.abs(vy) / 13) * 0.48) : 0;
+        const gateApproach = gates.group.visible && gateAt - s > 1.5 && gateAt - s < 24 ? 0.65 : 1;
+        const sprintCapped = Math.min(0.56, sprintBlur) * gateApproach;
+        const targetBlur = Math.min(0.84, Math.max(sprintCapped, vaultBlur, shock));
+        blurLevel += (targetBlur - blurLevel) * Math.min(1, dt * 14);
+        let bx = -(view.pull || 0) * (0.42 + sprintCapped * 0.75);
+        let by = sprintCapped * 0.55;
+        if (vaultBlur > 0.001) by += (vy >= 0 ? 1 : -0.85) * vaultBlur * 1.6;
+        if (shock > 0.001) {
+          bx += Math.cos(time * 36) * shock * 0.6;
+          by += (0.8 + Math.sin(time * 29) * 0.3) * shock;
+        }
+        const bLen = Math.hypot(bx, by);
+        if (bLen > 1e-4) { postBlurDir[0] = bx / bLen; postBlurDir[1] = by / bLen; }
+        else { postBlurDir[0] = 0; postBlurDir[1] = 1; }
+        postOpts.motionBlur = blurLevel;
+      }
+      postOpts.bloomStrength = 0.24 + feverGlow * 0.1 + shock * 0.22 + gleam * 0.14;
       if (!warm) prepare(s);
-      renderer.render(scene, camera);
+      post.render(dt, postOpts);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      post.dispose();
+      hdri.dispose();
       fireflies.dispose();
       for (const mesh of attachments) {
         mesh.removeFromParent(); mesh.geometry.dispose(); mesh.material.dispose();

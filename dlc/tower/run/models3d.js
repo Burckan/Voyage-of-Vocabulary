@@ -1,6 +1,9 @@
 // 29.12.2026: the Observatory and the climb share one wardrobe and the same articulated models.
 // The caller supplies the small local Three bundle. Reading the wardrobe needs neither a DOM nor WebGL.
-import { bakeVertexAO, createBloomHalo, createGothicTextures, createWindBannerShader } from './visuals3d.js';
+import {
+  bakeVertexAO, createBloomHalo, createGothicTextures, createPbrMaterial,
+  createSubsurfaceMaterial, createWindBannerShader,
+} from './visuals3d.js';
 
 export const SCHOLAR_OUTFITS = [
   { id: 'apprentice', name: 'Apprentice Cloak', band: 'Band 6.0', desc: 'Classic cobalt academy cloak and brass-clasped folio satchel.', unlock: { chapters: 0, stars: 0 }, cloakColor: '#2957a8', trimColor: '#ffd166', hatColor: '#182454', scarfColor: '#ffd166' },
@@ -42,14 +45,19 @@ export function saveScholarSpec(spec) {
 const PI = Math.PI, TAU = 2 * PI, GOLD = '#efb451', PALE = '#ffe498', INK = '#151631';
 const clamp = x => Math.max(0, Math.min(1, x));
 
-// 31.12.2026: wardrobe swaps share the painted canvases. Only geometry, instance
-// buffers and materials belong to a model. A missing canvas still allows a later retry.
+// 31.12.2026: wardrobe swaps share the painted canvases and lazy PBR maps. Only geometry,
+// instance buffers and materials belong to a model. A missing canvas still allows a later retry.
 const textureCache = new WeakMap();
 function modelTextures(T) {
   let maps = textureCache.get(T);
-  if (!maps) {
-    maps = createGothicTextures(T);
-    if (maps.bloomHalo) textureCache.set(T, maps);
+  if (!maps || (!maps.bloomHalo && typeof document !== 'undefined')) {
+    const next = createGothicTextures(T);
+    if (next.bloomHalo || !maps) {
+      maps = next;
+      textureCache.set(T, maps);
+    } else {
+      next.dispose();
+    }
   }
   return maps;
 }
@@ -60,18 +68,54 @@ const albedoGain = {
   parchment: [1.48, 1.83, 2.86], goldTrim: [1.94, 2.95, 6.2],
   ashlar: [1.66, 1.76, 1.86], obsidian: [1.34, 1.32, 1.21],
 };
+const PBR_SURFACE_OPTS = {
+  parchment: { vertexColors: true },
+  goldTrim: { vertexColors: true, metalness: 0.84, roughness: 0.26, envMapIntensity: 1.3 },
+  ashlar: { vertexColors: true },
+  obsidian: { vertexColors: true },
+};
+const SSS_NORMAL_SCALE = { ashlar: 1.05, obsidian: 0.65, goldTrim: 0.95, parchment: 0.55 };
+
+function tintedColor(T, hex, maps, kind) {
+  const c = new T.Color(hex);
+  if (maps?.[kind] && albedoGain[kind]) {
+    const [r, g, b] = albedoGain[kind];
+    c.setRGB(c.r * r, c.g * g, c.b * b);
+  }
+  return c;
+}
 
 // Bake fixed pieces into one indexed draw per joint and surface, retaining their local UVs.
 function workshop(T, detailed = false) {
-  const batches = new Map(), resources = new Set(), palette = new Map();
+  const batches = new Map(), resources = new Set(), palette = new Map(), surfaceKind = new WeakMap();
   const maps = detailed ? modelTextures(T) : null;
   let enamel;
   const tint = new T.Color();
   function surface(name, ...colors) {
-    if (!maps[name]) return;
-    const mat = new T.MeshLambertMaterial({ map: maps[name], vertexColors: true });
-    mat.color.setRGB(...albedoGain[name]);
+    if (!maps) return null;
+    const mat = createPbrMaterial(T, maps, name, PBR_SURFACE_OPTS[name] || { vertexColors: true });
+    if (mat.map && albedoGain[name]) mat.color.setRGB(...albedoGain[name]);
+    surfaceKind.set(mat, name);
+    resources.add(mat);
     for (const color of colors) palette.set(color, mat);
+    return mat;
+  }
+  function sss(kind, opts) {
+    const extra = kind && maps ? {
+      map: maps[kind] || null,
+      normalMap: maps[`${kind}Normal`] || null,
+      roughnessMap: maps[`${kind}Rough`] || null,
+    } : {};
+    const mat = createSubsurfaceMaterial(T, { ...extra, ...opts });
+    if (kind) {
+      surfaceKind.set(mat, kind);
+      if (mat.normalMap && SSS_NORMAL_SCALE[kind]) {
+        const s = SSS_NORMAL_SCALE[kind];
+        mat.normalScale.set(s, s);
+      }
+    }
+    resources.add(mat);
+    return mat;
   }
   function mount(parent, mesh) {
     parent.add(mesh);
@@ -91,7 +135,9 @@ function workshop(T, detailed = false) {
     return pivot;
   }
   function part(parent, geo, paint, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
-    const mat = paint.isMaterial ? paint : palette.get(paint) || (enamel ??= new T.MeshLambertMaterial({ vertexColors: true }));
+    const mat = paint.isMaterial ? paint : palette.get(paint) || (enamel ??= new T.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.68, metalness: 0.04, envMapIntensity: 0.65,
+    }));
     if (!batches.has(parent)) batches.set(parent, new Map());
     const byMaterial = batches.get(parent);
     if (!byMaterial.has(mat)) byMaterial.set(mat, { pos: [], norm: [], col: [], uv: [], idx: [] });
@@ -101,15 +147,17 @@ function workshop(T, detailed = false) {
     if (ry) geo.rotateY(ry);
     const p = geo.attributes.position, n = geo.attributes.normal, base = pos.length / 3;
     if (!paint.isMaterial) tint.set(paint);
+    const hasMaps = !!(mat.map || mat.normalMap || mat.roughnessMap);
+    const kind = surfaceKind.get(mat);
     let uScale = 1, vScale = 1, u0 = 0, v0 = 0;
-    if (mat.map) {
+    if (hasMaps) {
       const { radiusTop, radius, tube, width, height } = geo.parameters;
-      if (mat.map === maps.ashlar && width) {
+      if (kind === 'ashlar' && width) {
         // Cut small voussoirs from a course instead of shrinking four courses onto each block.
         uScale = width / 1.3; vScale = height;
         u0 = 0.17 + x + z; v0 = 0.31 + y - height / 2;
       } else if (radiusTop || tube) {
-        const span = mat.map === maps.goldTrim ? 0.48 : 1.3;
+        const span = kind === 'goldTrim' ? 0.48 : 1.3;
         uScale = Math.max(1, Math.round(TAU * (radiusTop || radius) / span));
       }
     }
@@ -117,7 +165,7 @@ function workshop(T, detailed = false) {
       pos.push(p.getX(i) + x, p.getY(i) + y, p.getZ(i) + z);
       norm.push(n.getX(i), n.getY(i), n.getZ(i));
       if (!paint.isMaterial) col.push(tint.r, tint.g, tint.b);
-      if (mat.map) uv.push(u0 + geo.attributes.uv.getX(i) * uScale, v0 + geo.attributes.uv.getY(i) * vScale);
+      if (hasMaps && geo.attributes.uv) uv.push(u0 + geo.attributes.uv.getX(i) * uScale, v0 + geo.attributes.uv.getY(i) * vScale);
     }
     if (geo.index) for (let i = 0; i < geo.index.count; i++) idx.push(base + geo.index.getX(i));
     else for (let i = 0; i < p.count; i++) idx.push(base + i);
@@ -138,7 +186,7 @@ function workshop(T, detailed = false) {
       geo.setIndex(idx);
       if (detailed && mat.vertexColors) bakeVertexAO(geo, { min: mat === enamel ? 0.72 : 0.57, radialWeight: 0.33 });
       const mesh = mount(parent, new T.Mesh(geo, mat));
-      mesh.castShadow = mesh.receiveShadow = detailed && mat.isMeshLambertMaterial === true;
+      mesh.castShadow = mesh.receiveShadow = detailed && mat.isMeshStandardMaterial === true && !mat.transparent;
     }
     batches.clear();
     return () => {
@@ -148,14 +196,25 @@ function workshop(T, detailed = false) {
       resources.clear();
     };
   }
-  return { joint, part, box, drum, oval, gem, ring, finish, maps, surface, mount, glow };
+  return { joint, part, box, drum, oval, gem, ring, finish, maps, surface, sss, mount, glow };
 }
 
 // A staff's origin is its light source so the cast always starts at the moving crest.
 function equipStaff(T, kit, grip, relic) {
   const { joint, box, drum, gem, ring, part } = kit;
   const staffGroup = joint(grip, 0, 1.03, 0);
-  const staffGemMat = new T.MeshLambertMaterial({ color: relic.gemColor, emissive: relic.gemColor, emissiveIntensity: 0.72, flatShading: true });
+  const staffGemMat = kit.sss(null, {
+    color: relic.gemColor,
+    sssColor: relic.gemColor,
+    roughness: 0.16,
+    metalness: 0.08,
+    thickness: 0.92,
+    power: 2.2,
+    envMapIntensity: 1.4,
+  });
+  staffGemMat.emissive.set(relic.gemColor);
+  staffGemMat.emissiveIntensity = 0.72;
+  staffGemMat.flatShading = true;
   drum(staffGroup, '#633725', 0.046, 0.032, 1.73, 9, 0, -1.05);
   for (const y of [-1.89, -1.12, -0.93, -0.32, -0.23]) drum(staffGroup, GOLD, 0.058, 0.052, 0.057, 9, 0, y);
   drum(staffGroup, PALE, 0.12, 0.055, 0.12, 8, 0, -0.21);
@@ -209,6 +268,43 @@ export function buildScholarHero(T, spec = DEFAULT_SCHOLAR) {
   (outfit.id === 'astronomer' ? woven : metal).push(trim);
   kit.surface('parchment', ...woven);
   kit.surface('goldTrim', ...metal);
+  // Flowing cloak tails, cape hem trim and silk scarf use backlit subsurface scattering.
+  const capeMat = kit.sss('parchment', {
+    color: tintedColor(T, cloth, kit.maps, 'parchment'),
+    sssColor: new T.Color(cloth).lerp(new T.Color(silk), 0.38),
+    roughness: 1.0,
+    metalness: 0.02,
+    thickness: 0.48,
+    power: 2.8,
+    side: T.DoubleSide,
+    vertexColors: true,
+    envMapIntensity: 0.58,
+  });
+  const trimKind = outfit.id === 'astronomer' ? 'parchment' : 'goldTrim';
+  const capeTrimMat = kit.sss(trimKind, {
+    color: tintedColor(T, trim, kit.maps, trimKind),
+    sssColor: trim,
+    roughness: outfit.id === 'astronomer' ? 0.85 : 0.34,
+    metalness: outfit.id === 'astronomer' ? 0.14 : 0.62,
+    thickness: 0.56,
+    power: 2.6,
+    side: T.DoubleSide,
+    vertexColors: true,
+    envMapIntensity: outfit.id === 'astronomer' ? 0.85 : 1.15,
+  });
+  const scarfMat = kit.sss('parchment', {
+    color: tintedColor(T, silk, kit.maps, 'parchment'),
+    sssColor: silk,
+    roughness: 0.82,
+    metalness: 0.04,
+    thickness: 0.72,
+    power: 2.6,
+    side: T.DoubleSide,
+    vertexColors: true,
+    envMapIntensity: 0.65,
+  });
+  scarfMat.emissive.set(silk);
+  scarfMat.emissiveIntensity = 0.24;
   // Local -Z is forward. The split mantle flares around the knees on a stride.
   oval(body, velvet, 0.32, 0.2, 0.265);
   part(chest, new T.CylinderGeometry(0.32, 0.355, 0.71, 12).scale(1, 1, 0.78), cloth, 0, 0.335);
@@ -217,8 +313,8 @@ export function buildScholarHero(T, spec = DEFAULT_SCHOLAR) {
   const limbs = [];
   for (const side of [-1, 1]) {
     const tail = side < 0 ? coatL : coatR;
-    part(tail, new T.CylinderGeometry(0.167, 0.225, 0.68, 7).scale(1, 1, 0.55), cloth, 0, -0.34);
-    part(tail, new T.CylinderGeometry(0.225, 0.23, 0.045, 7).scale(1, 1, 0.55), trim, 0, -0.666);
+    part(tail, new T.CylinderGeometry(0.167, 0.225, 0.68, 7).scale(1, 1, 0.55), capeMat, 0, -0.34);
+    part(tail, new T.CylinderGeometry(0.225, 0.23, 0.045, 7).scale(1, 1, 0.55), capeTrimMat, 0, -0.666);
     box(tail, velvet, 0.055, 0.61, 0.038, 0.093 * side, -0.31, 0.08, 0, 0, side * 0.08);
     box(chest, velvet, 0.142, 0.6, 0.055, side * 0.137, 0.4, -0.242, 0, 0, -side * 0.31);
     box(chest, trim, 0.026, 0.6, 0.04, side * 0.077, 0.4, -0.277, 0, 0, -side * 0.31);
@@ -243,7 +339,7 @@ export function buildScholarHero(T, spec = DEFAULT_SCHOLAR) {
   part(chest, new T.CylinderGeometry(0.363, 0.37, 0.09, 12).scale(1, 1, 0.81), leather, 0, 0.054);
   box(chest, GOLD, 0.129, 0.091, 0.04, 0, 0.054, -0.298);
   ring(chest, GOLD, 0.263, 0.046, 0, 0.766, 0, PI / 2);
-  ring(chest, silk, 0.236, 0.077, 0, 0.835, 0, PI / 2);
+  ring(chest, scarfMat, 0.236, 0.077, 0, 0.835, 0, PI / 2);
   gem(chest, PALE, 0.072, 0.096, 0.058, 0, 0.731, -0.292);
   const head = joint(chest, 0, 0.856);
   oval(head, skin, 0.29, 0.302, 0.273, 0, 0.259);
@@ -285,11 +381,10 @@ export function buildScholarHero(T, spec = DEFAULT_SCHOLAR) {
   gem(satchel, trim, 0.05, 0.057, 0.04, 0, 0.045, 0.195);
 
   const scarf = joint(chest, -0.267, 0.856, 0.218), folds = [];
-  const scarfMat = new T.MeshLambertMaterial({ color: silk, emissive: silk, map: kit.maps.parchment, vertexColors: true });
   for (let i = 0; i < 8; i++) {
     const fold = i ? joint(folds[i - 1], 0, 0, 0.195) : scarf;
     box(fold, scarfMat, 0.234 - i * 0.009, 0.033, 0.212, 0, 0, 0.097);
-    if (i > 5) box(fold, PALE, 0.236 - i * 0.009, 0.038, 0.034, 0, 0, 0.14);
+    if (i > 5) box(fold, capeTrimMat, 0.236 - i * 0.009, 0.038, 0.034, 0, 0, 0.14);
     folds.push(fold);
   }
   const grip = joint(right.elbow, 0.067, -0.322, 0);
@@ -367,7 +462,9 @@ export function buildScholarHero(T, spec = DEFAULT_SCHOLAR) {
         (i ? 0 : -0.65 + run * 0.27 - roll * 0.41) + wave * 0.061, wave * 0.09);
     }
     scarfMat.emissiveIntensity = 0.24 + fever * 1.05;
+    scarfMat.userData.sssUniforms.uSssThickness.value = 0.72 + fever * 0.48;
     staffGemMat.emissiveIntensity = 0.76 + Math.sin(clock * 3.8) * 0.16 + fever * 0.52;
+    staffGemMat.userData.sssUniforms.uSssThickness.value = 0.92 + Math.sin(clock * 3.8) * 0.12 + fever * 0.45;
     light.material.uniforms.uOpacity.value = 0.27 + staffGemMat.emissiveIntensity * 0.41;
   }
   pose(0);
@@ -379,7 +476,18 @@ export function buildScholarHero(T, spec = DEFAULT_SCHOLAR) {
 // transform. Absolute time keeps the Observatory's still frame deterministic.
 function orbitShards(T, kit, parent, { count, color, radius, y, size, speed }) {
   const geo = new T.SphereGeometry(1, 4, 2);
-  const mat = new T.MeshLambertMaterial({ color: PALE, emissive: color, emissiveIntensity: 0.66, flatShading: true });
+  const mat = kit.sss(null, {
+    color: PALE,
+    sssColor: color,
+    roughness: 0.18,
+    metalness: 0.08,
+    thickness: 0.85,
+    power: 2.2,
+    envMapIntensity: 1.35,
+  });
+  mat.emissive.set(color);
+  mat.emissiveIntensity = 0.66;
+  mat.flatShading = true;
   const shards = kit.mount(parent, new T.InstancedMesh(geo, mat, count));
   shards.instanceMatrix.setUsage(T.DynamicDrawUsage);
   shards.frustumCulled = false; // The Sentinel's shatter expands past the initial bounds.
@@ -405,8 +513,19 @@ export function buildCohesionSentinel(T) {
   const armor = maps.obsidian ? '#d2bdef' : INK, inset = maps.obsidian ? '#fff5ff' : '#66608c';
   kit.surface('obsidian', armor, inset);
   kit.surface('goldTrim', GOLD, PALE);
-  const coreMat = new T.MeshLambertMaterial({ color: maps.obsidian ? '#ebc9ff' : '#392452', map: maps.obsidian,
-    vertexColors: true, emissive: '#ff9c2c', flatShading: true });
+  const coreMat = kit.sss('obsidian', {
+    color: maps.obsidian ? '#ebc9ff' : '#392452',
+    sssColor: '#ff9c2c',
+    roughness: 0.9,
+    metalness: 0.14,
+    thickness: 0.88,
+    power: 2.3,
+    vertexColors: true,
+    envMapIntensity: 1.35,
+  });
+  coreMat.emissive.set('#ff9c2c');
+  coreMat.emissiveIntensity = 0.39;
+  coreMat.flatShading = true;
   const amber = new T.MeshBasicMaterial({ color: '#ffce61' });
   gem(heart, coreMat, 0.89, 1.15, 0.86);
   // Black crystal armour leaves a bright diamond pupil visible from the stairs.
@@ -449,6 +568,7 @@ export function buildCohesionSentinel(T) {
     heart.rotation.y = Math.sin(t * 1.64) * 0.27;
     heart.scale.setScalar(1 - pulse * 0.84);
     coreMat.emissiveIntensity = 0.39 + Math.sin(t * 3) * 0.14 + fury * 0.25 + pulse * 2.1;
+    coreMat.userData.sssUniforms.uSssThickness.value = 0.88 + Math.sin(t * 3) * 0.1 + fury * 0.45 + pulse * 1.1;
     pupil.material.uniforms.uOpacity.value = 0.49 + 0.36 * coreMat.emissiveIntensity;
     orbit(t, pulse);
     for (let i = 0; i < 2; i++) {
@@ -491,7 +611,7 @@ export function buildUpdraftPad(T) {
       band.children[0].material.opacity = 0.86 * (1 - k);
     }
   }
-  const dispose = finish();
+  const dispose = finish(group);
   update(0);
   return { group, rings, update, dispose };
 }
@@ -521,7 +641,18 @@ export function buildSpireDiorama(T, progress = {}) {
   const pole = new T.Object3D();
   const stars = Math.max(0, Math.min(12, Number(progress.stars) || 0));
   const lit = new T.MeshBasicMaterial({ color: '#ffcf6d' }), blue = new T.MeshBasicMaterial({ color: '#8be3ff' });
-  const beaconMat = new T.MeshLambertMaterial({ color: PALE, emissive: progress.summited ? '#ffcf52' : '#ff9346', flatShading: true });
+  const beaconGlow = progress.summited ? '#ffcf52' : '#ff9346';
+  const beaconMat = kit.sss(null, {
+    color: PALE,
+    sssColor: beaconGlow,
+    roughness: 0.16,
+    metalness: 0.08,
+    thickness: 0.9,
+    power: 2.2,
+    envMapIntensity: 1.4,
+  });
+  beaconMat.emissive.set(beaconGlow);
+  beaconMat.flatShading = true;
   const stone = '#7d8ab2', edge = '#c2cce8', shade = '#424769', roof = '#263665';
   const plinth = kit.maps.obsidian ? '#dbe0ff' : shade;
   kit.surface('ashlar', stone, edge, shade, roof, '#535d85', '#293658');
@@ -640,6 +771,7 @@ export function buildSpireDiorama(T, progress = {}) {
   }
   function update(t) {
     beaconMat.emissiveIntensity = (progress.summited ? 1.25 : 0.48) + 0.016 * stars + Math.sin(t * 2.64) * 0.194;
+    beaconMat.userData.sssUniforms.uSssThickness.value = (progress.summited ? 1.15 : 0.78) + 0.015 * stars + Math.sin(t * 2.64) * 0.12;
     beacon.material.uniforms.uOpacity.value = 0.31 + beaconMat.emissiveIntensity * 0.37;
     if (flags) flags.material.uniforms.uTime.value = t;
     orbit(t);

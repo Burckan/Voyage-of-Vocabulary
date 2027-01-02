@@ -2,9 +2,12 @@
 // owns GPU resources, and each rigid assembly shares one vertex-coloured mesh.
 // 31.12.2026 — Film light: real and contact shadows, carved stone, marble and brass, reflecting water, moonbeams, halos, kelp
 // and a sprung camera, all from visuals3d.js. The palette of an act lives in `now`; materials hold those very colours.
+// 02.01.2027 — Full realism pass: procedural HDRI IBL (PMREM), PBR normal/roughness surfaces, backlit subsurface scattering
+// on cloth/lantern glass/monster fins, real-time planar tidewater reflections, and WebGL post-processing with combat motion blur.
 import * as T from './three.js';
 import {
   applyFilmicRenderer, bakeVertexAO, createBloomHalo, createContactShadow, createDampedCameraRig, createFireflyField,
+  createHdriSky, createPbrMaterial, createPlanarReflection, createPostPipeline, createSubsurfaceMaterial,
   createSurfaceTextures, createVolumetricShaft, createWaterShader, createWindFoliageShader,
 } from './visuals3d.js';
 
@@ -14,11 +17,11 @@ const NAVY = 0x192d4a, INK = 0x0e1225, OAK = 0x814127, RED = 0xcd2941, CYAN = 0x
 const SLATE = 0x334257, EDGE = 0x526278, BASE = 0x19263d, COURSE = 0x3f5066, FLOOR = 0x2c4a70, BORDER = 0x3c5270, LEATHER = 0x7a3d25;
 const HERO = -2.24, FOE = 2.12, FRONT = 1.04, BACK = -0.35, TIDE = -0.42, WET = -0.33; // WET clears the highest crest
 const ACTS = [
-  { fog: 0x0b3643, deep: 0x052438, tide: 0x13baab, sky: 0x58d8cf, rune: 0x67ffe2, rim: 0x41ffdc, beam: 0x86fff0, moth: 0x59eaff },
-  { fog: 0x32365d, deep: 0x111734, tide: 0x5364de, sky: 0x8d9af2, rune: 0x91dfff, rim: 0x969aff, beam: 0xaab6ff, moth: 0x9fd0ff },
-  { fog: 0x511b34, deep: 0x220e29, tide: 0xe03a42, sky: 0xd0507f, rune: 0xffcf62, rim: 0xff563c, beam: 0xff86b4, moth: 0xff7d9c },
+  { fog: 0x0b3643, deep: 0x052438, tide: 0x13baab, sky: 0x58d8cf, rune: 0x67ffe2, rim: 0x41ffdc, beam: 0x86fff0, moth: 0x59eaff, refl: 0x3a7ea8 },
+  { fog: 0x32365d, deep: 0x111734, tide: 0x5364de, sky: 0x8d9af2, rune: 0x91dfff, rim: 0x969aff, beam: 0xaab6ff, moth: 0x9fd0ff, refl: 0x4652ad },
+  { fog: 0x511b34, deep: 0x220e29, tide: 0xe03a42, sky: 0xd0507f, rune: 0xffcf62, rim: 0xff563c, beam: 0xff86b4, moth: 0xff7d9c, refl: 0x8e3358 },
 ];
-const STORM = { fog: 0x411e62, deep: 0x190e37, tide: 0x9242ce, sky: 0xa468ee, rune: 0xffda75, rim: 0xc769ff, beam: 0xcf95ff, moth: 0xd58aff };
+const STORM = { fog: 0x411e62, deep: 0x190e37, tide: 0x9242ce, sky: 0xa468ee, rune: 0xffda75, rim: 0xc769ff, beam: 0xcf95ff, moth: 0xd58aff, refl: 0x7c3ec4 };
 const BOSSES = ['reef_kraken', 'mist_admiral', 'leviathan_lord'];
 
 function place(parent, object, x = 0, y = 0, z = 0) {
@@ -46,48 +49,84 @@ function release(root) {
 
 // What a colour is made of. A map must add grain and leave the painted colour alone, so each one is divided by its own average
 // (linear RGB of visuals3d.js, measured 31.12.2026). `tile` is maps per unit; `cell` finds the middle of one block, plank or sheet,
-// so that a small part shows clean material and only a large one shows the joints.
+// so that a small part shows clean material and only a large one shows the joints. Every surface uses calibrated PBR normal & roughness maps.
 const GRAIN = {
-  plain: { gloss: 0.35, edge: 0.3 },
-  stone: { map: 'stone', gain: [2.18, 2.35, 2.84], tile: 0.31, bump: 2.2, gloss: 0.25, edge: 0.16, cell: i => [i%4*0.25+0.25, 0.875-0.25*(i%4)] },
-  marble: { map: 'marble', gain: [21, 14, 10], tile: 0.21, bump: 0, gloss: 1.1, edge: 0.05, cell: () => [0.5, 0.5] },
-  brass: { map: 'brass', gain: [1.5, 2.1, 4.2], tile: 0.9, bump: 0.5, gloss: 1.9, edge: 0.2, cell: () => [0.5, 0.5] },
-  wood: { map: 'wood', gain: [2.56, 5.5, 14.7], tile: 0.56, bump: 1.4, gloss: 0.3, edge: 0.2, cell: i => [i*0.37%1, i%4*0.25+0.125] },
+  plain:  { pbr: 'sail', map: null, normalMap: null, roughnessMap: null, roughness: 0.68, metalness: 0.08, envMapIntensity: 0.88, edge: 0.24 },
+  stone:  { pbr: 'stone', map: 'stone', gain: [2.18, 2.35, 2.84], tile: 0.31, normalScale: 0.95, roughness: 0.96, metalness: 0.05, envMapIntensity: 0.85, edge: 0.14, cell: i => [i%4*0.25+0.25, 0.875-0.25*(i%4)] },
+  marble: { pbr: 'marble', map: 'marble', gain: [21, 14, 10], tile: 0.21, normalScale: 0.55, roughness: 0.85, metalness: 0.14, envMapIntensity: 1.25, edge: 0.06, cell: () => [0.5, 0.5] },
+  brass:  { pbr: 'brass', map: 'brass', gain: [1.5, 2.1, 4.2], tile: 0.9, normalScale: 0.65, roughness: 0.92, metalness: 0.84, envMapIntensity: 1.45, edge: 0.18, cell: () => [0.5, 0.5] },
+  steel:  { pbr: 'brass', map: null, tile: 1.05, normalScale: 0.45, roughness: 0.72, metalness: 0.88, envMapIntensity: 1.55, edge: 0.22, cell: () => [0.5, 0.5] },
+  armor:  { pbr: 'brass', map: null, tile: 0.65, normalScale: 0.6, roughness: 0.82, metalness: 0.64, envMapIntensity: 1.32, edge: 0.22, cell: () => [0.5, 0.5] },
+  wood:   { pbr: 'wood', map: 'wood', gain: [2.56, 5.5, 14.7], tile: 0.56, normalScale: 0.85, roughness: 0.96, metalness: 0.05, envMapIntensity: 0.82, edge: 0.16, cell: i => [i*0.37%1, i%4*0.25+0.125] },
+  cloth:  { tile: 0.72, cell: () => [0.5, 0.5] },
+  coral:  {},
 };
 const KINDS = new Map(Object.entries({
-  stone: [SLATE, EDGE, BASE, COURSE, 0x26364f, 0x55657f, 0x3d4a63, 0x457a7c, 0x304772], marble: [FLOOR, BORDER],
-  brass: [GOLD, LIGHT, BRONZE, 0xffde91, 0xe9b64c], wood: [OAK, 0x5f2b1c, 0xa85a35],
+  stone: [SLATE, EDGE, BASE, COURSE, 0x26364f, 0x55657f, 0x3d4a63, 0x457a7c], marble: [FLOOR, BORDER],
+  brass: [GOLD, LIGHT, BRONZE, 0xffde91, 0xe9b64c], steel: [0xb1d6ed, 0xb9c6ee], armor: [0x4c1030, 0x304772],
+  wood: [OAK, 0x5f2b1c, 0xa85a35], coral: [0xff7a5e],
 }).flatMap(([kind, colors]) => colors.map(c => [c, kind])));
 
-// Lambert has no highlight. This adds two: a thin rim in the colour of the act, which lifts a dark figure off a dark hall, and
-// a gleam on metal and wet stone. The gleam is a share of the direct light, so it goes out where a shadow falls.
-function lacquer(mat, rim, { gloss, edge }) {
+// Backlit subsurface scattering presets: torchlight & vault rim shine warmly through scarf cloth, lantern glass, fins and sails.
+const SSS_PRESETS = {
+  scarf:  { sssColor: 0xff5436, thickness: 0.85, power: 2.4, roughness: 0.84, metalness: 0.02, envMapIntensity: 0.75, cloth: true, lightDir: [0.05, 0.36, -0.93] },
+  glass:  { sssColor: 0xffbe4a, thickness: 1.05, power: 2.0, roughness: 0.22, metalness: 0.06, envMapIntensity: 1.25, cloth: false, transparent: true, opacity: 0.88, emissive: 0xffa82e, emissiveIntensity: 0.72, lightDir: [0, 0.35, -0.94] },
+  wing:   { sssColor: 0xff5a3c, thickness: 0.94, power: 2.3, roughness: 0.72, metalness: 0.04, envMapIntensity: 0.82, cloth: true, transparent: true, opacity: 0.88, lightDir: [0.05, 0.34, -0.94] },
+  fin:    { sssColor: 0xff9a52, thickness: 0.9, power: 2.2, roughness: 0.68, metalness: 0.04, envMapIntensity: 0.85, cloth: false, transparent: true, opacity: 0.9, lightDir: [0.05, 0.36, -0.93] },
+  veil:   { sssColor: 0x5af0e6, thickness: 0.78, power: 2.5, roughness: 0.8, metalness: 0.02, envMapIntensity: 0.82, cloth: true, transparent: true, opacity: 0.9, lightDir: [0.05, 0.36, -0.93] },
+  coral:  { sssColor: 0xff8a58, thickness: 0.76, power: 2.5, roughness: 0.7, metalness: 0.03, envMapIntensity: 0.82, cloth: false, lightDir: [0.05, 0.36, -0.93] },
+  awning: { sssColor: 0xffc978, thickness: 0.78, power: 2.5, roughness: 0.86, metalness: 0.02, envMapIntensity: 0.72, cloth: true, lightDir: [0, -0.45, -0.89] },
+};
+
+// PBR handles direct GGX highlights and HDRI reflections natively; this adds a subtle act-tinted Fresnel rim to lift silhouettes off the dark hall.
+function rimLight(mat, rim, edge) {
+  if (!edge) return mat;
+  mat.customProgramCacheKey = () => 'dungeon-pbr-rim-v1';
   mat.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, { uRim: rim, uGloss: { value: gloss }, uEdge: { value: edge } });
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
-      uniform vec3 uRim; uniform float uGloss, uEdge;`).replace('#include <opaque_fragment>', `{
-        vec3 toEye = normalize(vViewPosition);
-        float rim = 1.0 - saturate(dot(normal, toEye));
-        outgoingLight += uRim * rim*rim*rim * uEdge * (0.55 + 0.45*normal.y);
-        #if NUM_DIR_LIGHTS > 0
-          float gleam = pow(saturate(dot(normal, normalize(directionalLights[0].direction + toEye))), 22.0);
-          outgoingLight += reflectedLight.directDiffuse * gleam * uGloss;
-        #endif
+    shader.uniforms.uRim = rim;
+    shader.uniforms.uEdge = { value: edge };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uRim; uniform float uEdge;')
+      .replace('#include <opaque_fragment>', `{
+        vec3 toEye = vViewPosition / max(length(vViewPosition), 0.0001);
+        float r = 1.0 - clamp(dot(normal, toEye), 0.0, 1.0);
+        outgoingLight += uRim * r * r * r * uEdge * (0.55 + 0.45 * normal.y);
       }
       #include <opaque_fragment>`);
   };
   return mat;
 }
-// The maps and materials of one chamber. Without a canvas every map is null and the painted colours stand alone.
+// The maps and materials of one chamber. Paired normal/roughness DataTextures work everywhere; canvas albedos layer on top when available.
 function createLook(rimColor) {
   const maps = createSurfaceTextures(T), rim = { value: rimColor };
+  function sss(preset = 'scarf') {
+    const p = SSS_PRESETS[preset] || SSS_PRESETS.scarf;
+    const mat = createSubsurfaceMaterial(T, {
+      color: 0xffffff, sssColor: p.sssColor,
+      normalMap: p.cloth ? maps.sailNormal : null, roughnessMap: p.cloth ? maps.sailRough : null,
+      normalScale: p.cloth ? 0.55 : null, roughness: p.cloth ? 1.0 : p.roughness, metalness: p.metalness,
+      thickness: p.thickness, power: p.power, lightDir: p.lightDir,
+      side: T.DoubleSide, vertexColors: true, transparent: !!p.transparent, opacity: p.opacity ?? 1, envMapIntensity: p.envMapIntensity,
+    });
+    mat.flatShading = true;
+    if (p.emissive !== undefined) { mat.emissive.set(p.emissive); mat.emissiveIntensity = p.emissiveIntensity ?? 1; }
+    return mat;
+  }
   return {
     maps,
+    sss,
     skin(kind) {
-      const g = GRAIN[kind], map = g.map ? maps[g.map] : null;
-      const mat = new T.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: T.DoubleSide });
-      if (map) { mat.map = map; mat.color.setRGB(...g.gain); if (g.bump) { mat.bumpMap = map; mat.bumpScale = g.bump; } }
-      return lacquer(mat, rim, g);
+      if (kind === 'coral') return sss('coral');
+      const g = GRAIN[kind] || GRAIN.plain, map = g.map ? maps[g.map] : null;
+      const opts = {
+        vertexColors: true, flatShading: true, side: T.DoubleSide, map,
+        normalScale: g.normalScale, roughness: g.roughness, metalness: g.metalness, envMapIntensity: g.envMapIntensity,
+      };
+      if (g.normalMap === null) opts.normalMap = null;
+      if (g.roughnessMap === null) opts.roughnessMap = null;
+      const mat = createPbrMaterial(T, maps, g.pbr || 'stone', opts);
+      if (map && g.gain) mat.color.setRGB(...g.gain);
+      return rimLight(mat, rim, g.edge);
     },
   };
 }
@@ -130,14 +169,14 @@ function bakeCrevices(geo, cell, depth) {
 // brass fittings at the shipyard. No per-part scene nodes or texture atlas:
 // one geometry, one draw call for each material in it.
 class Carving {
-  constructor() {
-    this.xyz = []; this.rgb = []; this.uv = []; this.index = {}; this.parts = 0;
+  constructor(forceKind = null) {
+    this.xyz = []; this.rgb = []; this.uv = []; this.index = {}; this.parts = 0; this.forceKind = forceKind;
     this.point = new T.Vector3(); this.color = new T.Color();
     this.up = new T.Vector3(0, 1, 0); this.q = new T.Quaternion();
   }
   get empty() { return !this.xyz.length; }
   put(geo, color, x, y, z, sx = 1, sy = sx, sz = sx, rx = 0, ry = 0, rz = 0) {
-    const p = geo.attributes.position, base = this.xyz.length / 3, kind = KINDS.get(color) || 'plain';
+    const p = geo.attributes.position, base = this.xyz.length / 3, kind = this.forceKind || KINDS.get(color) || 'plain';
     const c = this.color.set(color);
     if (rx !== null) this.q.setFromEuler(new T.Euler(rx, ry, rz));
     for (let i = 0; i < p.count; i++) {
@@ -154,7 +193,7 @@ class Carving {
   lay(geo, kind, sx, sy, sz) {
     const g = GRAIN[kind], { uv, position: p, normal: n } = geo.attributes, o = geo.parameters, part = this.parts++;
     const type = geo.type, polished = kind === 'brass' && type === 'IcosahedronGeometry'; // a cut gem has facets, not brush marks
-    if (!g.map || polished) { for (let i = 0; i < p.count; i++) this.uv.push(0.5, 0.5); return; }
+    if (!g.tile || polished) { for (let i = 0; i < p.count; i++) this.uv.push(0.5, 0.5); return; }
     const box = type === 'BoxGeometry', drum = type === 'CylinderGeometry' || type === 'ConeGeometry', along = kind !== 'stone' && kind !== 'marble';
     const r = Math.max(o.radiusTop || 0, o.radiusBottom || 0, o.radius || 0);
     let wide = box ? 0 : TAU*r*Math.max(sx, sz), tall = drum ? o.height*sy : type === 'TorusGeometry' ? TAU*o.tube : PI*r*sy;
@@ -194,7 +233,7 @@ class Carving {
     this.put(new T.CylinderGeometry(tip, r, length, n), c, (a[0]+b[0])/2, (a[1]+b[1])/2, (a[2]+b[2])/2, 1, 1, 1, null);
   }
   face(color, a, b, c, d) {
-    const start = this.xyz.length / 3, tint = this.color.set(color), kind = KINDS.get(color) || 'plain', list = this.index[kind] ||= [], k = 0.4*(GRAIN[kind].tile || 0);
+    const start = this.xyz.length / 3, tint = this.color.set(color), kind = this.forceKind || KINDS.get(color) || 'plain', list = this.index[kind] ||= [], k = 0.4*(GRAIN[kind].tile || 0);
     for (const p of d ? [a, b, c, d] : [a, b, c]) {
       this.xyz.push(...p); this.rgb.push(tint.r, tint.g, tint.b); this.uv.push(0.5+p[0]*k, 0.5+(p[1]+p[2])*k);
     }
@@ -202,24 +241,24 @@ class Carving {
     if (d) list.push(start, start+2, start+3);
   }
   // With a look: lit, shadowed, one material for each kind and baked occlusion. `ao` goes to bakeVertexAO; `ao.cell` sizes the
-  // crevice grid and 0 leaves it out. Without a look the carving is a light of its own.
+  // crevice grid and 0 leaves it out. `ao.sss` builds a backlit subsurface scattering material. Without a look the carving is a light of its own.
   build(parent, look = null, ao = {}) {
+    const { cell = 0.1, depth = 0.62, sss = null, castShadow = true, ...rest } = ao;
     const geo = new T.BufferGeometry(), kinds = Object.keys(this.index), index = [];
     geo.setAttribute('position', new T.Float32BufferAttribute(this.xyz, 3));
     geo.setAttribute('color', new T.Float32BufferAttribute(this.rgb, 3));
     if (look) geo.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2));
     kinds.forEach((kind, i) => {
-      if (look && kinds.length > 1) geo.addGroup(index.length, this.index[kind].length, i);
+      if (look && !sss && kinds.length > 1) geo.addGroup(index.length, this.index[kind].length, i);
       for (const j of this.index[kind]) index.push(j);
     });
     geo.setIndex(index);
     geo.computeVertexNormals();
     if (!look) return mesh(parent, geo, new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide, toneMapped: false }));
-    const { cell = 0.1, depth = 0.62, ...rest } = ao;
     if (cell) bakeCrevices(geo, cell, depth);
     bakeVertexAO(geo, { min: 0.6, radialWeight: 0.3, ...rest });
-    const skins = kinds.map(kind => look.skin(kind)), body = mesh(parent, geo, skins.length > 1 ? skins : skins[0]);
-    body.castShadow = body.receiveShadow = true;
+    const skins = sss ? [look.sss(sss)] : kinds.map(kind => look.skin(kind)), body = mesh(parent, geo, skins.length > 1 ? skins : skins[0]);
+    body.castShadow = castShadow; body.receiveShadow = true;
     return body;
   }
 }
@@ -277,9 +316,10 @@ function flicker(f, t) {
 // The tide: moonlit water that takes its four colours from the act, and a lap of foam where it meets the dais.
 function tidewater(scene, now) {
   const mat = createWaterShader(T, { waveAmp: 0.02, waveFreq: 1.45, opacity: 0.95, reflectionStrength: 0.38, foamStrength: 0.08, sunDir: [0.05, 0.15, -0.98] }); // the moon stands low behind the arches: its path glitters there and the water in front stays calm under the words
+  mat.depthWrite = false; // lets the planar mirror layer seamlessly over the waves without hard crest clipping
   const u = mat.uniforms; u.uDeep.value = now.deep; u.uShallow.value = now.tide; u.uSky.value = now.sky; u.uSun.value = now.moon;
   const water = mesh(scene, new T.PlaneGeometry(64, 64, 56, 56), mat, 0, TIDE, 0);
-  water.rotation.x = -HALF; water.renderOrder = -1; // before every shadow, wash and beam that lies on it
+  water.rotation.x = -HALF; water.renderOrder = -2; // drawn beneath the planar reflection mirror and every shadow, wash and beam
   const lap = new T.ShaderMaterial({
     transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { tide: { value: now.tide }, time: { value: 0 }, power: { value: 1 } },
     vertexShader: `varying vec2 p; void main() { p = position.xy; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
@@ -294,8 +334,9 @@ function tidewater(scene, now) {
         #include <colorspace_fragment>
       }`,
   });
-  mesh(scene, new T.PlaneGeometry(15, 15), lap, 0, WET, 0).rotation.x = -HALF;
-  return { water: u, lap: lap.uniforms };
+  const lapMesh = mesh(scene, new T.PlaneGeometry(15, 15), lap, 0, WET, 0);
+  lapMesh.rotation.x = -HALF;
+  return { water: u, waterMesh: water, lap: lap.uniforms, lapMesh };
 }
 
 // Moonlight falls in through three arches and the broken roof. Every beam ends in a pool on the compass.
@@ -432,8 +473,9 @@ function cutlass(b, hand, side) {
     b.face(IVORY, at(a,0.045), at(a,0.09), at(d,w*1.17), at(d,w*0.58));
   }
 }
-function lantern(b, lit, x, y, z, r) {
-  lit.cyl(0xffe98a, x, y, z, r*0.81, r*0.9, r*1.65, 6);
+function lantern(b, lit, glass, x, y, z, r) {
+  lit.ball(0xfff6c2, x, y, z, r*0.38, r*0.54, r*0.38);
+  glass.cyl(0xffe98a, x, y, z, r*0.81, r*0.9, r*1.65, 6);
   b.cyl(GOLD, x, y+r, z, r*0.38, r*1.16, r*0.53, 6);
   b.cyl(BRONZE, x, y-r, z, r*1.08, r*0.76, r*0.43, 6);
   b.ring(GOLD, x, y+1.49*r, z, r*0.33, r*0.1);
@@ -444,7 +486,7 @@ function lantern(b, lit, x, y, z, r) {
 }
 
 function navigator(root, look) {
-  const b = new Carving(), lit = new Carving(), skin = 0xdd9364, coat = 0x245989;
+  const b = new Carving(), lit = new Carving(), scarf = new Carving('cloth'), glass = new Carving(), skin = 0xdd9364, coat = 0x245989;
   for (const s of SIDES) {
     const x = s*0.235, z = s*0.14;
     b.rod(NAVY, [s*0.14,1.02,0], [x,0.34,z], 0.18, 0.115);
@@ -470,18 +512,20 @@ function navigator(root, look) {
   b.ball(0x462635, 0, 2.12, -0.064, 0.389, 0.416, 0.39);
   b.ball(skin, 0, 2.1, 0.046, 0.341, 0.36, 0.313);
   b.gem(skin, 0, 2.04, 0.361, 0.065, 0.059, 0.067);
-  b.ring(RED, 0, 1.83, 0, 0.316, 0.103, HALF);
-  b.face(RED, [-0.16,1.92,-0.14], [-0.38,1.77,-0.18], [-0.83,1.54,-0.79], [-0.7,1.78,-0.85]);
-  b.face(RED, [-0.43,1.72,-0.24], [-0.44,1.63,-0.27], [-0.94,1.37,-0.48]);
+  scarf.ring(RED, 0, 1.83, 0, 0.316, 0.103, HALF);
+  scarf.face(RED, [-0.16,1.92,-0.14], [-0.38,1.77,-0.18], [-0.83,1.54,-0.79], [-0.7,1.78,-0.85]);
+  scarf.face(RED, [-0.43,1.72,-0.24], [-0.44,1.63,-0.27], [-0.94,1.37,-0.48]);
   b.cyl(IVORY, 0, 2.46, 0, 0.47, 0.39, 0.251, 12);
   b.cyl(NAVY, 0, 2.34, 0, 0.412, 0.39, 0.105, 12);
   b.ball(NAVY, 0, 2.298, 0.232, 0.385, 0.055, 0.311);
   b.ring(GOLD, 0, 2.37, 0, 0.412, 0.019, HALF);
   b.gem(GOLD, 0, 2.45, 0.435, 0.096, 0.136, 0.05);
   b.rod(OAK, [-0.63,0.17,0.26], [-0.63,1.85,0.26], 0.037);
-  lantern(b, lit, -0.63, 1.97, 0.26, 0.155);
+  lantern(b, lit, glass, -0.63, 1.97, 0.26, 0.155);
   lit.build(root);
-  return { skins: skinsOf(b.build(root, look, { height: 1.7 })), lamp: halo(root, look, -0.63, 1.97, 0.26, 0xffb443, 2.1, 0.9) };
+  glass.build(root, look, { cell: 0, min: 0.85, sss: 'glass', castShadow: false });
+  const skins = [...skinsOf(b.build(root, look, { height: 1.7 })), ...skinsOf(scarf.build(root, look, { cell: 0, height: 1.7, sss: 'scarf' }))];
+  return { skins, lamp: halo(root, look, -0.63, 1.97, 0.26, 0xffb443, 2.1, 0.9) };
 }
 
 function buccaneer(b, lit, id) {
@@ -549,30 +593,32 @@ function spellRings(root, radius, y, armor) {
   return rings;
 }
 
-function spectre(b, lit, id) {
+function spectre(b, lit, s, id) {
   const veil = id === 'siren' ? 0x009e99 : id === 'phantom' ? 0x4b62b4 : 0x623590;
+  const drape = new Carving('cloth');
   b.ball(veil, 0, 2.28, -0.023, 0.507, 0.61, 0.451);
   b.ball(INK, 0, 2.24, 0.184, 0.374, 0.429, 0.329);
   b.cyl(veil, 0, 1.52, 0, 0.43, 0.229, 0.8);
   for (let i = 0; i < 14; i++) {
     const a = i*TAU/14, edge = a+TAU/14;
-    const point = (s,r,y) => [Math.sin(s)*r, y, Math.cos(s)*r];
+    const point = (p,r,y) => [Math.sin(p)*r, y, Math.cos(p)*r];
     const hem = point(a+0.47, 0.58+0.13*Math.cos(i), 0.23+(i%3)*0.135);
-    b.face(i%2 ? veil : NAVY, point(a,0.491,1.78), point(edge,0.491,1.78), point(edge+0.19,0.386,0.95), hem);
+    drape.face(i%2 ? veil : NAVY, point(a,0.491,1.78), point(edge,0.491,1.78), point(edge+0.19,0.386,0.95), hem);
     lit.rod(CYAN, point(edge+0.19,0.386,0.95), hem, 0.018, 0.003);
   }
-  for (const s of SIDES) {
-    b.rod(veil, [s*0.34,1.76,0], [s*0.709,1.41,0.03], 0.19, 0.114);
-    b.rod(veil, [s*0.709,1.41,0.03], [s*0.92,1.81,0.36], 0.109, 0.207);
-    lit.gem(CYAN, s*0.963, 1.932, 0.44, 0.125, 0.183, 0.13, -s*0.4);
-    lit.ball(CYAN, s*0.131, 2.29, 0.486, 0.097, 0.035, 0.033, s*0.31);
-    b.rod(GOLD, [s*0.316,2.39,0.33], [0,2.64,0.398], 0.037);
+  for (const side of SIDES) {
+    b.rod(veil, [side*0.34,1.76,0], [side*0.709,1.41,0.03], 0.19, 0.114);
+    b.rod(veil, [side*0.709,1.41,0.03], [side*0.92,1.81,0.36], 0.109, 0.207);
+    lit.gem(CYAN, side*0.963, 1.932, 0.44, 0.125, 0.183, 0.13, -side*0.4);
+    lit.ball(CYAN, side*0.131, 2.29, 0.486, 0.097, 0.035, 0.033, side*0.31);
+    b.rod(GOLD, [side*0.316,2.39,0.33], [0,2.64,0.398], 0.037);
     for (let i = 0; i < (id === 'siren' ? 4 : 2); i++) {
-      b.rod(i%2 ? GOLD : veil, [s*0.346,2.36-i*0.133,0], [s*(0.75+i*0.081),2.96-i*0.37,-0.33], 0.116, 0);
+      (i%2 ? b : drape).rod(i%2 ? GOLD : veil, [side*0.346,2.36-i*0.133,0], [side*(0.75+i*0.081),2.96-i*0.37,-0.33], 0.116, 0);
     }
   }
   b.ring(GOLD, 0, 1.641, 0.48, 0.197, 0.036);
   lit.gem(CYAN, 0, 1.641, 0.504, 0.141, 0.204, 0.106);
+  s.skins.push(...skinsOf(drape.build(s.body, s.look, { cell: 0, min: 0.74, sss: 'veil', castShadow: false })));
 }
 
 function colossus(b, lit, id) {
@@ -614,10 +660,11 @@ const between = (a, b) => a + Math.random()*(b-a);
 const ease = u => 1-(1-u)*(1-u)*(1-u);
 
 // Limbs that bend are instances of one joint: a whole kraken costs two draw calls.
-function limb(s, geo, count, paint) {
-  const mat = s.look.skin('plain'), joints = new T.InstancedMesh(bakeVertexAO(geo, { min: 0.42, radialWeight: 0 }), mat, count); // dark where one joint slips into the next
+function limb(s, geo, count, paint, sss = null) {
+  const mat = sss ? s.look.sss(sss) : s.look.skin('plain');
+  const joints = new T.InstancedMesh(bakeVertexAO(geo, { min: 0.42, radialWeight: 0 }), mat, count); // dark where one joint slips into the next
   joints.instanceMatrix.setUsage(T.DynamicDrawUsage);
-  joints.frustumCulled = false; joints.castShadow = joints.receiveShadow = true;
+  joints.frustumCulled = false; joints.castShadow = !sss; joints.receiveShadow = true;
   for (let i = 0; i < count; i++) joints.setColorAt(i, TINT.set(paint(i)));
   s.body.add(joints); s.skins.push(mat);
   return joints;
@@ -700,8 +747,8 @@ function trenchSerpent(b, lit, s) {
   });
   const hide = limb(s, new T.CylinderGeometry(0.93, 1, 1, 10), n, i => (i%2 ? back : 0x5f3fae));
   const plates = limb(s, new T.SphereGeometry(1, 8, 5), n, () => belly);
-  const fins = limb(s, new T.ConeGeometry(1, 1, 4), n, i => (i%2 ? 0xff6a7d : 0xff9a5c));
-  const head = group(s.body, 0, 0, 0), h = new Carving(), glare = new Carving();
+  const fins = limb(s, new T.ConeGeometry(1, 1, 4), n, i => (i%2 ? 0xff6a7d : 0xff9a5c), 'fin');
+  const head = group(s.body, 0, 0, 0), h = new Carving(), frill = new Carving(), glare = new Carving();
   h.ball(back, 0, 0.06, 0.05, 0.36, 0.29, 0.4);
   h.box(back, 0, 0.02, 0.5, 0.42, 0.2, 0.62, 0.1);
   h.box(0x36206b, 0, -0.22, 0.38, 0.36, 0.1, 0.68, 0.36);
@@ -713,10 +760,10 @@ function trenchSerpent(b, lit, s) {
     for (let i = 0; i < 3; i++) h.rod(IVORY, [x*0.17,-0.06,0.76-i*0.17], [x*0.17,-0.26+i*0.03,0.79-i*0.17], 0.038, 0.004, 5);
     for (let i = 0; i < 3; i++) {
       const a = [x*0.3,0.1-i*0.13,-0.02], c = [x*(0.86-i*0.12),0.42-i*0.36,-0.32], d = [x*(0.72-i*0.1),0.14-i*0.3,-0.3];
-      h.face(i%2 ? 0xff9a5c : 0xff6a7d, a, c, d); h.rod(GOLD, a, c, 0.025, 0.01, 5);
+      frill.face(i%2 ? 0xff9a5c : 0xff6a7d, a, c, d); h.rod(GOLD, a, c, 0.025, 0.01, 5);
     }
   }
-  s.skins.push(...skinsOf(h.build(head, s.look, { min: 0.8 }))); glare.build(head);
+  s.skins.push(...skinsOf(h.build(head, s.look, { min: 0.8 })), ...skinsOf(frill.build(head, s.look, { cell: 0, min: 0.8, sss: 'fin', castShadow: false }))); glare.build(head);
   s.halos.push(halo(head, s.look, 0, 0.16, 0.42, 0xffd23c, 1.5, 0.6));
   s.ticks.push(t => {
     let ax = 0, ay = 0, az = 0;
@@ -763,16 +810,16 @@ function leviathanLord(b, lit, s) {
     b.rod(hide, [x*0.98,2.14,0], [x*1.3,1.62,0.14], 0.26, 0.19); b.rod(scale, [x*1.3,1.62,0.14], hand, 0.2, 0.15); b.ring(plate, x*1.29, 1.55, 0.32, 0.21, 0.05, 0.5);
     b.ball(hide, ...hand, 0.19);
     for (let i = -1; i <= 1; i++) b.rod(IVORY, [hand[0]+i*0.11,hand[1]-0.03,hand[2]+0.12], [hand[0]+i*0.17,hand[1]-0.23,hand[2]+0.34], 0.055, 0.004, 5);
-    // Wings are fins on gold bones; each one beats on its own hinge.
-    const wing = group(s.body, x*0.46, 2.3, -0.5), w = new Carving(), root = [0,0,0], elbow = [x*0.66,0.98,-0.3];
+    // Wings are translucent SSS fins on gold PBR bones; each one beats on its own hinge.
+    const wing = group(s.body, x*0.46, 2.3, -0.5), w = new Carving(), fin = new Carving('cloth'), root = [0,0,0], elbow = [x*0.66,0.98,-0.3];
     const tips = [[x*1.55,1.62,-0.46],[x*1.94,0.72,-0.5],[x*1.74,-0.2,-0.44],[x*1.05,-0.86,-0.3],[x*0.1,-0.8,-0.08]];
     w.rod(plate, root, elbow, 0.1, 0.075);
     tips.forEach((tip, i) => {
       if (i < 4) w.rod(plate, i < 3 ? elbow : root, tip, 0.06, 0.012);
-      const next = tips[i+1]; if (next) w.face(i%2 ? 0xc2314a : 0x9d2147, i < 3 ? elbow : root, tip, [(tip[0]+next[0])/2*0.9,(tip[1]+next[1])/2+0.06,(tip[2]+next[2])/2], next);
+      const next = tips[i+1]; if (next) fin.face(i%2 ? 0xc2314a : 0x9d2147, i < 3 ? elbow : root, tip, [(tip[0]+next[0])/2*0.9,(tip[1]+next[1])/2+0.06,(tip[2]+next[2])/2], next);
     });
-    w.face(0x9d2147, root, elbow, tips[3]);
-    s.skins.push(...skinsOf(w.build(wing, s.look, { cell: 0, min: 0.72 })));
+    fin.face(0x9d2147, root, elbow, tips[3]);
+    s.skins.push(...skinsOf(w.build(wing, s.look, { cell: 0, min: 0.72 })), ...skinsOf(fin.build(wing, s.look, { cell: 0, min: 0.72, sss: 'wing', castShadow: false })));
     s.ticks.push(t => { wing.rotation.y = x*(0.12+0.13*Math.sin(1.5*t)); wing.rotation.z = x*0.07*Math.sin(1.5*t+0.7); });
   }
   // The sceptre is a vault key as tall as its keeper.
@@ -849,22 +896,26 @@ function campfireRest(b, lit, s) {
   b.rod(BRONZE, top, [0,1.62,-0.02], 0.018); b.ball(NAVY, 0, 1.38, -0.02, 0.29, 0.24, 0.29); b.ring(BRONZE, 0, 1.51, -0.02, 0.25, 0.035, HALF);
   b.cyl(OAK, 1.5, 0.24, 0.24, 0.24, 0.27, 1.5, 9, HALF, 0, 0.3); b.cyl(0xd3a26c, 1.74, 0.24, 0.98, 0.2, 0.2, 0.03, 9, HALF, 0, 0.3);
   b.box(RED, -1.42, 0.09, -0.35, 0.72, 0.13, 1.5, 0, 0.3); b.cyl(IVORY, -1.65, 0.24, -1.02, 0.17, 0.17, 0.74, 9, 0, 0.3, HALF);
-  b.rod(OAK, [1.42,0,-0.86], [1.42,1.72,-0.86], 0.05); b.rod(OAK, [1.42,1.66,-0.86], [1.02,1.66,-0.76], 0.035); lantern(b, lit, 1.03, 1.38, -0.76, 0.14);
+  const glass = new Carving();
+  b.rod(OAK, [1.42,0,-0.86], [1.42,1.72,-0.86], 0.05); b.rod(OAK, [1.42,1.66,-0.86], [1.02,1.66,-0.76], 0.035); lantern(b, lit, glass, 1.03, 1.38, -0.76, 0.14);
+  glass.build(s.body, s.look, { cell: 0, min: 0.85, sss: 'glass', castShadow: false });
   s.flames.push(flame(s.body, s.look, 0, 0.18, 0, 1.75, [glow(s.root, 0, 0.06, 0.3, 6.6, 5.4, 0xff7a26, 0.74, true), glow(s.root, 0, 1.2, 0.2, 5.2, 4.6, 0xff8b33, 0.3)]));
   s.halos.push(halo(s.body, s.look, 1.03, 1.38, -0.76, 0xffb443, 1.5, 0.75, 2));
 }
 
 function merchantStall(b, lit, s) {
-  const cloak = 0x2d5d6b;
+  const cloak = 0x2d5d6b, glass = new Carving(), awning = new Carving('cloth');
   b.box(OAK, 0, 0.5, 0.42, 2.5, 0.86, 0.74); b.box(0xa85a35, 0, 0.98, 0.42, 2.72, 0.12, 0.92); b.box(GOLD, 0, 0.9, 0.86, 2.74, 0.05, 0.05);
   for (let i = -2; i <= 2; i++) b.box(i%2 ? 0x5f2b1c : BRONZE, i*0.5, 0.5, 0.81, 0.42, 0.7, 0.03);
   b.gem(GOLD, 0, 0.52, 0.84, 0.17, 0.22, 0.05);
-  for (const x of SIDES) { for (const z of [0.72,-0.62]) b.rod(OAK, [x*1.26,0,z], [x*1.26,z > 0 ? 2.42 : 2.86,z], 0.06); b.ball(GOLD, x*1.26, 2.5, 0.78, 0.08); lantern(b, lit, x*1.12, 2.06, 0.92, 0.135); s.halos.push(halo(s.body, s.look, x*1.12, 2.06, 0.92, 0xffb443, 1.8, 0.8, x)); b.rod(BRONZE, [x*1.12,2.44,0.92], [x*1.12,2.26,0.92], 0.015); }
-  // The awning: seven stripes with a scalloped hem.
+  for (const x of SIDES) { for (const z of [0.72,-0.62]) b.rod(OAK, [x*1.26,0,z], [x*1.26,z > 0 ? 2.42 : 2.86,z], 0.06); b.ball(GOLD, x*1.26, 2.5, 0.78, 0.08); lantern(b, lit, glass, x*1.12, 2.06, 0.92, 0.135); s.halos.push(halo(s.body, s.look, x*1.12, 2.06, 0.92, 0xffb443, 1.8, 0.8, x)); b.rod(BRONZE, [x*1.12,2.44,0.92], [x*1.12,2.26,0.92], 0.015); }
+  // The awning: seven backlit sailcloth stripes with a scalloped hem.
   for (let i = 0; i < 7; i++) {
     const l = -1.5+i*3/7, r = l+3/7, m = (l+r)/2, c = i%2 ? IVORY : RED;
-    b.face(c, [l,2.94,-0.78], [r,2.94,-0.78], [r,2.44,1.06], [l,2.44,1.06]); b.face(c, [l,2.44,1.06], [r,2.44,1.06], [r-0.06,2.24,1.1], [l+0.06,2.24,1.1]); b.face(c, [l+0.06,2.24,1.1], [r-0.06,2.24,1.1], [m,2.13,1.11]);
+    awning.face(c, [l,2.94,-0.78], [r,2.94,-0.78], [r,2.44,1.06], [l,2.44,1.06]); awning.face(c, [l,2.44,1.06], [r,2.44,1.06], [r-0.06,2.24,1.1], [l+0.06,2.24,1.1]); awning.face(c, [l+0.06,2.24,1.1], [r-0.06,2.24,1.1], [m,2.13,1.11]);
   }
+  glass.build(s.body, s.look, { cell: 0, min: 0.85, sss: 'glass', castShadow: false });
+  awning.build(s.body, s.look, { cell: 0, min: 0.76, sss: 'awning' });
   // The keeper of the shop: hood, brass spectacles and a white beard.
   b.cyl(cloak, 0, 1.18, -0.26, 0.3, 0.5, 1.2); b.ball(cloak, 0, 1.94, -0.3, 0.36, 0.42, 0.36); b.ball(0xc98a5e, 0, 1.9, -0.13, 0.26, 0.28, 0.23); b.gem(0xb87650, 0, 1.87, 0.12, 0.05, 0.07, 0.07);
   b.gem(IVORY, 0, 1.64, 0.02, 0.2, 0.28, 0.13); b.rod(cloak, [0,2.28,-0.36], [0.1,2.5,-0.62], 0.14, 0.02);
@@ -899,7 +950,7 @@ function buildSubject(parent, look, roomType, id, boss) {
   s.seat = seatShadow(root, look, 0, 0.056, 0, SEATS[id] || (boss ? 2.4 : 1.35), 0.82, 0.86); // above the brass rings of the floor
   if (place) place(b, lit, s);
   else {
-    if (SPIRITS.includes(id)) { s.float = 0.16; spectre(b, lit, id); relicsOf(id, s); }
+    if (SPIRITS.includes(id)) { s.float = 0.16; spectre(b, lit, s, id); relicsOf(id, s); }
     else if (GIANTS.includes(id)) colossus(b, lit, id);
     else if (id === 'serpent') trenchSerpent(b, lit, s);
     else if (id === 'reef_kraken') { s.float = -0.52; reefKraken(b, lit, s); }
@@ -962,8 +1013,10 @@ function sparkPool(scene, count) {
 }
 
 // The golden pieces of a fallen enemy. They start on its own surface, in its own colours.
-function shardPool(scene, count) {
-  const mat = new T.MeshLambertMaterial({ flatShading: true, emissive: 0x6b4312 });
+function shardPool(scene, count, look) {
+  const mat = createPbrMaterial(T, look.maps, 'brass', {
+    map: null, metalness: 0.78, roughness: 0.36, envMapIntensity: 1.4, flatShading: true, emissive: 0x6b4312, emissiveIntensity: 0.85,
+  });
   const pieces = new T.InstancedMesh(new T.IcosahedronGeometry(1, 0), mat, count);
   pieces.instanceMatrix.setUsage(T.DynamicDrawUsage); pieces.frustumCulled = false; pieces.visible = false;
   for (let i = 0; i < count; i++) pieces.setColorAt(i, HOT.gold);
@@ -1103,23 +1156,31 @@ const reach = t => (t < 0 || t >= RISE+HOME ? 0 : t < RISE ? 1-(1-t/RISE)**2 : 0
 // A barrage strikes again before the last lunge is home, so the next one starts from where the body is now.
 const again = t => RISE*(1-Math.sqrt(1-reach(t)));
 
-const KEY = 5, HEMI = 1.55, BACKLIGHT = 2.6; // the filmic curve swallows about a third of the old light
+const KEY = 4.6, HEMI = 1.25, BACKLIGHT = 2.6; // balanced for PBR + PMREM HDRI IBL + filmic post pipeline
+const POST_BLOOM = { crypt: 0.24, storm: 0.22, boss: 0.34 };
 
 /** The 3D chamber behind the dungeon. dungeon.js owns the clock and calls update(dt) once a frame. */
 export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   applyFilmicRenderer(T, renderer, { exposure: 1.12, shadows: true });
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(36, 1, 0.1, 120), still = !!reducedMotion;
+  const hdri = createHdriSky(T, renderer, { preset: 'crypt', scene, applyBackground: false });
 
   // The biome: the scene holds these very colours, so blending them repaints everything at once.
   const now = {}, goal = {}, TONES = Object.keys(STORM);
   for (const k of TONES) { now[k] = new T.Color(ACTS[0][k]); goal[k] = new T.Color(ACTS[0][k]); }
   now.kelp = new T.Color(); now.glint = new T.Color(); now.moon = new T.Color(); // mixed from the others in paint()
   const look = createLook(now.rim), vault = buildVault(scene, look, now), dust = motes(scene), bolt = stormBolt(scene);
+  const planar = createPlanarReflection(T, {
+    size: 36, resolution: 384, planeY: TIDE + 0.015, tint: ACTS[0].refl, reflectivity: 0.44, ripple: 0.016, opacity: 0.52,
+  });
+  planar.mesh.renderOrder = -1;
+  planar.mesh.material.depthWrite = false;
+  scene.add(planar.mesh);
   const moths = createFireflyField(T, { count: 56, bounds: [13, 4.4, 9], center: [0, 2.2, -2.2], color: 0xffbe4d, altColor: ACTS[0].moth, size: 7 }); scene.add(moths.points);
   scene.background = now.fog; scene.fog = new T.Fog(0, 10, 32); scene.fog.color = now.fog;
   vault.runes.color = now.rune; dust.tint.value = now.rune;
-  const hemi = new T.HemisphereLight(0xffffff, 0x1b2740, HEMI), key = new T.DirectionalLight(0xffdfb0, KEY), rim = new T.DirectionalLight(0xffffff, BACKLIGHT), torch = new T.DirectionalLight(0xff8a3c, 1.3);
+  const hemi = new T.HemisphereLight(0xffffff, 0x1b2740, HEMI), key = new T.DirectionalLight(0xffdfb0, KEY), rim = new T.DirectionalLight(0xffffff, BACKLIGHT), torch = new T.DirectionalLight(0xff8a3c, 1.45);
   key.position.set(-5.4, 8.6, 6.2); rim.position.set(3, 5, -7); torch.position.set(-6, 2.5, -3); rim.color = now.rim; scene.add(hemi, key, rim, torch);
   // The key light throws the only real shadows. Its frame holds the dais and the tallest boss and nothing else, so 1024 texels are about 1 cm each.
   key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.0006; key.shadow.normalBias = 0.035; key.shadow.radius = 2.6;
@@ -1127,7 +1188,11 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
 
   const heroRoot = group(scene, HERO, 0, FRONT), heroBody = group(heroRoot, 0, 0, 0), hero = navigator(heroBody, look);
   seatShadow(heroRoot, look, 0, 0.056, 0, 1.2, 0.82, 0.86); heroRoot.rotation.y = 0.92;
-  const ward = shieldDome(scene), veil = lensVeil(scene), sparks = sparkPool(scene, 280), shards = shardPool(scene, 130), arc = crescent();
+  const ward = shieldDome(scene), veil = lensVeil(scene), sparks = sparkPool(scene, 280), shards = shardPool(scene, 130, look), arc = crescent();
+  const planarOpts = { hide: [vault.waterMesh, vault.lapMesh, veil.quad] };
+  const post = createPostPipeline(T, renderer, scene, camera, {
+    preset: 'crypt', bloomStrength: 0.24, bloomThreshold: 0.78, vignette: 0.24, saturation: 1.07, contrast: 1.04, reducedMotion: still,
+  });
   const blades = Array.from({ length: 6 }, () => {
     const mat = additive(0xffffff); mat.vertexColors = true; mat.side = T.DoubleSide;
     const m = mesh(scene, arc, mat, 0, 0, 0); m.visible = false; m.renderOrder = 5;
@@ -1138,15 +1203,28 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     return { mesh: m, t: 0, span: 1, size: 1 };
   });
 
-  let subject = null, wide = 640, high = 400, home = ACTS[0], gone = true, dead = false, clock = 0, pulse = 0, fresh = true, enter = 1;
+  let subject = null, wide = 640, high = 400, home = ACTS[0], currentAct = 1, hdriPreset = 'crypt', postPreset = 'crypt', gone = true, dead = false, clock = 0, pulse = 0, fresh = true, enter = 1;
   let heroX = HERO, foeX = FOE, storm = 0, stormGoal = 0, guard = 0, guardGoal = 0, flare = 0, hit = 0, hurt = 0, shake = 0, veilPower = 0, boltLeft = 0;
+  let blurImpulse = 0, blurX = 0, blurY = 0;
   let heroStroke = -1, foeStroke = -1, fall = -1, eyeX = 0, eyeY = 2.6, eyeZ = 11, lookY = 0.9, closer = 0;
   const rig = createDampedCameraRig(camera, { stiffness: 4.2, swayX: 0.12, swayY: 0.055, swaySpeed: 0.42, reducedMotion: still }), eye = new T.Vector3(), focus = new T.Vector3();
   const heroPush = spring(), foePush = spring(), heroAt = new T.Vector3(), foeAt = new T.Vector3(), cues = [];
+  const postOpts = { motionBlur: 0, blurDir: new T.Vector2(0, 0), bloomStrength: 0.24 };
   const cue = (seconds, run) => { cues.push({ left: seconds, run }); };
   // Bodies lean into a blow and the camera takes it: a push that springs back by itself, plus a short rumble for the heavy ones.
   const jolt = (dx, dy, dz, rumble = 0) => { rig.impulse(dx, dy, dz); if (!still) shake = Math.max(shake, rumble); };
   const flash = (color, power, edge) => { veil.uniforms.tint.value.copy(color); veil.uniforms.edge.value = edge; veilPower = power; };
+  const kickBlur = (strength, dx = 0, dy = 0) => {
+    if (still) return;
+    blurImpulse = Math.min(0.65, Math.max(blurImpulse, strength));
+    blurX = dx; blurY = dy;
+  };
+  function syncAtmosphere(act, isPhase2) {
+    const nextHdri = isPhase2 ? 'boss' : act === 3 ? 'storm' : act === 2 ? 'night' : 'crypt';
+    if (nextHdri !== hdriPreset) { hdriPreset = nextHdri; hdri.setPreset(nextHdri); }
+    const nextPost = isPhase2 ? 'boss' : act === 3 ? 'storm' : 'crypt';
+    if (nextPost !== postPreset) { postPreset = nextPost; post.setPreset(nextPost); }
+  }
 
   function aim() { // where blows land; both move with the layout and with the size of the enemy
     heroAt.set(heroX, 1.35, FRONT); foeAt.set(foeX, subject ? subject.aim : 1.6, BACK);
@@ -1173,12 +1251,13 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     aim(); hit = Math.min(1, 0.55+0.45*power);
     if (still) return;
     foePush.v += 3.4+3.6*power; jolt(0.05+0.11*power, -0.02-0.04*power, -0.1-0.22*power, 0.12+0.36*power);
+    kickBlur(0.24+0.36*power, 0.96, 0.14);
     burst(foeAt, Math.round(20+34*power), HOT.gold, power > 0.8 ? HOT.light : HOT.cyan, 3.6+2.6*power, 0.2+0.09*power);
     wave(foeAt.x, foeAt.y, foeAt.z+0.9, power > 0.6 ? HOT.light : HOT.gold, 1.1+0.9*power, 0.34+0.12*power, false);
   }
   function rest() { // nothing from the last room may reach into the next one
     cues.length = 0; sparks.clear(); shards.clear(); for (const c of blades) { c.live = false; c.mesh.visible = false; } for (const w of waves) w.mesh.visible = false;
-    heroStroke = foeStroke = fall = -1; hit = hurt = shake = veilPower = boltLeft = flare = 0; heroPush.x = heroPush.v = foePush.x = foePush.v = 0; guard = guardGoal = 0; bolt.visible = false;
+    heroStroke = foeStroke = fall = -1; hit = hurt = shake = veilPower = boltLeft = flare = blurImpulse = blurX = blurY = 0; heroPush.x = heroPush.v = foePush.x = foePush.v = 0; guard = guardGoal = 0; bolt.visible = false;
   }
   function tone(palette) { for (const k of TONES) goal[k].set(palette[k]); }
   function paint(share) {
@@ -1186,9 +1265,10 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
     storm += (stormGoal-storm)*share;
     now.kelp.copy(now.tide).lerp(now.moth, 0.3).multiplyScalar(0.55); now.glint.copy(now.rune).multiplyScalar(0.05+0.06*storm); now.moon.copy(now.beam).multiplyScalar(0.3);
     hemi.color.setRGB(1, 1, 1).lerp(now.rim, 0.4); hemi.groundColor.copy(now.deep).lerp(now.tide, 0.25);
-    hemi.intensity = HEMI-0.35*storm; key.intensity = KEY-1.3*storm; rim.intensity = BACKLIGHT+2*storm;
-    // A fury stirs the tide, dims its sky and fills the beams.
+    hemi.intensity = HEMI-0.28*storm; key.intensity = KEY-1.15*storm; rim.intensity = BACKLIGHT+2*storm;
+    // A fury stirs the tide, dims its sky, ripples the reflection mirror and fills the beams.
     const sea = vault.water; sea.uWaveAmp.value = 0.02+0.018*storm; sea.uNight.value = 0.74+0.06*storm; sea.uFoam.value = 0.08+0.14*storm; vault.lap.power.value = 0.55+0.2*storm;
+    planar.setTint(now.refl); planar.setRipple(0.016+0.012*storm); planar.setReflectivity(0.44+0.08*storm);
     moths.setColors(storm > 0.02 ? HOT.gold : undefined, now.moth);
   }
   function frame(w, h) {
@@ -1256,7 +1336,7 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
   const api = {
     resize(w, h, dpr = 1) {
       if (dead) return;
-      renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); wide = w; high = h; frame(w, h); rig.snap(); // a new shape of screen is not a camera move
+      renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); post.resize(w, h, dpr); wide = w; high = h; frame(w, h); rig.snap(); // a new shape of screen is not a camera move
       moths.points.material.uniforms.uPixelRatio.value = dpr;
       sparks.lens.value = dust.lens.value = h*dpr/(2*Math.tan(camera.fov*PI/360)); aim();
     },
@@ -1268,7 +1348,8 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
         if (subject) release(subject.root);
         subject = buildSubject(scene, look, roomType, id, boss); subject.name = name; subject.root.rotation.y = place ? -0.34 : -0.66; enter = still || fresh ? 1 : 0;
       }
-      gone = false; home = ACTS[act-1] || ACTS[0]; stormGoal = boss && phase > 1 ? 1 : 0; tone(stormGoal ? STORM : home);
+      gone = false; currentAct = act; home = ACTS[act-1] || ACTS[0]; stormGoal = boss && phase > 1 ? 1 : 0; tone(stormGoal ? STORM : home);
+      syncAtmosphere(currentAct, stormGoal > 0);
       if (fresh || still) paint(1);
       frame(wide, high); if (fresh || still) rig.snap(); fresh = false; aim(); pose(0); renderer.compile(scene, camera);
     },
@@ -1277,10 +1358,12 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       aim(); heroStroke = still ? -1 : again(heroStroke);
       const from = SPOT.set(heroX+0.75, 1.5, FRONT+0.15), to = SIZE.copy(foeAt); to.x -= 0.25; to.z += 1;
       if (kind === 'skill') { // three cuts, the last one gold and the largest
+        kickBlur(0.32, 0.94, 0.22);
         cut(from, to, { span: 0.15, size: 1.15, roll: 0.75, color: HOT.cyan, trail: HOT.cyan }); cut(from, to, { wait: 0.07, span: 0.15, size: 1.3, roll: -0.75, color: HOT.cyan, trail: HOT.cyan });
         cut(from, to, { wait: 0.15, span: 0.16, size: 1.85, roll: 0.05, color: HOT.gold, trail: HOT.light });
-        cue(0.15, () => strikeFoe(0.3)); cue(0.22, () => strikeFoe(0.4)); cue(0.31, () => { strikeFoe(1); if (!still) { flash(HOT.light, 0.2, 0.75); wave(foeX, 0.08, BACK, HOT.cyan, 3.1, 0.6, true); } });
+        cue(0.15, () => strikeFoe(0.3)); cue(0.22, () => { strikeFoe(0.4); kickBlur(0.4, 0.96, -0.18); }); cue(0.31, () => { strikeFoe(1); kickBlur(0.62, 1, 0.08); if (!still) { flash(HOT.light, 0.2, 0.75); wave(foeX, 0.08, BACK, HOT.cyan, 3.1, 0.6, true); } });
       } else {
+        kickBlur(crit ? 0.56 : 0.36, 0.95, crit ? 0.18 : 0.08);
         cut(from, to, { span: 0.16, size: crit ? 1.6 : 1.15, roll: -0.42, color: HOT.gold, trail: HOT.gold });
         if (crit) cut(from, to, { wait: 0.05, span: 0.16, size: 1.5, roll: 0.6, color: HOT.cyan, trail: HOT.cyan });
         cue(crit ? 0.18 : 0.14, () => strikeFoe(crit ? 0.9 : 0.35));
@@ -1298,31 +1381,31 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       if (!blocked) { const from = SIZE.copy(at); from.x += 1.1; from.y += 0.25; for (let i = 0; i < (power > 0.6 ? 3 : 2); i++) cut(from, at, { wait: 0.05+0.025*i, span: 0.1, size: 0.95+0.5*power-0.14*i, roll: 0.5-0.42*i, color: storm > 0.5 ? HOT.violet : HOT.red, flip: -1 }); }
       cue(RISE, () => {
         aim();
-        if (blocked) { flare = still ? 0.3 : 1; jolt(-0.06-0.06*power, 0.02, 0.08+0.08*power, 0.1+0.12*power); burst(heroAt, 26, HOT.cyan, HOT.gold, 3.4, 0.19, 0.6, 0.9); if (!still) wave(heroX+0.95, 1.4, FRONT+0.8, HOT.cyan, 1.1, 0.34, false); return; }
+        if (blocked) { flare = still ? 0.3 : 1; kickBlur(0.2+0.16*power, -0.7, 0.12); jolt(-0.06-0.06*power, 0.02, 0.08+0.08*power, 0.1+0.12*power); burst(heroAt, 26, HOT.cyan, HOT.gold, 3.4, 0.19, 0.6, 0.9); if (!still) wave(heroX+0.95, 1.4, FRONT+0.8, HOT.cyan, 1.1, 0.34, false); return; }
         hurt = still ? 0.45 : 1; flash(HOT.red, (still ? 0.16 : 0.26)+0.26*power, 1); if (guard > 0.4) flare = 0.8;
         if (still) return;
-        jolt(-0.1-0.16*power, 0.03+0.05*power, 0.14+0.24*power, 0.24+0.5*power); heroPush.v += 4+4*power; burst(heroAt, Math.round(16+26*power), HOT.red, HOT.ember, 3.4+2*power, 0.2);
+        kickBlur(0.32+0.33*power, -0.9, -0.18); jolt(-0.1-0.16*power, 0.03+0.05*power, 0.14+0.24*power, 0.24+0.5*power); heroPush.v += 4+4*power; burst(heroAt, Math.round(16+26*power), HOT.red, HOT.ember, 3.4+2*power, 0.2);
       });
     },
     setBossPhase(phase = 2) {
       if (dead || !subject) return;
-      if (phase < 2) { stormGoal = 0; tone(home); return; }
+      if (phase < 2) { stormGoal = 0; tone(home); syncAtmosphere(currentAct, false); return; }
       if (stormGoal || gone) return;
-      stormGoal = 1; tone(STORM); if (still) return;
+      stormGoal = 1; tone(STORM); syncAtmosphere(currentAct, true); if (still) return;
       // One strike with one echo: dramatic, and still far below the rate at which flashing is unsafe.
-      aim(); bolt.position.x = foeX-0.5; boltLeft = 0.34; flash(HOT.violet, 0.4, 0.35); jolt(0.12, 0.1, 0.42, 0.85); hit = 1;
+      aim(); bolt.position.x = foeX-0.5; boltLeft = 0.34; flash(HOT.violet, 0.4, 0.35); kickBlur(0.65, 0, 0); jolt(0.12, 0.1, 0.42, 0.85); hit = 1;
       wave(foeX, 0.08, BACK, HOT.violet, 4.6, 0.95, true); wave(foeAt.x, foeAt.y, foeAt.z+0.9, HOT.gold, 2.5, 0.7, false); burst(foeAt, 70, HOT.violet, HOT.gold, 5.4, 0.27, 1.2);
-      cue(0.4, () => { bolt.position.x = foeX+0.9; boltLeft = 0.2; flash(HOT.violet, 0.2, 0.5); jolt(-0.1, -0.05, 0.12, 0.45); });
+      cue(0.4, () => { bolt.position.x = foeX+0.9; boltLeft = 0.2; flash(HOT.violet, 0.2, 0.5); kickBlur(0.42, 0, 0); jolt(-0.1, -0.05, 0.12, 0.45); });
     },
     enemyDefeat() {
       if (dead || !subject || gone || fall >= 0 || !subject.foe) return;
-      foeStroke = -1; fall = 0; stormGoal = 0; tone(home); const end = subject, big = end.boss;
+      foeStroke = -1; fall = 0; stormGoal = 0; tone(home); syncAtmosphere(currentAct, false); const end = subject, big = end.boss;
       cue(0.75, () => { guardGoal = 0; }); // the fight is over, and so is its shield
       cue(still ? 0.3 : 0.14, () => {
         aim(); if (!still) shards.shatter(end, foeAt.x, foeAt.y-0.3, foeAt.z);
         end.root.visible = false; gone = true; fall = -1; wave(foeX, 0.08, BACK, HOT.gold, big ? 5.4 : 3.6, big ? 1.15 : 0.85, true);
         if (still) return;
-        wave(foeAt.x, foeAt.y, foeAt.z+0.8, HOT.light, big ? 3 : 2, 0.6, false); flash(HOT.gold, big ? 0.34 : 0.2, 0.6); jolt(0, 0.06, big ? 0.4 : 0.22, big ? 0.8 : 0.4); burst(foeAt, big ? 110 : 60, HOT.gold, HOT.light, big ? 6 : 4.4, 0.26, 2);
+        wave(foeAt.x, foeAt.y, foeAt.z+0.8, HOT.light, big ? 3 : 2, 0.6, false); flash(HOT.gold, big ? 0.34 : 0.2, 0.6); kickBlur(big ? 0.62 : 0.46, 0, 0); jolt(0, 0.06, big ? 0.4 : 0.22, big ? 0.8 : 0.4); burst(foeAt, big ? 110 : 60, HOT.gold, HOT.light, big ? 6 : 4.4, 0.26, 2);
       });
     },
     update(dt = 0) {
@@ -1330,6 +1413,8 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       const step = clamp(Number(dt) || 0, 0, 0.05); if (!still) clock += step;
       paint(1-Math.exp(-(stormGoal ? 6 : 3.2)*step)); effects(step);
       const fade = Math.exp(-6.5*step); hit *= fade; hurt *= fade; flare *= Math.exp(-3.4*step); shake *= Math.exp(-5.2*step);
+      blurImpulse = still ? 0 : blurImpulse * Math.exp(-7.5*step);
+      if (blurImpulse < 0.002) blurImpulse = 0;
       if (heroStroke >= 0 && (heroStroke += step) >= RISE+HOME) heroStroke = -1;
       if (foeStroke >= 0 && (foeStroke += step) >= RISE+HOME) foeStroke = -1;
       if (fall >= 0) fall += step;
@@ -1338,20 +1423,25 @@ export function createDungeon3D(canvas, { reducedMotion = false } = {}) {
       ward.root.visible = guard > 0.01;
       if (ward.root.visible) { const u = ward.uniforms; u.level.value = guard; u.flare.value = flare; u.time.value = clock; ward.root.position.set(heroX, 0, FRONT); ward.root.scale.setScalar((still ? 1 : 0.72+0.28*guard)*(1+0.05*flare)); ward.crown.rotation.y = 0.6*clock; }
       vault.water.uTime.value = vault.lap.time.value = vault.kelp.uTime.value = dust.time.value = clock; vault.mist.strength.value = 0.38+0.2*storm+0.03*Math.sin(0.7*clock);
+      planar.update(clock, still);
       moths.update(step, clock, still); breathe(vault.star, clock);
       for (const b of vault.beams) { // clouds pass over the moon, each beam in its own time
         const veiled = 0.84+0.16*Math.sin(0.37*clock+b.phase); b.u.uTime.value = clock; b.u.uOpacity.value = b.power*veiled*(1+0.2*storm); b.pool.strength.value = 0.2*veiled*(1+0.4*storm);
       }
       for (let i = 0; i < vault.torches.length; i++) flicker(vault.torches[i], clock+7.3*i);
-      torch.intensity = 1.3+0.18*Math.sin(9*clock)*Math.sin(5.3*clock);
+      torch.intensity = 1.45+0.2*Math.sin(9*clock)*Math.sin(5.3*clock);
       track(); rig.update(step, clock);
       const rumble = shake*shake*0.1; camera.position.x += rumble*Math.sin(71*clock); camera.position.y += rumble*Math.sin(83*clock+1);
-      renderer.render(scene, camera);
+      planar.render(renderer, scene, camera, planarOpts);
+      postOpts.motionBlur = still ? 0 : blurImpulse;
+      postOpts.blurDir.set(blurX, blurY);
+      postOpts.bloomStrength = POST_BLOOM[postPreset] + (still ? 0 : 0.1 * Math.min(1, hit + (boltLeft > 0 ? 0.85 : 0)));
+      post.render(step, postOpts);
     },
     dispose() {
       if (dead) return;
       dead = true; cues.length = 0; subject = null;
-      moths.dispose(); release(scene); look.maps.dispose(); // the maps are shared, so they go once and last
+      planar.dispose(); post.dispose(); hdri.dispose(); moths.dispose(); release(scene); look.maps.dispose(); // the maps are shared, so they go once and last
       renderer.dispose(); renderer.forceContextLoss();
     },
   };

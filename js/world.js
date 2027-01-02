@@ -2,8 +2,9 @@
 // The boat sails towards -z. `s` is the distance sailed, `x` the distance to the right of the middle channel.
 import * as T from './three.js';
 import {
-  applyFilmicRenderer, bakeVertexAO, createSurfaceTextures, createContactShadow, createWaterShader,
+  applyFilmicRenderer, bakeVertexAO, createSurfaceTextures, createPbrMaterial, createContactShadow, createWaterShader,
   createWindFoliageShader, createVolumetricShaft, createBloomHalo, createFireflyField, createDampedCameraRig,
+  createHdriSky, createPostPipeline,
 } from './visuals3d.js';
 import { buildCustomShip, buildIslandLandmark3D, buildLighthouseBeam, buildStormLeviathan } from './models3d.js';
 
@@ -58,19 +59,46 @@ const GEO = {
 
 const POLE_X = [-8.1, -2.7, 2.7, 8.1];
 class Kit {
-  constructor() { this.p = []; this.c = []; this.g = []; this.m = new T.Matrix4(); this.q = new T.Quaternion(); this.e = new T.Euler(); this.v = new T.Vector3(); this.k = new T.Vector3(); }
+  constructor(uvScale = 1) {
+    this.p = []; this.c = []; this.g = []; this.u = []; this.uvScale = uvScale;
+    this.m = new T.Matrix4(); this.q = new T.Quaternion(); this.e = new T.Euler(); this.v = new T.Vector3(); this.k = new T.Vector3();
+  }
   // at: [x, y, z] of the centre · size: number or [x, y, z] · turn: [x, y, z] in radians
   put(shape, color, at, size = 1, turn = [0, 0, 0], glow = null) {
-    const geo = GEO[shape], pos = geo.attributes.position, idx = geo.index, n = idx ? idx.count : pos.count, c = Array.isArray(color) ? color : rgb(color), g = glow ? (Array.isArray(glow) ? glow : rgb(glow)) : [0, 0, 0];
-    this.m.compose(new T.Vector3(...at), this.q.setFromEuler(this.e.set(...turn)), Array.isArray(size) ? this.k.set(...size) : this.k.set(size, size, size));
-    for (let i = 0; i < n; i++) { this.v.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(this.m); this.p.push(this.v.x, this.v.y, this.v.z); this.c.push(...c); this.g.push(...g); }
+    const geo = GEO[shape], pos = geo.attributes.position, norm = geo.attributes.normal, uv = geo.attributes.uv, idx = geo.index, n = idx ? idx.count : pos.count;
+    const c = Array.isArray(color) ? color : rgb(color), g = glow ? (Array.isArray(glow) ? glow : rgb(glow)) : [0, 0, 0];
+    const sx = Array.isArray(size) ? size[0] : size, sy = Array.isArray(size) ? size[1] : size, sz = Array.isArray(size) ? size[2] : size, sc = this.uvScale;
+    this.m.compose(new T.Vector3(...at), this.q.setFromEuler(this.e.set(...turn)), this.k.set(sx, sy, sz));
+    for (let i = 0; i < n; i++) {
+      const vi = idx ? idx.getX(i) : i;
+      this.v.fromBufferAttribute(pos, vi).applyMatrix4(this.m);
+      this.p.push(this.v.x, this.v.y, this.v.z); this.c.push(...c); this.g.push(...g);
+      if (uv) {
+        const ux = uv.getX(vi), uy = uv.getY(vi);
+        if (shape === 'box' && norm) {
+          const nx = Math.abs(norm.getX(vi)), ny = Math.abs(norm.getY(vi));
+          if (ny > 0.5) {
+            if (sz > sx) this.u.push(uy * sz * sc, ux * sx * sc);
+            else this.u.push(ux * sx * sc, uy * sz * sc);
+          } else if (nx > 0.5) this.u.push(ux * sz * sc, uy * sy * sc);
+          else this.u.push(ux * sx * sc, uy * sy * sc);
+        } else if (shape === 'cyl' || shape === 'cyl6' || shape === 'cone') {
+          this.u.push(ux * Math.max(0.5, Math.PI * (sx + sz) * 0.5 * sc), uy * Math.max(0.5, sy * sc));
+        } else {
+          this.u.push(ux * Math.max(0.5, Math.max(sx, sz) * sc), uy * Math.max(0.5, sy * sc));
+        }
+      } else {
+        this.u.push((this.v.x + this.v.z) * 0.25 * sc, this.v.y * 0.25 * sc);
+      }
+    }
     return this;
   }
-  tri(a, b, c, color) { this.p.push(...a, ...b, ...c); for (let i = 0; i < 3; i++) { this.c.push(...color); this.g.push(0, 0, 0); } }
+  tri(a, b, c, color) { this.p.push(...a, ...b, ...c); for (const pt of [a, b, c]) { this.c.push(...color); this.g.push(0, 0, 0); this.u.push(pt[0] * 0.2 * this.uvScale, pt[2] * 0.2 * this.uvScale); } }
   quad(a, b, c, d, color) { this.tri(a, b, c, color); this.tri(a, c, d, color); }
   build() {
     const g = new T.BufferGeometry();
-    g.setAttribute('position', new T.Float32BufferAttribute(this.p, 3)); g.setAttribute('color', new T.Float32BufferAttribute(this.c, 3)); g.setAttribute('glow', new T.Float32BufferAttribute(this.g, 3));
+    g.setAttribute('position', new T.Float32BufferAttribute(this.p, 3)); g.setAttribute('color', new T.Float32BufferAttribute(this.c, 3));
+    g.setAttribute('glow', new T.Float32BufferAttribute(this.g, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(this.u, 2));
     g.computeVertexNormals(); return g;
   }
 }
@@ -348,16 +376,60 @@ const LANDMARKS = ['education', 'environment', 'technology', 'work', 'health', '
 const LANTERNS = Array.from({ length: 20 }, (_, i) => { const front = i < 10, k = (front ? i : i - 10) / 9, a = mix(front ? 2.62 : 2.75, front ? 0.52 : 0.39, k), r = R * (front ? 0.83 : 0.6); return [Math.cos(a) * r, Math.sin(a) * r]; });
 
 function buildIsland(id, mat, bloom, options) {
+  const textures = options?.textures;
   const root = new T.Group(), k = new Kit(), seed = LANDMARKS.indexOf(id) * 3.1 + 1, h = (x, z) => hill(x, z, seed);
   landGeometry(k, h, R, seed, 13, 40);
   const top = h(0, -7), landmark = buildIslandLandmark3D(T, id, options);
-  k.put('cyl', '#cfc6b2', [0, top - 1.1, -7], [10.5, 2.6, 8.2]);
   landmark.group.position.set(0, top + 0.18, -7); root.add(landmark.group);
   for (let i = 0; i < 26; i++) { const a = rand(i * 2 + seed) * 6.283, r = R * (0.45 + rand(i + seed * 3) * 0.42), x = Math.cos(a) * r, z = Math.sin(a) * r; if (z > 1 || Math.abs(x) < 10.5 && z > -15) continue; (id === 'travel' ? palm : pine)(k, x, h(x, z) - 0.1, z, 0.9 + rand(i) * 0.7, i); }
   [[-9.5, 11, '#fbf4e4', '#c9694f', 0.25], [-6.2, 13.6, '#f3d9b5', '#4d6f93', 0.1], [6.4, 13.4, '#dfe9ea', '#c9694f', -0.12], [9.7, 11, '#fbf4e4', '#5d8c6a', -0.3], [-13, 8, '#e9c6b0', '#4d6f93', 0.5], [13, 8, '#fbf4e4', '#c9694f', -0.5]].forEach(([x, z, w, r, t], i) => house(k, x, h(x, z) - 0.05, z, 2.3, 1.7 + (i % 2) * 0.5, 2.1, w, r, t));
-  // the pier and its lighthouse
-  k.put('box', '#a77d50', [0, 1.05, R + 3], [2.6, 0.24, 15]); for (let i = 0; i < 6; i++) for (const s of [-1.1, 1.1]) k.put('cyl', '#6d4c31', [s, 0.2, R - 3 + i * 2.6], [0.14, 2.6, 0.14]);
-  const [lx, lz] = [15.5, R - 3]; k.put('rock', '#8a8a92', [lx, 0, lz], [3.4, 1.7, 3]); for (let i = 0; i < 5; i++) k.put('cyl6', i % 2 ? '#fbfaf4' : PEN, [lx, 2 + i * 1.35, lz], [1.15 - i * 0.12, 1.36, 1.15 - i * 0.12]); k.put('cyl', '#26384f', [lx, 8.2, lz], [0.95, 0.2, 0.95]).put('cyl', '#ffe2a0', [lx, 8.8, lz], [0.5, 1, 0.5], [0, 0, 0], [3, 2.1, 0.9]).put('cone', '#26384f', [lx, 9.7, lz], [0.85, 0.85, 0.85]);
+
+  // PBR wooden harbour pier: planked deck, side stringers, pilings and pier-head mooring bollards
+  const pierKit = new Kit(0.35);
+  pierKit.put('box', '#efe1ca', [0, 1.05, R + 3], [2.6, 0.24, 15])
+    .put('box', '#d8c4a6', [-1.24, 1.15, R + 3], [0.16, 0.14, 15.1])
+    .put('box', '#d8c4a6', [1.24, 1.15, R + 3], [0.16, 0.14, 15.1])
+    .put('box', '#c8b090', [0, 1.15, R + 10.5], [2.72, 0.18, 0.22]);
+  for (let i = 0; i < 6; i++) for (const s of [-1.1, 1.1]) pierKit.put('cyl', '#ad977d', [s, 0.2, R - 3 + i * 2.6], [0.15, 2.65, 0.15]);
+  for (const s of [-1.1, 1.1]) pierKit.put('cyl', '#baa48a', [s, 1.38, R + 10.15], [0.17, 0.54, 0.17]);
+  const pierMesh = new T.Mesh(
+    bakeVertexAO(pierKit.build(), { min: 0.68, floorY: -0.9, height: 2.6 }),
+    createPbrMaterial(T, textures, 'wood', { vertexColors: true, normalScale: 0.9, envMapIntensity: 0.95 }),
+  );
+  pierMesh.castShadow = pierMesh.receiveShadow = true; root.add(pierMesh);
+
+  // PBR limestone terrace podium, lighthouse foundation and twin curved stone breakwaters
+  const [lx, lz] = [15.5, R - 3];
+  const stoneKit = new Kit(0.28);
+  stoneKit.put('cyl', '#e8e0cf', [0, top - 1.1, -7], [10.5, 2.6, 8.2])
+    .put('rock', '#c8c6c2', [lx, 0, lz], [3.4, 1.7, 3])
+    .put('cyl6', '#dcd8ce', [lx, 1.12, lz], [1.68, 0.72, 1.68]);
+  // East breakwater linking the quay shore to the lighthouse headland
+  [[9.2, 0.45, R - 3.6, 3.2, 1.4, 2.1, -0.32], [12.1, 0.5, R - 2.6, 3.1, 1.5, 2.1, -0.18], [16.9, 0.36, R + 0.5, 2.6, 1.25, 3.2, 0.34]]
+    .forEach(([x, y, z, sx, sy, sz, ry]) => stoneKit.put('box', '#d6d2c8', [x, y, z], [sx, sy, sz], [0, ry, 0]));
+  // West breakwater mole framing the harbour entrance with stone capping
+  [[-9.4, 0.44, R - 3.6, 3.2, 1.38, 2.1, 0.36], [-12.0, 0.5, R - 1.7, 3.2, 1.46, 2.1, 0.62], [-13.8, 0.52, R + 0.9, 2.8, 1.48, 2.2, 0.92], [-14.5, 0.46, R + 3.4, 2.4, 1.42, 2.4, 0.25]]
+    .forEach(([x, y, z, sx, sy, sz, ry]) => stoneKit.put('box', '#d4d0c6', [x, y, z], [sx, sy, sz], [0, ry, 0]));
+  stoneKit.put('cyl6', '#e4e0d6', [-14.5, 1.24, R + 3.4], [0.92, 0.36, 0.92]);
+  const stoneMesh = new T.Mesh(
+    bakeVertexAO(stoneKit.build(), { min: 0.66, floorY: -0.8, height: 3.4 }),
+    createPbrMaterial(T, textures, 'stone', { vertexColors: true, normalScale: 0.95, envMapIntensity: 0.85 }),
+  );
+  stoneMesh.castShadow = stoneMesh.receiveShadow = true; root.add(stoneMesh);
+
+  // PBR brass bollard caps, breakwater marker and lighthouse gallery bands
+  const brassKit = new Kit(0.65);
+  for (const s of [-1.1, 1.1]) brassKit.put('ball', '#fff0c8', [s, 1.68, R + 10.15], [0.19, 0.14, 0.19]);
+  brassKit.put('cyl', '#fff0c8', [-14.5, 1.56, R + 3.4], [0.22, 0.34, 0.22])
+    .put('cyl', '#fff0c8', [lx, 8.32, lz], [0.98, 0.12, 0.98])
+    .put('cyl', '#fff0c8', [lx, 9.32, lz], [0.58, 0.1, 0.58]);
+  const harbourBrass = new T.Mesh(
+    brassKit.build(),
+    createPbrMaterial(T, textures, 'brass', { color: 0xfff0c8, normalScale: 0.6, envMapIntensity: 1.35 }),
+  );
+  harbourBrass.castShadow = harbourBrass.receiveShadow = true; root.add(harbourBrass);
+
+  for (let i = 0; i < 5; i++) k.put('cyl6', i % 2 ? '#fbfaf4' : PEN, [lx, 2 + i * 1.35, lz], [1.15 - i * 0.12, 1.36, 1.15 - i * 0.12]); k.put('cyl', '#26384f', [lx, 8.2, lz], [0.95, 0.2, 0.95]).put('cyl', '#ffe2a0', [lx, 8.8, lz], [0.5, 1, 0.5], [0, 0, 0], [3, 2.1, 0.9]).put('cone', '#26384f', [lx, 9.7, lz], [0.85, 0.85, 0.85]);
   const beam = buildLighthouseBeam(T, options); beam.group.position.set(lx, 8.8, lz); root.add(beam.group);
   const beacon = beam.group.getObjectByName('bloom-halo') || bloom(beam.group, 8, 0xffc365);
   // lantern posts
@@ -394,25 +466,40 @@ function isletGeometry(kind) {
   return { geo: k.build(), r };
 }
 
-// ---------- a gate: four striped poles with three sails between them ----------
-function buildGate(mat, bloom) {
-  const root = new T.Group(), k = new Kit();
+// ---------- a gate: four striped PBR timber poles, brushed brass fittings and three sails ----------
+function buildGate(textures, bloom) {
+  const root = new T.Group(), postKit = new Kit(0.45), brassKit = new Kit(0.7);
   for (let i = 0; i < 4; i++) {
-    const x = POLE_X[i]; k.put('cyl', '#26384f', [x, 0.1, 0], [0.8, 0.9, 0.8]).put('cyl', '#f0b429', [x, 0.62, 0], [0.62, 0.22, 0.62]);
-    for (let j = 0; j < 7; j++) k.put('cyl', j % 2 ? '#fbfaf4' : '#26384f', [x, 1.2 + j * 0.86, 0], [0.13, 0.88, 0.13]); k.put('ball', '#f0b429', [x, 7.2, 0], 0.27);
+    const x = POLE_X[i];
+    postKit.put('cyl', '#26384f', [x, 0.1, 0], [0.8, 0.9, 0.8]);
+    for (let j = 0; j < 7; j++) postKit.put('cyl', j % 2 ? '#fbfaf4' : '#26384f', [x, 1.2 + j * 0.86, 0], [0.13, 0.88, 0.13]);
+    brassKit.put('cyl', '#fff0c8', [x, 0.62, 0], [0.62, 0.22, 0.62])
+      .put('cyl', '#fff0c8', [x, 3.78, 0], [0.165, 0.18, 0.165])
+      .put('cyl', '#fff0c8', [x, 6.86, 0], [0.2, 0.18, 0.2]);
   }
-  const buoys = new T.Mesh(bakeVertexAO(k.build(), { min: 0.78, height: 3.2 }), mat);
+  const buoys = new T.Mesh(
+    bakeVertexAO(postKit.build(), { min: 0.78, height: 3.2 }),
+    createPbrMaterial(T, textures, 'wood', { map: null, vertexColors: true, normalScale: 0.85, roughness: 0.86, envMapIntensity: 0.92 }),
+  );
   buoys.castShadow = buoys.receiveShadow = true; root.add(buoys);
+  const fittings = new T.Mesh(
+    brassKit.build(),
+    createPbrMaterial(T, textures, 'brass', { color: 0xfff0c8, normalScale: 0.6, envMapIntensity: 1.35 }),
+  );
+  fittings.castShadow = fittings.receiveShadow = true; root.add(fittings);
   const orbGeo = GEO.ball.clone(), ringGeo = GEO.ring.clone();
   const poles = POLE_X.map(x => {
     const orb = new T.Mesh(orbGeo, new T.MeshBasicMaterial({ color: '#c99630' })); orb.position.set(x, 7.2, 0); orb.scale.set(0.32, 0.32, 0.32);
-    const ring = new T.Mesh(ringGeo, new T.MeshLambertMaterial({ color: '#b58424', emissive: '#955422', emissiveIntensity: 0.36 })); ring.position.set(x, 0.76, 0); ring.rotation.x = Math.PI / 2; ring.scale.set(0.68, 0.68, 0.45);
+    const ring = new T.Mesh(ringGeo, createPbrMaterial(T, textures, 'brass', {
+      map: null, color: '#b58424', emissive: '#955422', emissiveIntensity: 0.36, metalness: 0.84, normalScale: 0.6, envMapIntensity: 1.35,
+    }));
+    ring.position.set(x, 0.76, 0); ring.rotation.x = Math.PI / 2; ring.scale.set(0.68, 0.68, 0.45);
     ring.receiveShadow = true; root.add(orb, ring);
     const beacon = bloom(root, 4.6, 0xffc05c); beacon.position.copy(orb.position);
     return { x, orb, ring, beacon, glow: 0, want: 0, kind: 0 };
   });
   const arches = CHANNELS.map(cx => {
-    const ak = new Kit(), segs = 6;
+    const ak = new Kit(0.6), segs = 6;
     for (let s = 0; s < segs; s++) {
       const u0 = -1 + (2 * s) / segs, u1 = -1 + (2 * (s + 1)) / segs;
       const x0 = cx + u0 * (HALF - 0.12), x1 = cx + u1 * (HALF - 0.12);
@@ -421,7 +508,10 @@ function buildGate(mat, bloom) {
       ak.put('box', '#ffffff', [(x0 + x1) * 0.5, (y0 + y1) * 0.5, 0], [len + 0.08, 0.15, 0.15], [0, 0, Math.atan2(dy, dx)]);
       if (s === 2) ak.put('box', '#ffffff', [cx, 7.72, 0], [0.28, 0.28, 0.22], [0, 0, Math.PI / 4]);
     }
-    const am = new T.MeshLambertMaterial({ color: '#b88c3a', emissive: '#b88c3a', emissiveIntensity: 0.28, transparent: true, opacity: 0.32 });
+    const am = createPbrMaterial(T, textures, 'brass', {
+      map: null, color: '#b88c3a', emissive: '#b88c3a', emissiveIntensity: 0.28,
+      transparent: true, opacity: 0.32, metalness: 0.82, normalScale: 0.55, envMapIntensity: 1.25,
+    });
     const mesh = new T.Mesh(ak.build(), am); mesh.castShadow = mesh.receiveShadow = true; root.add(mesh);
     return { mesh, mat: am };
   });
@@ -655,6 +745,11 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   applyFilmicRenderer(T, renderer, { exposure: 1.08, shadows: true });
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(56, 1, 0.3, 900);
+  const hdri = createHdriSky(T, renderer, { preset: 'day', scene, applyBackground: false });
+  const post = createPostPipeline(T, renderer, scene, camera, {
+    preset: 'maritime', bloomStrength: 0.22, bloomThreshold: 0.8,
+    vignette: 0.22, saturation: 1.08, contrast: 1.04, reducedMotion,
+  });
   const cameraRig = createDampedCameraRig(camera, { stiffness: reducedMotion ? 16 : 10, swayX: 0.085, swayY: 0.055, reducedMotion });
   const textures = createSurfaceTextures(T), haloMap = textures.bloomHalo, owned = [];
   const modelOptions = { textures, reducedMotion };
@@ -697,7 +792,7 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
     shadow.scale.y = 2.05; b.shadow = shadow;
     return b;
   });
-  const gate = teams ? null : buildGate(mat, bloom); if (gate) { gate.root.visible = false; scene.add(gate.root); }
+  const gate = teams ? null : buildGate(textures, bloom); if (gate) { gate.root.visible = false; scene.add(gate.root); }
   const isle = buildIsland(island, mat, bloom, modelOptions); scene.add(isle.root); lit.forEach((on, i) => { if (on) isle.light(i, true); });
   const isletKinds = [0, 1, 2, 3].map(isletGeometry), ISLETS = 12;
   const islets = Array.from({ length: ISLETS }, (_, i) => {
@@ -707,15 +802,32 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
     return { m, r: kind.r, mark };
   });
 
-  const reef = (() => { const k = new Kit(); [[0, 0, 0, 1.9, 1.7], [-1.7, -0.3, 0.8, 1.2, 1.1], [1.6, -0.3, 0.5, 1.3, 1.25], [0.4, -0.3, 1.7, 1, 0.9], [-0.7, -0.4, -1.4, 1.2, 1]].forEach(([x, y, z, r, h], i) => k.put('rock', i % 2 ? '#6f7078' : '#85868d', [x, y, z], [r, h, r], [i, i * 2, 0])); const m = new T.Mesh(k.build(), mat); m.visible = false; scene.add(m); return { m, up: 0, want: 0, x: 0, s: 0 }; })();
+  const reef = (() => {
+    const k = new Kit(0.35);
+    [[0, 0, 0, 1.9, 1.7], [-1.7, -0.3, 0.8, 1.2, 1.1], [1.6, -0.3, 0.5, 1.3, 1.25], [0.4, -0.3, 1.7, 1, 0.9], [-0.7, -0.4, -1.4, 1.2, 1]]
+      .forEach(([x, y, z, r, h], i) => k.put('rock', i % 2 ? '#8f929c' : '#a7aab4', [x, y, z], [r, h, r], [i, i * 2, 0]));
+    const m = new T.Mesh(k.build(), createPbrMaterial(T, textures, 'stone', { vertexColors: true, normalScale: 1.0, envMapIntensity: 0.78 }));
+    m.visible = false; scene.add(m); return { m, up: 0, want: 0, x: 0, s: 0 };
+  })();
 
-  const coinMesh = new T.InstancedMesh(new T.CylinderGeometry(0.5, 0.5, 0.13, 14).rotateX(Math.PI / 2), new T.MeshLambertMaterial({ color: '#ffc531', emissive: '#a86400' }), 24); coinMesh.frustumCulled = false; coinMesh.count = 0; scene.add(coinMesh);
+  const coinMesh = new T.InstancedMesh(
+    new T.CylinderGeometry(0.5, 0.5, 0.13, 14).rotateX(Math.PI / 2),
+    createPbrMaterial(T, textures, 'brass', { color: '#ffdf70', emissive: '#945600', emissiveIntensity: 0.75, metalness: 0.9, envMapIntensity: 1.4 }),
+    24,
+  );
+  coinMesh.frustumCulled = false; coinMesh.count = 0; scene.add(coinMesh);
   const treasure = new T.InstancedMesh(bakeVertexAO(buildTreasure(), { min: 0.72 }), mat, 24), chestHalos = [];
   treasure.count = 0; treasure.frustumCulled = false; scene.add(treasure);
   const manta = buildManta(); scene.add(manta.group);
   let coins = [], battle = null, storm = 0;
   const violetSky = new T.Color('#473773'), stormWater = new T.Color('#09213f'), dusk = new T.Color('#172044');
-  const line = teams ? (() => { const k = new Kit(); for (const x of [-12.5, 12.5]) { k.put('cyl', '#26384f', [x, 0.1, 0], [0.9, 0.9, 0.9]); for (let j = 0; j < 7; j++) k.put('cyl', j % 2 ? '#fbfaf4' : PEN, [x, 1.1 + j, 0], [0.17, 1, 0.17]); } for (let i = 0; i < 25; i++) k.put('box', (i % 2) ? '#fbfaf4' : '#19212b', [-12 + i, 7.2 - Math.sin((i / 24) * Math.PI) * 0.8, 0], [1, 0.9, 0.06]); const m = new T.Mesh(k.build(), mat); scene.add(m); return m; })() : null;
+  const line = teams ? (() => {
+    const k = new Kit(0.45);
+    for (const x of [-12.5, 12.5]) { k.put('cyl', '#26384f', [x, 0.1, 0], [0.9, 0.9, 0.9]); for (let j = 0; j < 7; j++) k.put('cyl', j % 2 ? '#fbfaf4' : PEN, [x, 1.1 + j, 0], [0.17, 1, 0.17]); }
+    for (let i = 0; i < 25; i++) k.put('box', (i % 2) ? '#fbfaf4' : '#19212b', [-12 + i, 7.2 - Math.sin((i / 24) * Math.PI) * 0.8, 0], [1, 0.9, 0.06]);
+    const m = new T.Mesh(k.build(), createPbrMaterial(T, textures, 'wood', { map: null, vertexColors: true, normalScale: 0.8, roughness: 0.84, envMapIntensity: 0.92 }));
+    scene.add(m); return m;
+  })() : null;
 
   if (line) line.castShadow = line.receiveShadow = true;
   const dolphinG = (() => { const k = new Kit(); k.put('ball', '#5f7f9c', [0, 0, 0], [0.42, 0.45, 1.45]).put('ball', '#dbe5ea', [0, -0.12, -0.1], [0.34, 0.36, 1.2]).put('cone', '#5f7f9c', [0, 0.02, -1.6], [0.17, 0.7, 0.14], [-Math.PI / 2, 0, 0]).put('pyr', '#4d6c88', [0, 0.52, 0.15], [0.1, 0.55, 0.32], [-0.4, 0, 0]).put('box', '#4d6c88', [0, 0.05, 1.55], [1.05, 0.08, 0.42]); return k.build(); })();
@@ -759,8 +871,37 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
   for (const k of COLORS) { cur[k] = new T.Color(); want[k] = new T.Color(); eff[k] = new T.Color(); }
   const glance = { x: 0, z: 0, t: 0 }; let time = 0, W = 1, H = 1, ratio = 1, inset = { top: 0, bottom: 0 }, bank = 0, surge = 0, surgePeak = 0, goldWake = 0, feverOn = false, feverMix = 0, repairGlow = 0, fov = 56, harbour = 900, gateS = -99, first = true, orbit = 0;
   let weather = 'clear', rainOn = false, rainMix = 0, lightning = 0, lightningWait = 5.5, timeMode = 'auto', autoMood = 0, moodBoost = 0, cameraView = 'chase', camSnap = true;
+  let hdriPreset = 'day', postPreset = 'maritime', postBaseBloom = 0.22;
+  let prevBoatX = 0, steerBlur = 0, impactBlur = 0, recoilDir = 0;
+  const postBlurDir = [0, 0];
+  const postOpts = { motionBlur: 0, blurDir: postBlurDir, bloomStrength: postBaseBloom };
+  const POST_BLOOM = { maritime: 0.22, sunset: 0.28, storm: 0.22, boss: 0.32 };
   const camCur = { ...CAM_RIGS.chase };
   const eyeTo = new T.Vector3(), lookTo = new T.Vector3(), m4 = new T.Matrix4(), q4 = new T.Quaternion(), v3 = new T.Vector3(), scaleV = new T.Vector3(), one = new T.Vector3(1, 1, 1), up = new T.Vector3(0, 1, 0), tmp = new T.Color(), dir = new T.Vector3();
+
+  function syncAtmosphere() {
+    const nextHdri = battle?.active ? 'boss'
+      : rainOn ? 'storm'
+      : timeMode === 'night' ? 'night'
+      : timeMode === 'sunset' ? 'sunset'
+      : timeMode === 'day' ? 'day'
+      : autoMood >= 3.65 ? 'night'
+      : autoMood >= 2.5 ? 'sunset'
+      : 'day';
+    if (nextHdri !== hdriPreset) {
+      hdriPreset = nextHdri;
+      hdri.setPreset(nextHdri);
+    }
+    const nextPost = nextHdri === 'boss' ? 'boss'
+      : nextHdri === 'storm' ? 'storm'
+      : nextHdri === 'sunset' ? 'sunset'
+      : 'maritime';
+    if (nextPost !== postPreset) {
+      postPreset = nextPost;
+      postBaseBloom = POST_BLOOM[nextPost] ?? 0.22;
+      post.setPreset(nextPost);
+    }
+  }
 
   function applyPreset(m, now) {
     for (let i = 0; i < COLORS.length; i++) want[COLORS[i]].set(m[COLORS[i]]);
@@ -786,6 +927,7 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
     mood(n, now = false) {
       autoMood = clamp(n, 0, 4);
       if (timeMode === 'auto') applyAutoMood(autoMood, now);
+      syncAtmosphere();
     },
     setWeather(mode, now = false) {
       if (mode === 'day' || mode === 'sunset' || mode === 'night') this.setTimeMode(mode, now);
@@ -794,6 +936,7 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
       if (now) { rainMix = rainOn ? 1 : 0; lightning = 0; }
       if (!rainOn) lightning = 0;
       else if (lightningWait > 8) lightningWait = 4 + Math.random() * 4;
+      syncAtmosphere();
     },
     setTimeMode(mode, now = false) {
       timeMode = mode === 'day' || mode === 'night' || mode === 'sunset' ? mode : 'auto';
@@ -802,6 +945,7 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
       else if (timeMode === 'sunset') applyPreset(MOODS[3], now);
       else if (timeMode === 'night') applyPreset(NIGHT_MOOD, now);
       else applyAutoMood(autoMood, now);
+      syncAtmosphere();
     },
     setCameraView(mode, now = false) {
       cameraView = mode === 'close' || mode === 'aerial' ? mode : 'chase';
@@ -812,9 +956,17 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
       if (active && !battle) battle = buildBattle(scene, boats[0], modelOptions, bloom, cameraRig);
       battle?.set(active,hpRatio,name);
       if (active && (first || reducedMotion)) storm = 1;
+      syncAtmosphere();
     },
-    fireBroadside(fromSide = 0, { crit = false } = {}) { battle?.fire(fromSide,crit); },
-    bossStrike() { battle?.strike(); },
+    fireBroadside(fromSide = 0, { crit = false } = {}) {
+      recoilDir = fromSide ? -Math.sign(fromSide) : 0;
+      if (!reducedMotion && battle?.active) impactBlur = Math.max(impactBlur, crit ? 0.44 : 0.3);
+      battle?.fire(fromSide,crit);
+    },
+    bossStrike() {
+      if (!reducedMotion && battle?.active) impactBlur = Math.max(impactBlur, 0.32);
+      battle?.strike();
+    },
     setHarbour(s) { harbour = s; },
     setFever(on) { feverOn = !!on; },
     setGate(s, texts) {
@@ -921,10 +1073,13 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
       this.sparkle(x, y, -s, '#ffd76a', fullWave ? 18 : 13, fullWave ? 5.0 : 4.1, 0.72, 4.5);
       this.sparkle(x, y + 0.25, -s, '#fff8d6', fullWave ? 12 : 8, fullWave ? 3.2 : 2.3, fullWave ? 1.08 : 0.92, 1.8);
     },
-    shake(k) { cameraRig.impulse(0.16 * k, -0.22 * k, 0.24 * k); },
+    shake(k) {
+      cameraRig.impulse(0.16 * k, -0.22 * k, 0.24 * k);
+      if (!reducedMotion) impactBlur = Math.max(impactBlur, clamp(k * 0.28, 0, 0.42));
+    },
     setInset(top, bottom) { inset.top = top; inset.bottom = bottom; },
-    resize(w, h, dpr) { W = w; H = h; ratio = dpr; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); camera.aspect = w / h; },
-    lowerQuality() { if (ratio <= 1) return false; ratio = Math.max(1, ratio - 0.35); renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); return true; },
+    resize(w, h, dpr) { W = w; H = h; ratio = dpr; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); camera.aspect = w / h; post.resize(w, h, dpr); },
+    lowerQuality() { if (ratio <= 1) return false; ratio = Math.max(1, ratio - 0.35); renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); post.resize(W, H, ratio); return true; },
     // view: { mode: 'sail' | 'harbour' | 'race', fast: 0…1 }
     update(dt, view) {
       time += dt; orbit += dt;
@@ -1246,11 +1401,41 @@ export function createWorld(canvas, { island = 'education', lit = [], teams = nu
       }
       const ptScale = (H * ratio) / (2 * Math.tan((camera.fov * Math.PI) / 360));
       for (let i = 0; i < glowLayers.length; i++) glowLayers[i].scale.value = ptScale;
-      renderer.render(scene, camera);
+      // Subtle velocity motion blur from lane steering, Tradewind Fever surges and cannon/tentacle recoil
+      if (dt > 0) {
+        const vx = snap ? 0 : (me.x - prevBoatX) / dt;
+        prevBoatX = me.x;
+        const targetSteer = sailing && !reducedMotion ? clamp((Math.abs(vx) - 1.2) / 18, 0, 1) * Math.sign(vx) : 0;
+        steerBlur += (targetSteer - steerBlur) * Math.min(1, dt * 12);
+        impactBlur = Math.max(0, impactBlur - dt * 3.4);
+      } else {
+        prevBoatX = me.x;
+      }
+      if (reducedMotion || (!sailing && view.mode !== 'race')) {
+        postOpts.motionBlur = 0;
+        postBlurDir[0] = 0; postBlurDir[1] = 0;
+      } else {
+        const steerAmt = Math.abs(steerBlur) * 0.32;
+        const speedAmt = sailing ? (feverMix * 0.14 + clamp(surge, 0, 1.2) * 0.2 + (view.fast || 0) * 0.06) : 0;
+        const recoilAmt = Math.max(me.recoil * 0.38, impactBlur);
+        const totalBlur = clamp(Math.max(steerAmt + speedAmt * 0.55, speedAmt, recoilAmt), 0, 0.52);
+        postOpts.motionBlur = totalBlur > 0.008 ? totalBlur : 0;
+        if (steerAmt > speedAmt * 0.85 && steerAmt > recoilAmt * 0.75) {
+          postBlurDir[0] = -steerBlur; postBlurDir[1] = 0;
+        } else if (recoilAmt > speedAmt && recoilDir !== 0) {
+          postBlurDir[0] = recoilDir * 0.85; postBlurDir[1] = 0.25;
+        } else {
+          postBlurDir[0] = 0; postBlurDir[1] = 0;
+        }
+      }
+      postOpts.bloomStrength = postBaseBloom + feverMix * 0.07 + lightning * 0.12 + me.recoil * 0.08;
+      post.render(dt, postOpts);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      post.dispose();
+      hdri.dispose();
       // Detach kit meshes before traversing so only the texture set frees their shared maps.
       for (const mesh of owned) mesh.dispose();
       owned.length = 0;

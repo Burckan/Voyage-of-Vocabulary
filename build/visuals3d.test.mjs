@@ -25,14 +25,17 @@ function withCanvas(run, context = true) {
   }) };
   try { return run(); } finally { if (before === undefined) delete globalThis.document; else globalThis.document = before; }
 }
-const MAPS = ['stone', 'wood', 'brass', 'sail', 'marble', 'contactShadow', 'godRay', 'bloomHalo'], TILES = MAPS.slice(0, 5);
+const CANVAS_MAPS = ['stone', 'wood', 'brass', 'sail', 'marble', 'contactShadow', 'godRay', 'bloomHalo'];
+const TILES = CANVAS_MAPS.slice(0, 5);
+const PBR_MAPS = TILES.flatMap(k => [`${k}Normal`, `${k}Rough`]);
+const MAPS = [...CANVAS_MAPS, ...PBR_MAPS];
 
 test('every Three.js name in the module exists in our small three.js', () => {
   const used = new Set([...code.matchAll(/\bT\.([A-Za-z_]\w*)/g)].map(m => m[1]));
   for (const m of code.matchAll(/import\s*\{([^}]*)\}\s*from\s*'\.\/three\.js'/g)) for (const n of m[1].split(',')) used.add(n.trim().split(/\s+as\s+/)[0]);
-  assert.ok(used.size > 12);
+  assert.ok(used.size > 20);
   for (const name of used) assert.ok(name in T, `three.js does not export ${name}`);
-  assert.equal(Object.keys(T).length, 41);
+  assert.equal(Object.keys(T).length, 55);
 });
 
 test('house rules: recorded voices only, no web addresses, no Turkish dotted or dotless i', () => {
@@ -53,8 +56,25 @@ test('applyFilmicRenderer sets the curve, the colour space and the shadows', () 
   assert.doesNotThrow(() => V.applyFilmicRenderer(T, {}));
 });
 
-test('without a canvas every map is null and dispose still works', () => {
-  const check = () => { const s = V.createSurfaceTextures(T); for (const k of MAPS) assert.equal(s[k], null, k); s.dispose(); s.dispose(); };
+test('without a canvas canvas-painted maps are null while DataTexture PBR maps still build and dispose', () => {
+  const check = () => {
+    const s = V.createSurfaceTextures(T);
+    for (const k of CANVAS_MAPS) assert.equal(s[k], null, k);
+    for (const k of PBR_MAPS) {
+      const dt = s[k];
+      assert.ok(dt && dt.isDataTexture, `${k} builds without DOM canvas`);
+      assert.equal(dt.colorSpace, T.LinearSRGBColorSpace, `${k} linear`);
+      assert.equal(dt.wrapS, T.RepeatWrapping, `${k} wrapS`);
+      assert.equal(dt.wrapT, T.RepeatWrapping, `${k} wrapT`);
+      assert.equal(dt.magFilter, T.LinearFilter, `${k} magFilter`);
+      assert.equal(dt.minFilter, T.LinearFilter, `${k} minFilter`);
+      assert.equal(dt.flipY, true, `${k} aligns with canvas albedo`);
+    }
+    const built = PBR_MAPS.map(k => s[k]), seen = freed(...built);
+    s.dispose(); s.dispose();
+    assert.equal(seen.size, PBR_MAPS.length);
+    for (const k of PBR_MAPS) assert.equal(s[k], null, `${k} cleared after dispose`);
+  };
   check();
   withCanvas(check, false);
 });
@@ -62,15 +82,21 @@ test('without a canvas every map is null and dispose still works', () => {
 test('maps: tiling, colour space, one painting each, clean dispose', () => withCanvas(() => {
   const s = V.createSurfaceTextures(T);
   assert.deepEqual(Object.keys(s).filter(k => k !== 'dispose'), MAPS);
-  for (const k of MAPS) {
+  for (const k of CANVAS_MAPS) {
     const tex = s[k], tile = TILES.includes(k);
     assert.ok(tex.isTexture, k); assert.equal(s[k], tex, `${k} is painted once`);
-    assert.equal(tex.wrapS === 1000 && tex.wrapT === 1000, tile, `${k} wrap`);
+    assert.equal(tex.wrapS === T.RepeatWrapping && tex.wrapT === T.RepeatWrapping, tile, `${k} wrap`);
     if (tile) assert.equal(tex.colorSpace, T.SRGBColorSpace, k);
+  }
+  for (const k of PBR_MAPS) {
+    const tex = s[k];
+    assert.ok(tex.isDataTexture, k); assert.equal(s[k], tex, `${k} is generated once`);
+    assert.equal(tex.wrapS, T.RepeatWrapping); assert.equal(tex.wrapT, T.RepeatWrapping);
+    assert.equal(tex.colorSpace, T.LinearSRGBColorSpace);
   }
   const all = MAPS.map(k => s[k]), seen = freed(...all);
   s.dispose();
-  assert.equal(seen.size, MAPS.length); assert.equal(s.wood, null);
+  assert.equal(seen.size, MAPS.length); assert.equal(s.wood, null); assert.equal(s.woodNormal, null);
 }));
 
 test('surface maps have detail and no visible join; soft maps fade to nothing at the border', () => withCanvas(() => {
@@ -141,10 +167,32 @@ test('contact shadow lies flat, writes no depth and leaves the shared map alone'
 }));
 
 const tex = new T.CanvasTexture({ width: 1, height: 1 });
+const mockRenderer = () => {
+  let target = null;
+  const calls = [];
+  return {
+    toneMapping: T.ACESFilmicToneMapping,
+    toneMappingExposure: 1.08,
+    outputColorSpace: T.SRGBColorSpace,
+    shadowMap: { enabled: true, type: T.PCFShadowMap, autoUpdate: true },
+    xr: { enabled: false },
+    domElement: { width: 640, height: 360 },
+    calls,
+    getContext: () => null,
+    getDrawingBufferSize: v => v.set(640, 360),
+    getRenderTarget: () => target,
+    setRenderTarget: rt => { target = rt; calls.push(['setRenderTarget', rt]); },
+    clear: () => calls.push(['clear']),
+    render: (sc, cam) => calls.push(['render', sc, cam, target]),
+  };
+};
 const SHADERS = {
   water: () => V.createWaterShader(T), pool: () => V.createWaterShader(T, { radius: 3 }), foliage: () => V.createWindFoliageShader(T),
   shaft: () => V.createVolumetricShaft(T, tex).material, 'shaft without a map': () => V.createVolumetricShaft(T, null).material,
   halo: () => V.createBloomHalo(T, tex).material, 'halo without a map': () => V.createBloomHalo(T, null).material, fireflies: () => V.createFireflyField(T).points.material,
+  planarReflection: () => { const p = V.createPlanarReflection(T); p.renderTarget.dispose(); return p.mesh.material; },
+  'planarReflection pool': () => { const p = V.createPlanarReflection(T, { radius: 4 }); p.renderTarget.dispose(); return p.mesh.material; },
+  postPipeline: () => { const p = V.createPostPipeline(T, mockRenderer(), new T.Scene(), camera()); p.renderTarget.dispose(); return p.material; },
 };
 for (const [name, make] of Object.entries(SHADERS)) test(`shader text: ${name}`, () => {
   const m = make(), declared = new Set(), varyings = [new Set(), new Set()];
@@ -249,6 +297,289 @@ test('camera breathing and push: small, temporary, and off for reduced motion', 
 
 test('nothing is created inside the frame functions', () => {
   const rig = V.createDampedCameraRig(camera()), flies = V.createFireflyField(T);
+  const refl = V.createPlanarReflection(T), post = V.createPostPipeline(T, mockRenderer(), new T.Scene(), camera());
   const aim = /function aim\(\) \{[\s\S]*?\n  \}/.exec(code)[0], settle = /function settle\([\s\S]*?\n  \}/.exec(code)[0];
-  for (const f of [rig.update, rig.impulse, flies.update, aim, settle]) assert.doesNotMatch(String(f), /\bnew\b|\.clone\(|=>|\[\s*[\w'"]+\s*,/);
+  for (const f of [rig.update, rig.impulse, flies.update, refl.render, refl.update, post.render, aim, settle]) {
+    assert.doesNotMatch(String(f), /\bnew\b|\.clone\(|=>|\[\s*[\w'"]+\s*,/);
+  }
+  flies.dispose(); refl.dispose(); post.dispose();
+});
+
+test('noise2 and fbm2: deterministic, bounded in [0, 1], smooth, works on negatives and odd inputs', () => {
+  let loN = 1, hiN = 0, loF = 1, hiF = 0;
+  for (let i = -30; i <= 30; i++) for (let j = -20; j <= 20; j += 3) {
+    const x = i * 0.37, y = j * 0.41;
+    const n = V.noise2(x, y), f = V.fbm2(x, y, 4);
+    assert.ok(n >= 0 && n <= 1, `noise2 out of range: ${n}`);
+    assert.ok(f >= 0 && f <= 1, `fbm2 out of range: ${f}`);
+    assert.equal(n, V.noise2(x, y), 'noise2 deterministic');
+    assert.equal(f, V.fbm2(x, y, 4), 'fbm2 deterministic');
+    loN = Math.min(loN, n); hiN = Math.max(hiN, n);
+    loF = Math.min(loF, f); hiF = Math.max(hiF, f);
+  }
+  assert.ok(hiN - loN > 0.7, 'noise2 spans range');
+  assert.ok(hiF - loF > 0.35, 'fbm2 spans range');
+  // Continuity check: nearby points have small delta
+  assert.ok(Math.abs(V.noise2(2.5, -1.3) - V.noise2(2.501, -1.3)) < 0.01);
+  assert.equal(V.fbm2(1.2, 3.4, 1), V.noise2(1.2, 3.4));
+  assert.equal(V.noise2(NaN, 0), 0.5);
+  assert.equal(V.fbm2(Infinity, -2, 4), 0.5);
+});
+
+test('normal and roughness maps: valid tangent normals, grayscale roughness, realistic spread', () => {
+  const s = V.createSurfaceTextures(T);
+  const means = {};
+  for (const kind of TILES) {
+    const nTex = s[`${kind}Normal`], rTex = s[`${kind}Rough`];
+    const nd = nTex.image.data, rd = rTex.image.data;
+    assert.equal(nTex.image.width, 256); assert.equal(nTex.image.height, 256);
+    let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255;
+    for (let i = 0; i < nd.length; i += 4) {
+      minR = Math.min(minR, nd[i]); maxR = Math.max(maxR, nd[i]);
+      minG = Math.min(minG, nd[i + 1]); maxG = Math.max(maxG, nd[i + 1]);
+      minB = Math.min(minB, nd[i + 2]);
+      assert.equal(nd[i + 3], 255);
+    }
+    assert.ok(minB >= 128, `${kind}Normal tangent Z always faces outward (${minB})`);
+    assert.ok(Math.max(maxR - minR, maxG - minG) > 35, `${kind}Normal has crisp relief`);
+
+    let lo = 255, hi = 0, sum = 0;
+    for (let i = 0; i < rd.length; i += 4) {
+      assert.equal(rd[i], rd[i + 1], `${kind}Rough grayscale`);
+      assert.equal(rd[i], rd[i + 2], `${kind}Rough grayscale`);
+      assert.equal(rd[i + 3], 255);
+      lo = Math.min(lo, rd[i]); hi = Math.max(hi, rd[i]); sum += rd[i];
+    }
+    assert.ok(hi - lo > 25, `${kind}Rough is not flat (${lo}..${hi})`);
+    means[kind] = sum / (rd.length / 4);
+  }
+  assert.ok(means.marble < means.stone && means.brass < means.sail, `glossy < matte (${JSON.stringify(means)})`);
+  s.dispose();
+});
+
+test('createPbrMaterial configures MeshStandardMaterial per kind with overrides', () => withCanvas(() => {
+  const s = V.createSurfaceTextures(T);
+  for (const kind of TILES) {
+    const m = V.createPbrMaterial(T, s, kind);
+    assert.equal(m.isMeshStandardMaterial, true, kind);
+    assert.equal(m.map, s[kind], kind);
+    assert.equal(m.normalMap, s[`${kind}Normal`], kind);
+    assert.equal(m.roughnessMap, s[`${kind}Rough`], kind);
+    assert.ok(m.normalScale.x > 0 && m.normalScale.y > 0, kind);
+    m.dispose();
+  }
+  const brass = V.createPbrMaterial(T, s, 'brass');
+  const sail = V.createPbrMaterial(T, s, 'sail');
+  assert.ok(brass.metalness > 0.7 && sail.metalness < 0.1);
+  brass.dispose(); sail.dispose();
+
+  const custom = V.createPbrMaterial(T, s, 'stone', {
+    color: 0x224466, vertexColors: true, side: T.DoubleSide, emissive: 0x331100, emissiveIntensity: 0.4,
+    transparent: true, opacity: 0.75, normalScale: [1.2, 0.8], roughness: 0.65, metalness: 0.25, envMapIntensity: 1.5,
+  });
+  assert.equal(custom.color.getHex(), 0x224466);
+  assert.equal(custom.vertexColors, true);
+  assert.equal(custom.side, T.DoubleSide);
+  assert.equal(custom.emissive.getHex(), 0x331100);
+  assert.equal(custom.emissiveIntensity, 0.4);
+  assert.equal(custom.transparent, true);
+  assert.equal(custom.opacity, 0.75);
+  near(custom.normalScale.x, 1.2); near(custom.normalScale.y, 0.8);
+  assert.equal(custom.roughness, 0.65); assert.equal(custom.metalness, 0.25); assert.equal(custom.envMapIntensity, 1.5);
+  custom.dispose();
+
+  // Works safely with null textures and unknown kind
+  const bare = V.createPbrMaterial(T, null, 'unknown');
+  assert.equal(bare.map, null); assert.equal(bare.normalMap, null); assert.ok(bare.roughness > 0.5 && bare.roughness < 1);
+  bare.dispose();
+  s.dispose();
+}));
+
+test('createHdriSky builds equirectangular DataTexture for all 6 presets, falls back without WebGL and disposes cleanly', () => {
+  const scene = new T.Scene();
+  const hdri = V.createHdriSky(T, mockRenderer(), { preset: 'day', scene, applyBackground: true });
+  assert.ok(hdri.skyTexture && hdri.skyTexture.isDataTexture);
+  assert.equal(hdri.skyTexture.image.width, 256); assert.equal(hdri.skyTexture.image.height, 128);
+  assert.equal(hdri.skyTexture.mapping, T.EquirectangularReflectionMapping);
+  assert.equal(hdri.skyTexture.colorSpace, T.SRGBColorSpace);
+  assert.equal(hdri.skyTexture.wrapS, T.RepeatWrapping); assert.equal(hdri.skyTexture.wrapT, T.ClampToEdgeWrapping);
+  assert.equal(hdri.envMap, hdri.skyTexture, 'Node mock without WebGL falls back to equirectangular DataTexture');
+  assert.equal(scene.environment, hdri.envMap);
+  assert.equal(scene.background, hdri.skyTexture);
+
+  const presets = ['sunset', 'storm', 'night', 'crypt', 'boss', 'day'];
+  const means = {};
+  for (const name of presets) {
+    const prev = hdri.skyTexture, seen = freed(prev);
+    hdri.setPreset(name);
+    assert.equal(seen.size, 1, `previous sky texture disposed on setPreset(${name})`);
+    assert.equal(hdri.preset, name);
+    assert.equal(scene.environment, hdri.envMap);
+    assert.equal(scene.background, hdri.skyTexture);
+    const d = hdri.skyTexture.image.data;
+    let sumR = 0, sumB = 0;
+    for (let i = 0; i < d.length; i += 4) { sumR += d[i]; sumB += d[i + 2]; assert.equal(d[i + 3], 255); }
+    means[name] = { r: sumR / (d.length / 4), b: sumB / (d.length / 4) };
+  }
+  assert.ok(means.day.b > means.night.b * 2, 'day is brighter than night');
+  assert.ok(means.boss.r > means.boss.b * 1.5, 'boss preset has red glow');
+  assert.ok(means.sunset.r > means.night.r * 2, 'sunset is warmer than night');
+
+  const last = hdri.skyTexture, seen = freed(last);
+  hdri.dispose(); hdri.dispose();
+  assert.equal(seen.size, 1);
+  assert.equal(scene.environment, null);
+  assert.equal(scene.background, null);
+  assert.equal(hdri.envMap, null);
+
+  // applyBackground: false leaves scene.background untouched
+  const s2 = new T.Scene();
+  s2.background = new T.Color(0x112233);
+  const h2 = V.createHdriSky(T, null, { preset: 'crypt', scene: s2, applyBackground: false });
+  assert.equal(s2.environment, h2.envMap);
+  assert.equal(s2.background.getHex(), 0x112233);
+  h2.dispose();
+  assert.equal(s2.environment, null);
+  assert.equal(s2.background.getHex(), 0x112233);
+});
+
+test('createSubsurfaceMaterial injects valid SSS uniforms and fragment hook', () => {
+  const mat = V.createSubsurfaceMaterial(T, {
+    color: 0xffeacc, sssColor: 0xffaa44, thickness: 0.72, power: 2.8,
+    lightDir: [0, 3, -4], side: T.DoubleSide, transparent: true, opacity: 0.9,
+  });
+  assert.equal(mat.isMeshStandardMaterial, true);
+  assert.equal(mat.side, T.DoubleSide);
+  assert.equal(mat.transparent, true);
+  assert.equal(mat.opacity, 0.9);
+  const u = mat.userData.sssUniforms;
+  assert.ok(u && u.uSssColor && u.uSssLightDir && u.uSssThickness && u.uSssPower);
+  assert.equal(u.uSssColor.value.getHex(), 0xffaa44);
+  near(u.uSssLightDir.value.length(), 1);
+  near(u.uSssLightDir.value.y, 0.6); near(u.uSssLightDir.value.z, -0.8);
+  assert.equal(u.uSssThickness.value, 0.72);
+  assert.equal(u.uSssPower.value, 2.8);
+
+  // Simulate Three.js onBeforeCompile hook
+  const fakeShader = { uniforms: {}, fragmentShader: '#include <common>\nvoid main() {\n#include <opaque_fragment>\n}' };
+  mat.onBeforeCompile(fakeShader);
+  assert.equal(fakeShader.uniforms.uSssColor, u.uSssColor);
+  assert.equal(fakeShader.uniforms.uSssThickness, u.uSssThickness);
+  assert.match(fakeShader.fragmentShader, /uniform vec3 uSssColor;/);
+  assert.match(fakeShader.fragmentShader, /outgoingLight \+= uSssColor/);
+  assert.match(fakeShader.fragmentShader, /pow\(max\(/);
+  assert.match(fakeShader.fragmentShader, /#include <opaque_fragment>/);
+
+  // Bad lightDir repaired; side: null omitted (keeps default FrontSide)
+  const fallback = V.createSubsurfaceMaterial(T, { lightDir: [0, 0, 0] });
+  near(fallback.userData.sssUniforms.uSssLightDir.value.y, 1);
+  assert.equal(fallback.side, 0);
+  mat.dispose(); fallback.dispose();
+});
+
+test('createPlanarReflection mirrors camera, hides meshes cleanly, updates uniforms and disposes', () => {
+  const scene = new T.Scene();
+  const extra = new T.Object3D();
+  extra.visible = true;
+  const alreadyHidden = new T.Object3D();
+  alreadyHidden.visible = false;
+  scene.add(extra, alreadyHidden);
+
+  const refl = V.createPlanarReflection(T, { size: 20, resolution: 128, planeY: 1.5, tint: 0x2288aa, reflectivity: 0.6, ripple: 0.02, opacity: 0.85, radius: 9 });
+  scene.add(refl.mesh);
+  near(refl.mesh.rotation.x, -Math.PI / 2);
+  near(refl.mesh.position.y, 1.5);
+  assert.equal(refl.mesh.renderOrder, -1);
+  assert.equal(refl.renderTarget.width, 128); assert.equal(refl.renderTarget.height, 128);
+
+  const r = mockRenderer();
+  const cam = new T.PerspectiveCamera(45, 1.6, 0.1, 200);
+  cam.position.set(2, 5.5, 10);
+  cam.lookAt(0, 1.5, 0);
+  cam.updateMatrixWorld(true);
+
+  let visDuringRender = null;
+  const origRender = r.render;
+  r.render = (sc, mirrorCam) => {
+    visDuringRender = { self: refl.mesh.visible, extra: extra.visible, hidden: alreadyHidden.visible, shadowAuto: r.shadowMap.autoUpdate };
+    // Verify mirrored camera position across planeY = 1.5: 2 * 1.5 - 5.5 = -2.5
+    near(mirrorCam.position.x, 2, 1e-6);
+    near(mirrorCam.position.y, -2.5, 1e-6);
+    near(mirrorCam.position.z, 10, 1e-6);
+    origRender(sc, mirrorCam);
+  };
+
+  refl.render(r, scene, cam, { hide: [extra, alreadyHidden] });
+  assert.deepEqual(visDuringRender, { self: false, extra: false, hidden: false, shadowAuto: false });
+  assert.equal(refl.mesh.visible, true, 'mesh visibility restored');
+  assert.equal(extra.visible, true, 'hidden object visibility restored');
+  assert.equal(alreadyHidden.visible, false, 'previously hidden object stays hidden');
+  assert.equal(r.shadowMap.autoUpdate, true, 'shadowMap.autoUpdate restored');
+  assert.equal(r.getRenderTarget(), null, 'render target restored');
+
+  // Camera below planeY skips reflection pass
+  const countBefore = r.calls.length;
+  cam.position.set(0, 0.5, 10); cam.updateMatrixWorld(true);
+  refl.render(r, scene, cam);
+  assert.equal(r.calls.length, countBefore);
+
+  // Setters and update (reducedMotion freezes ripple time)
+  refl.setTint(0x114466); assert.equal(refl.mesh.material.uniforms.uTint.value.getHex(), 0x114466);
+  refl.setReflectivity(0.8); assert.equal(refl.mesh.material.uniforms.uReflectivity.value, 0.8);
+  refl.setRipple(0.03); assert.equal(refl.mesh.material.uniforms.uRipple.value, 0.03);
+  refl.update(4.5, false); assert.equal(refl.mesh.material.uniforms.uTime.value, 4.5);
+  refl.update(9.0, true); assert.equal(refl.mesh.material.uniforms.uTime.value, 4.5, 'reducedMotion freezes time');
+
+  const seen = freed(refl.mesh.geometry, refl.mesh.material, refl.renderTarget);
+  refl.dispose(); refl.dispose();
+  assert.equal(seen.size, 3);
+  assert.equal(refl.mesh.parent, null);
+});
+
+test('createPostPipeline renders offscreen + post pass, clamps motion blur on reducedMotion, presets, resize and dispose', () => {
+  const r = mockRenderer(), sc = new T.Scene(), cam = camera();
+  const post = V.createPostPipeline(T, r, sc, cam, { preset: 'maritime', bloomStrength: 0.3, vignette: 0.25 });
+  assert.equal(post.renderTarget.width, 640); assert.equal(post.renderTarget.height, 360);
+  assert.equal(post.renderTarget.texture.type, T.UnsignedByteType, 'falls back to UnsignedByteType without WebGL ext');
+
+  post.render(1 / 60, { motionBlur: 0.65, blurDir: [0.5, -0.25], bloomStrength: 0.42 });
+  const renderCalls = r.calls.filter(c => c[0] === 'render');
+  assert.equal(renderCalls.length, 2, 'scene pass + fullscreen post pass');
+  assert.equal(renderCalls[0][1], sc); assert.equal(renderCalls[0][3], post.renderTarget);
+  assert.equal(renderCalls[1][3], null);
+  assert.equal(r.getRenderTarget(), null);
+  near(post.material.uniforms.uMotionBlur.value, 0.65);
+  near(post.material.uniforms.uBlurDir.value.x, 0.5); near(post.material.uniforms.uBlurDir.value.y, -0.25);
+  near(post.material.uniforms.uBloomStrength.value, 0.42);
+  near(post.material.uniforms.uExposure.value, 1.08);
+
+  // reducedMotion strictly clamps uMotionBlur to 0
+  post.setReducedMotion(true);
+  post.render(1 / 60, { motionBlur: 0.9, blurDir: [1, 0] });
+  assert.equal(post.material.uniforms.uMotionBlur.value, 0);
+
+  // All 5 presets switch cleanly
+  for (const name of ['sunset', 'storm', 'crypt', 'boss', 'maritime']) {
+    post.setPreset(name);
+    assert.ok(post.material.uniforms.uContrast.value >= 1.0);
+  }
+
+  // Resize scales by dpr and updates uTexelSize
+  post.resize(500, 250, 2);
+  assert.equal(post.renderTarget.width, 1000); assert.equal(post.renderTarget.height, 500);
+  near(post.material.uniforms.uTexelSize.value.x, 1 / 1000);
+  near(post.material.uniforms.uTexelSize.value.y, 1 / 500);
+
+  // HalfFloatType chosen when WebGL2 float color buffer extension is available
+  const rFloat = mockRenderer();
+  rFloat.getContext = () => ({ getExtension: ext => (ext === 'EXT_color_buffer_float' ? {} : null) });
+  const postHdr = V.createPostPipeline(T, rFloat, sc, cam, { reducedMotion: true });
+  assert.equal(postHdr.renderTarget.texture.type, T.HalfFloatType);
+  postHdr.render(1 / 60, { motionBlur: 1.0 });
+  assert.equal(postHdr.material.uniforms.uMotionBlur.value, 0);
+  postHdr.dispose();
+
+  const seen = freed(post.renderTarget, post.material);
+  post.dispose(); post.dispose();
+  assert.equal(seen.size, 2);
 });
